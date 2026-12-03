@@ -1,0 +1,715 @@
+import * as THREE from 'three';
+import { getLocalBiomeFactor, getTerrainHeight, getTrailCenterX } from './terrain';
+import type { ProceduralTexturePack } from './textures';
+
+const SPAN_Z = 110;
+const HALF_SPAN_Z = SPAN_Z * 0.5;
+
+// Pre-allocated scratch math helpers (zero GC in render loop)
+const _camForward = new THREE.Vector3();
+const _sunWorldPos = new THREE.Vector3();
+const _sunNdc = new THREE.Vector3();
+const _flarePos = new THREE.Vector3();
+const _camRight = new THREE.Vector3();
+const _camUp = new THREE.Vector3();
+const _beamDir = new THREE.Vector3();
+const _upAxis = new THREE.Vector3(0, 1, 0);
+const _quat = new THREE.Quaternion();
+
+interface FogPatchSlot {
+  mesh: THREE.Mesh;
+  side: number;
+  trailOffset: number;
+  baseZ: number;
+  baseY: number;
+  scaleX: number;
+  scaleY: number;
+  driftSpeed: number;
+  phase: number;
+}
+
+interface GodRaySlot {
+  mesh: THREE.Mesh;
+  side: number;
+  trailOffset: number;
+  baseZ: number;
+  phase: number;
+  baseOpacity: number;
+}
+
+function seededRand(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+export interface AtmosphericEffectsSystem {
+  group: THREE.Group;
+  /** Returns dynamic canopy-dapple multiplier (0.72..1.0) for key light modulation in forest */
+  update: (
+    dt: number,
+    time: number,
+    travelZ: number,
+    speed: number,
+    broncoX: number,
+    broncoY: number,
+    biomeProgress: number,
+    waveRadius: number,
+    waveDirection: number,
+    sunDirection: THREE.Vector3,
+    camera: THREE.PerspectiveCamera,
+    weatherEnabled: boolean,
+  ) => { sunGlareFactor: number; canopyDappleLight: number };
+  dispose: () => void;
+}
+
+export function createAtmosphericEffects(
+  textures: ProceduralTexturePack,
+): AtmosphericEffectsSystem {
+  const group = new THREE.Group();
+  group.name = 'AtmosphericEffectsSystem';
+
+  const geometries: THREE.BufferGeometry[] = [];
+  const materials: THREE.Material[] = [];
+
+  const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+    geometries.push(g);
+    return g;
+  };
+  const trackMat = <T extends THREE.Material>(m: T): T => {
+    materials.push(m);
+    return m;
+  };
+
+  const rand = seededRand(7741);
+
+  // =========================================================================
+  // 1. DESERT: HIGH-VELOCITY BLOWING DUST GRAINS + LOW SAND HAZE BILLOWS
+  // =========================================================================
+  const grainCount = 380;
+  const grainPos = new Float32Array(grainCount * 3);
+  const grainSeeds = new Float32Array(grainCount * 3);
+
+  for (let i = 0; i < grainCount; i++) {
+    grainPos[i * 3] = (rand() - 0.5) * 56;
+    grainPos[i * 3 + 1] = 0.25 + rand() * 8.5;
+    grainPos[i * 3 + 2] = (rand() - 0.5) * 56;
+    grainSeeds[i * 3] = 0.65 + rand() * 1.15; // wind speed multiplier
+    grainSeeds[i * 3 + 1] = rand() * Math.PI * 2; // turbulence phase
+    grainSeeds[i * 3 + 2] = 0.5 + rand() * 0.8; // vertical drift
+  }
+
+  const grainGeo = trackGeo(new THREE.BufferGeometry());
+  const grainPosAttr = new THREE.BufferAttribute(grainPos, 3);
+  grainGeo.setAttribute('position', grainPosAttr);
+
+  const grainMat = trackMat(
+    new THREE.PointsMaterial({
+      size: 0.24,
+      map: textures.particleSprite,
+      color: 0xe6b57e,
+      transparent: true,
+      opacity: 0.62,
+      depthWrite: false,
+      sizeAttenuation: true,
+    }),
+  );
+
+  const dustGrains = new THREE.Points(grainGeo, grainMat);
+  dustGrains.frustumCulled = false;
+  group.add(dustGrains);
+
+  // Low-altitude swirling desert sand haze clouds (large soft warm puffs)
+  const hazeCount = 54;
+  const hazePos = new Float32Array(hazeCount * 3);
+  const hazeSeeds = new Float32Array(hazeCount * 2);
+
+  for (let i = 0; i < hazeCount; i++) {
+    hazePos[i * 3] = (rand() - 0.5) * 64;
+    hazePos[i * 3 + 1] = 0.55 + rand() * 3.4;
+    hazePos[i * 3 + 2] = (rand() - 0.5) * 64;
+    hazeSeeds[i * 2] = 0.7 + rand() * 0.9;
+    hazeSeeds[i * 2 + 1] = rand() * Math.PI * 2;
+  }
+
+  const hazeGeo = trackGeo(new THREE.BufferGeometry());
+  const hazePosAttr = new THREE.BufferAttribute(hazePos, 3);
+  hazeGeo.setAttribute('position', hazePosAttr);
+
+  const hazeMat = trackMat(
+    new THREE.PointsMaterial({
+      size: 6.2,
+      map: textures.particleSprite,
+      color: 0xd9a166,
+      transparent: true,
+      opacity: 0.16,
+      depthWrite: false,
+      sizeAttenuation: true,
+    }),
+  );
+
+  const desertHaze = new THREE.Points(hazeGeo, hazeMat);
+  desertHaze.frustumCulled = false;
+  group.add(desertHaze);
+
+  // =========================================================================
+  // 2. DESERT: HARSH SUN GLARE (SOLAR CORONA STARBURST + OPTICAL LENS FLARES)
+  // =========================================================================
+  const glareUniforms = {
+    uTime: { value: 0 },
+    uIntensity: { value: 1.0 },
+  };
+
+  const sunGlareGeo = trackGeo(new THREE.PlaneGeometry(58, 58));
+  const sunGlareMat = trackMat(
+    new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      depthTest: false,
+      blending: THREE.AdditiveBlending,
+      fog: false,
+      uniforms: glareUniforms,
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform float uIntensity;
+        varying vec2 vUv;
+
+        void main() {
+          vec2 p = vUv * 2.0 - 1.0;
+          float r = length(p);
+          if (r > 1.0) discard;
+
+          float ang = atan(p.y, p.x);
+
+          // Intense solar core + wide golden atmospheric bloom
+          float core = exp(-r * r * 38.0) * 1.45;
+          float innerHalo = exp(-r * 5.2) * 0.78;
+          float outerGlare = pow(max(0.0, 1.0 - r), 2.8) * 0.34;
+
+          // Sharp 6-spike optical starburst + subtle anamorphic horizontal streak
+          float rays6 = pow(abs(cos(ang * 3.0 + 0.25)), 14.0) * exp(-r * 3.4) * 0.55;
+          float rays12 = pow(abs(cos(ang * 6.0 - uTime * 0.18)), 22.0) * exp(-r * 5.0) * 0.32;
+          float anamorphic = exp(-abs(p.y) * 26.0) * exp(-abs(p.x) * 2.4) * 0.42;
+
+          // Faint chromatic outer diffraction ring
+          float ring = exp(-pow((r - 0.56) * 18.0, 2.0)) * 0.12;
+
+          vec3 coreCol = vec3(1.0, 0.98, 0.90);
+          vec3 glareCol = vec3(1.0, 0.78, 0.42);
+          vec3 streakCol = vec3(1.0, 0.88, 0.62);
+
+          vec3 col = coreCol * core + glareCol * (innerHalo + outerGlare + ring) + streakCol * (rays6 + rays12 + anamorphic);
+          float alpha = clamp((core + innerHalo + outerGlare + rays6 + rays12 + anamorphic + ring) * uIntensity, 0.0, 1.0);
+          if (alpha < 0.004) discard;
+          gl_FragColor = vec4(col * uIntensity, alpha);
+        }
+      `,
+    }),
+  );
+
+  const sunGlareMesh = new THREE.Mesh(sunGlareGeo, sunGlareMat);
+  sunGlareMesh.frustumCulled = false;
+  sunGlareMesh.renderOrder = 10;
+  group.add(sunGlareMesh);
+
+  // 4 Optical Lens Flare Ghosts positioned dynamically along camera-to-sun axis
+  const flareConfigs = [
+    { t: 0.42, scale: 0.42, color: 0xffd28a, opacity: 0.26 },
+    { t: 0.78, scale: 0.24, color: 0xffe8b8, opacity: 0.32 },
+    { t: -0.32, scale: 0.55, color: 0xffb366, opacity: 0.18 },
+    { t: -0.74, scale: 0.34, color: 0xffe49e, opacity: 0.22 },
+  ];
+  const flareGeo = trackGeo(new THREE.PlaneGeometry(1, 1));
+  const flareMeshes: { mesh: THREE.Mesh; mat: THREE.ShaderMaterial; t: number; scale: number; baseOpacity: number }[] = [];
+
+  for (const fc of flareConfigs) {
+    const fMat = trackMat(
+      new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        depthTest: false,
+        blending: THREE.AdditiveBlending,
+        fog: false,
+        uniforms: {
+          uColor: { value: new THREE.Color(fc.color) },
+          uOpacity: { value: 0 },
+        },
+        vertexShader: `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uColor;
+          uniform float uOpacity;
+          varying vec2 vUv;
+          void main() {
+            vec2 p = vUv * 2.0 - 1.0;
+            float r = length(p);
+            if (r > 1.0) discard;
+            // Subtle aperture ring + soft fill
+            float ring = smoothstep(0.62, 0.88, r) * smoothstep(1.0, 0.88, r) * 0.9;
+            float fill = (1.0 - smoothstep(0.0, 0.92, r)) * 0.45;
+            float a = (ring + fill) * uOpacity;
+            if (a < 0.003) discard;
+            gl_FragColor = vec4(uColor, a);
+          }
+        `,
+      }),
+    );
+    const fMesh = new THREE.Mesh(flareGeo, fMat);
+    fMesh.frustumCulled = false;
+    fMesh.renderOrder = 11;
+    group.add(fMesh);
+    flareMeshes.push({ mesh: fMesh, mat: fMat, t: fc.t, scale: fc.scale, baseOpacity: fc.opacity });
+  }
+
+  // =========================================================================
+  // 3. FOREST: VOLUMETRIC LAYERED GROUND MIST & CANOPY FOG BANKS
+  // =========================================================================
+  const fogBankGeo = trackGeo(new THREE.PlaneGeometry(1, 1));
+  const fogSharedTime = { value: 0 };
+
+  const fogSlots: FogPatchSlot[] = [];
+  const fogCount = 36;
+  for (let i = 0; i < fogCount; i++) {
+    const side = i % 3 === 0 ? 0 : i % 2 === 0 ? -1 : 1;
+    const trailOffset = side === 0 ? (rand() - 0.5) * 6.5 : 4.5 + rand() * 24;
+    const baseZ = ((i + rand() * 0.85) / fogCount) * SPAN_Z;
+    const scaleX = 12 + rand() * 14;
+    const scaleY = 4.2 + rand() * 4.8;
+    const phase = rand() * Math.PI * 2;
+
+    const fMat = trackMat(
+      new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        fog: false,
+        uniforms: {
+          uTime: fogSharedTime,
+          uPhase: { value: phase },
+          uOpacity: { value: 0 },
+          uColorLow: { value: new THREE.Color(0x9ab8b0) },
+          uColorHigh: { value: new THREE.Color(0xd2e4dc) },
+        },
+        vertexShader: `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform float uTime;
+          uniform float uPhase;
+          uniform float uOpacity;
+          uniform vec3 uColorLow;
+          uniform vec3 uColorHigh;
+          varying vec2 vUv;
+
+          // Lightweight smooth 2D value noise for billowing volumetric mist
+          float hash(vec2 p) {
+            return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+          }
+          float noise(vec2 p) {
+            vec2 i = floor(p);
+            vec2 f = fract(p);
+            vec2 u = f * f * (3.0 - 2.0 * f);
+            return mix(
+              mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
+              mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+              u.y
+            );
+          }
+
+          void main() {
+            vec2 centered = vUv * 2.0 - 1.0;
+            // Soft elliptical cloud mask so plane edges are completely invisible
+            float radial = 1.0 - smoothstep(0.15, 0.98, length(centered * vec2(1.0, 1.08)));
+            float bottomFade = smoothstep(0.0, 0.26, vUv.y);
+            float topFade = smoothstep(1.0, 0.35, vUv.y);
+
+            vec2 uv1 = vUv * vec2(2.8, 2.0) + vec2(uTime * 0.045 + uPhase, -uTime * 0.015);
+            vec2 uv2 = vUv * vec2(5.4, 3.8) - vec2(uTime * 0.03, uPhase * 0.7);
+            float fbm = noise(uv1) * 0.65 + noise(uv2) * 0.35;
+            float wisps = smoothstep(0.24, 0.82, fbm);
+
+            float alpha = radial * bottomFade * topFade * wisps * uOpacity;
+            if (alpha < 0.004) discard;
+
+            vec3 col = mix(uColorLow, uColorHigh, vUv.y * 0.75 + wisps * 0.25);
+            gl_FragColor = vec4(col, alpha);
+          }
+        `,
+      }),
+    );
+
+    const mesh = new THREE.Mesh(fogBankGeo, fMat);
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 5;
+    group.add(mesh);
+
+    fogSlots.push({
+      mesh,
+      side,
+      trailOffset,
+      baseZ,
+      baseY: 0.75 + rand() * 3.1,
+      scaleX,
+      scaleY,
+      driftSpeed: 0.22 + rand() * 0.35,
+      phase,
+    });
+  }
+
+  // =========================================================================
+  // 4. FOREST: VOLUMETRIC DIAGONAL DAPPLED SUNBEAM SHAFTS (GOD-RAYS)
+  // =========================================================================
+  const rayGeo = trackGeo(new THREE.CylinderGeometry(1.15, 3.1, 22, 12, 1, true));
+  const raySharedTime = { value: 0 };
+  const raySlots: GodRaySlot[] = [];
+  const rayCount = 14;
+
+  for (let i = 0; i < rayCount; i++) {
+    const side = i % 2 === 0 ? -1 : 1;
+    const trailOffset = 2.6 + rand() * 19;
+    const baseZ = ((i + rand() * 0.75) / rayCount) * SPAN_Z;
+    const phase = rand() * Math.PI * 2;
+
+    const rMat = trackMat(
+      new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        fog: false,
+        uniforms: {
+          uTime: raySharedTime,
+          uPhase: { value: phase },
+          uOpacity: { value: 0 },
+          uColor: { value: new THREE.Color(0xdcf0c2) },
+        },
+        vertexShader: `
+          varying vec2 vUv;
+          varying vec3 vNormalView;
+          varying vec3 vViewDir;
+          void main() {
+            vUv = uv;
+            vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+            vNormalView = normalize(normalMatrix * normal);
+            vViewDir = normalize(-mvPos.xyz);
+            gl_Position = projectionMatrix * mvPos;
+          }
+        `,
+        fragmentShader: `
+          uniform float uTime;
+          uniform float uPhase;
+          uniform float uOpacity;
+          uniform vec3 uColor;
+          varying vec2 vUv;
+          varying vec3 vNormalView;
+          varying vec3 vViewDir;
+
+          void main() {
+            // Soft cylindrical edge falloff (thickest through center, zero at silhouette edge)
+            float edgeSoft = pow(abs(dot(vNormalView, vViewDir)), 1.6);
+            // Smooth top & bottom longitudinal fade
+            float vFade = smoothstep(0.0, 0.30, vUv.y) * smoothstep(1.0, 0.12, vUv.y);
+            // Shimmering dappled canopy striations streaming along the light shaft
+            float streaks = 0.58 + 0.42 * sin(vUv.x * 18.85 + uPhase + sin(uTime * 0.65 + uPhase) * 1.4);
+            float pulse = 0.82 + 0.18 * sin(uTime * 0.9 + uPhase);
+
+            float alpha = edgeSoft * vFade * streaks * pulse * uOpacity;
+            if (alpha < 0.003) discard;
+            gl_FragColor = vec4(uColor, alpha);
+          }
+        `,
+      }),
+    );
+
+    const mesh = new THREE.Mesh(rayGeo, rMat);
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 6;
+    group.add(mesh);
+
+    raySlots.push({
+      mesh,
+      side,
+      trailOffset,
+      baseZ,
+      phase,
+      baseOpacity: 0.11 + rand() * 0.075,
+    });
+  }
+
+  let weatherScale = 1.0;
+
+  function wrapLocalZ(baseZ: number, travelZ: number): number {
+    const shifted = (((baseZ + travelZ) % SPAN_Z) + SPAN_Z) % SPAN_Z;
+    return shifted - HALF_SPAN_Z;
+  }
+
+  return {
+    group,
+    update: (
+      dt: number,
+      time: number,
+      travelZ: number,
+      speed: number,
+      broncoX: number,
+      broncoY: number,
+      biomeProgress: number,
+      waveRadius: number,
+      waveDirection: number,
+      sunDirection: THREE.Vector3,
+      camera: THREE.PerspectiveCamera,
+      weatherEnabled: boolean,
+    ) => {
+      // Smoothly ramp weather intensity when toggled
+      weatherScale = THREE.MathUtils.damp(weatherScale, weatherEnabled ? 1.0 : 0.0, 4.5, dt);
+
+      const desertStrength = (1 - biomeProgress) * weatherScale;
+      const forestStrength = biomeProgress * weatherScale;
+
+      // -----------------------------------------------------------------------
+      // 1. Update Desert Blowing Dust Grains & Sand Haze Billows
+      // -----------------------------------------------------------------------
+      const showDesertDust = desertStrength > 0.01;
+      dustGrains.visible = showDesertDust;
+      desertHaze.visible = showDesertDust;
+
+      if (showDesertDust) {
+        // Periodic desert wind gusts
+        const gust = 1.0 + 0.55 * Math.sin(time * 0.72) + 0.3 * Math.sin(time * 1.9);
+        grainMat.opacity = 0.68 * desertStrength * (0.8 + 0.2 * gust);
+        hazeMat.opacity = 0.19 * desertStrength * (0.82 + 0.18 * gust);
+
+        for (let i = 0; i < grainCount; i++) {
+          const i3 = i * 3;
+          let x = grainPos[i3];
+          let y = grainPos[i3 + 1];
+          let z = grainPos[i3 + 2];
+
+          const spd = grainSeeds[i3];
+          const ph = grainSeeds[i3 + 1];
+          const vDrift = grainSeeds[i3 + 2];
+
+          x += (6.8 * gust * spd) * dt;
+          y += (Math.sin(time * 2.2 + ph) * 0.65 * vDrift) * dt;
+          z += (speed * 0.85 + 1.8 * gust) * dt;
+
+          if (x > broncoX + 28) x -= 56;
+          if (x < broncoX - 28) x += 56;
+          if (z > 28) z -= 56;
+          if (z < -28) z += 56;
+          if (y < 0.25) y = 7.8;
+          if (y > 8.6) y = 0.35;
+
+          grainPos[i3] = x;
+          grainPos[i3 + 1] = y;
+          grainPos[i3 + 2] = z;
+        }
+        grainPosAttr.needsUpdate = true;
+
+        for (let i = 0; i < hazeCount; i++) {
+          const i3 = i * 3;
+          let x = hazePos[i3];
+          let y = hazePos[i3 + 1];
+          let z = hazePos[i3 + 2];
+
+          const spd = hazeSeeds[i * 2];
+          const ph = hazeSeeds[i * 2 + 1];
+
+          x += 3.6 * gust * spd * dt;
+          y += Math.sin(time * 0.9 + ph) * 0.18 * dt;
+          z += (speed * 0.6 + 0.9 * gust) * dt;
+
+          if (x > broncoX + 32) x -= 64;
+          if (x < broncoX - 32) x += 64;
+          if (z > 32) z -= 64;
+          if (z < -32) z += 64;
+          if (y < 0.5) y = 3.2;
+          if (y > 4.1) y = 0.65;
+
+          hazePos[i3] = x;
+          hazePos[i3 + 1] = y;
+          hazePos[i3 + 2] = z;
+        }
+        hazePosAttr.needsUpdate = true;
+      }
+
+      // -----------------------------------------------------------------------
+      // 2. Update Desert Harsh Sun Glare & Optical Lens Flare Ghosts
+      // -----------------------------------------------------------------------
+      camera.getWorldDirection(_camForward);
+      _beamDir.copy(sunDirection).normalize();
+      const lookDot = _camForward.dot(_beamDir);
+      // Harsh glare intensifies noticeably as camera looks toward the desert sun
+      const viewGlare = THREE.MathUtils.smoothstep(lookDot, -0.05, 0.92);
+      const sunGlareFactor = desertStrength * (0.35 + 0.65 * viewGlare);
+
+      const showGlare = desertStrength > 0.01 && lookDot > -0.15;
+      sunGlareMesh.visible = showGlare;
+
+      if (showGlare) {
+        // Place solar glare billboard far along sun direction relative to camera
+        _sunWorldPos.copy(camera.position).addScaledVector(_beamDir, 145);
+        sunGlareMesh.position.copy(_sunWorldPos);
+        sunGlareMesh.quaternion.copy(camera.quaternion);
+        glareUniforms.uTime.value = time;
+        glareUniforms.uIntensity.value = desertStrength * (0.55 + 0.85 * viewGlare);
+
+        // Project sun to NDC to place optical lens flare ghosts along the optical axis
+        _sunNdc.copy(_sunWorldPos).project(camera);
+        const onScreen =
+          _sunNdc.z < 1.0 && Math.abs(_sunNdc.x) < 1.35 && Math.abs(_sunNdc.y) < 1.35;
+
+        const flareVis = onScreen ? desertStrength * THREE.MathUtils.smoothstep(lookDot, 0.25, 0.96) : 0;
+        const flareDist = 2.6;
+        const halfH = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)) * flareDist;
+        const halfW = halfH * camera.aspect;
+
+        _camRight.set(1, 0, 0).applyQuaternion(camera.quaternion);
+        _camUp.set(0, 1, 0).applyQuaternion(camera.quaternion);
+
+        for (let i = 0; i < flareMeshes.length; i++) {
+          const fl = flareMeshes[i];
+          fl.mesh.visible = flareVis > 0.01;
+          if (!fl.mesh.visible) continue;
+
+          const fx = _sunNdc.x * fl.t * halfW;
+          const fy = _sunNdc.y * fl.t * halfH;
+          _flarePos
+            .copy(camera.position)
+            .addScaledVector(_camForward, flareDist)
+            .addScaledVector(_camRight, fx)
+            .addScaledVector(_camUp, fy);
+
+          fl.mesh.position.copy(_flarePos);
+          fl.mesh.quaternion.copy(camera.quaternion);
+          fl.mesh.scale.setScalar(fl.scale * (0.85 + 0.3 * viewGlare));
+          fl.mat.uniforms.uOpacity.value = fl.baseOpacity * flareVis;
+        }
+      } else {
+        for (let i = 0; i < flareMeshes.length; i++) {
+          flareMeshes[i].mesh.visible = false;
+        }
+      }
+
+      // -----------------------------------------------------------------------
+      // 3. Update Forest Volumetric Layered Ground Mist & Fog Banks
+      // -----------------------------------------------------------------------
+      fogSharedTime.value = time;
+      const anyForestFog = weatherScale > 0.01 && biomeProgress > 0.01;
+
+      for (let i = 0; i < fogSlots.length; i++) {
+        const slot = fogSlots[i];
+        if (!anyForestFog) {
+          slot.mesh.visible = false;
+          continue;
+        }
+
+        const localZ = wrapLocalZ(slot.baseZ, travelZ * 0.85);
+        const wz = localZ - travelZ;
+        const trailX = getTrailCenterX(wz);
+        const driftX = Math.sin(time * slot.driftSpeed + slot.phase) * 2.2;
+        const localX = trailX + (slot.side === 0 ? slot.trailOffset : slot.side * slot.trailOffset) + driftX;
+
+        const localMorph = getLocalBiomeFactor(
+          localX,
+          localZ,
+          broncoX,
+          biomeProgress,
+          waveRadius,
+          waveDirection,
+        );
+
+        // Distance fade so fog sheets never clip harshly right against the lens
+        const distToCam = Math.hypot(localX - camera.position.x, localZ - camera.position.z);
+        const nearFade = THREE.MathUtils.smoothstep(distToCam, 4.5, 13.0);
+        const farFade = 1.0 - THREE.MathUtils.smoothstep(distToCam, 42.0, 62.0);
+        const opacity = localMorph * weatherScale * nearFade * farFade * 0.28;
+
+        if (opacity <= 0.005) {
+          slot.mesh.visible = false;
+          continue;
+        }
+
+        slot.mesh.visible = true;
+        const groundY = getTerrainHeight(localX, localZ, travelZ, localMorph);
+        slot.mesh.position.set(localX, groundY + slot.baseY, localZ);
+        // Billboard gently toward camera yaw while staying upright
+        slot.mesh.lookAt(camera.position.x, groundY + slot.baseY, camera.position.z);
+        slot.mesh.scale.set(slot.scaleX, slot.scaleY, 1);
+        (slot.mesh.material as THREE.ShaderMaterial).uniforms.uOpacity.value = opacity;
+      }
+
+      // -----------------------------------------------------------------------
+      // 4. Update Forest Volumetric Diagonal Sunbeam God-Rays
+      // -----------------------------------------------------------------------
+      raySharedTime.value = time;
+      // Align sunbeam shaft axis with forest sun direction
+      _quat.setFromUnitVectors(_upAxis, _beamDir);
+
+      for (let i = 0; i < raySlots.length; i++) {
+        const slot = raySlots[i];
+        if (!anyForestFog) {
+          slot.mesh.visible = false;
+          continue;
+        }
+
+        const localZ = wrapLocalZ(slot.baseZ, travelZ);
+        const wz = localZ - travelZ;
+        const trailX = getTrailCenterX(wz);
+        const localX = trailX + slot.side * slot.trailOffset;
+
+        const localMorph = getLocalBiomeFactor(
+          localX,
+          localZ,
+          broncoX,
+          biomeProgress,
+          waveRadius,
+          waveDirection,
+        );
+        const opacity = slot.baseOpacity * localMorph * weatherScale;
+
+        if (opacity <= 0.004) {
+          slot.mesh.visible = false;
+          continue;
+        }
+
+        slot.mesh.visible = true;
+        const groundY = getTerrainHeight(localX, localZ, travelZ, localMorph);
+        slot.mesh.position.set(localX, groundY + 8.5, localZ);
+        slot.mesh.quaternion.copy(_quat);
+        (slot.mesh.material as THREE.ShaderMaterial).uniforms.uOpacity.value = opacity;
+      }
+
+      // Dappled upper-canopy sunlight flicker on the Bronco as it drives beneath forest pines
+      const canopyWave =
+        0.5 +
+        0.5 *
+          (Math.sin(travelZ * 0.42 + time * 0.65) * 0.55 +
+            Math.cos(travelZ * 0.89 - time * 1.15 + broncoY) * 0.45);
+      const canopyDappleLight = THREE.MathUtils.lerp(1.0, 0.78 + canopyWave * 0.34, forestStrength);
+
+      return { sunGlareFactor, canopyDappleLight };
+    },
+    dispose: () => {
+      for (const g of geometries) g.dispose();
+      for (const m of materials) m.dispose();
+    },
+  };
+}

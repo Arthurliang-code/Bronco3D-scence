@@ -1,0 +1,419 @@
+import * as THREE from 'three';
+
+export interface ProceduralTexturePack {
+  desertColor: THREE.CanvasTexture;
+  desertBump: THREE.CanvasTexture;
+  forestColor: THREE.CanvasTexture;
+  forestBump: THREE.CanvasTexture;
+  tireTreadBump: THREE.CanvasTexture;
+  tireSidewallBump: THREE.CanvasTexture;
+  grilleBadge: THREE.CanvasTexture;
+  dashScreen: THREE.CanvasTexture;
+  licensePlate: THREE.CanvasTexture;
+  contactShadow: THREE.CanvasTexture;
+  particleSprite: THREE.CanvasTexture;
+  dispose: () => void;
+}
+
+function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  return [canvas, ctx];
+}
+
+function seededRand(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+export function createProceduralTextures(maxAnisotropy: number): ProceduralTexturePack {
+  const aniso = Math.max(1, Math.min(maxAnisotropy, 16));
+
+  // 1. Desert rippled sand albedo + bump (512x512 seamless)
+  const [dcCanvas, dcCtx] = makeCanvas(512, 512);
+  const [dbCanvas, dbCtx] = makeCanvas(512, 512);
+  {
+    const rand = seededRand(1042);
+    dcCtx.fillStyle = '#cc8e56';
+    dcCtx.fillRect(0, 0, 512, 512);
+    dbCtx.fillStyle = '#808080';
+    dbCtx.fillRect(0, 0, 512, 512);
+
+    // Wind-carved sand ripples (periodic in Y and X for seamless tiling)
+    for (let y = 0; y < 512; y++) {
+      const ny = (y / 512) * Math.PI * 2;
+      for (let x = 0; x < 512; x += 2) {
+        const nx = (x / 512) * Math.PI * 2;
+        const ripple =
+          Math.sin(ny * 14 + Math.sin(nx * 2) * 1.4) * 0.55 +
+          Math.sin(ny * 28 - Math.cos(nx * 3) * 0.8) * 0.25 +
+          Math.sin(nx * 6 + ny * 4) * 0.2;
+        const grain = (rand() - 0.5) * 0.18;
+        const v = ripple * 0.5 + 0.5 + grain;
+
+        const r = Math.min(255, Math.max(0, Math.round(184 + v * 46)));
+        const g = Math.min(255, Math.max(0, Math.round(122 + v * 38)));
+        const b = Math.min(255, Math.max(0, Math.round(74 + v * 26)));
+        dcCtx.fillStyle = `rgb(${r},${g},${b})`;
+        dcCtx.fillRect(x, y, 2, 1);
+
+        const bump = Math.min(255, Math.max(0, Math.round(80 + v * 125)));
+        dbCtx.fillStyle = `rgb(${bump},${bump},${bump})`;
+        dbCtx.fillRect(x, y, 2, 1);
+      }
+    }
+
+    // Fine mineral pebbles
+    for (let i = 0; i < 650; i++) {
+      const px = rand() * 512;
+      const py = rand() * 512;
+      const pr = 0.8 + rand() * 2.2;
+      const warm = rand() > 0.4;
+      dcCtx.fillStyle = warm ? 'rgba(148, 86, 48, 0.42)' : 'rgba(232, 198, 152, 0.35)';
+      dcCtx.beginPath();
+      dcCtx.arc(px, py, pr, 0, Math.PI * 2);
+      dcCtx.fill();
+
+      dbCtx.fillStyle = 'rgba(235, 235, 235, 0.5)';
+      dbCtx.beginPath();
+      dbCtx.arc(px, py, pr, 0, Math.PI * 2);
+      dbCtx.fill();
+    }
+  }
+
+  const desertColor = new THREE.CanvasTexture(dcCanvas);
+  desertColor.colorSpace = THREE.SRGBColorSpace;
+  desertColor.wrapS = desertColor.wrapT = THREE.RepeatWrapping;
+  desertColor.anisotropy = aniso;
+
+  const desertBump = new THREE.CanvasTexture(dbCanvas);
+  desertBump.wrapS = desertBump.wrapT = THREE.RepeatWrapping;
+  desertBump.anisotropy = aniso;
+
+  // 2. Forest mossy loam & pine needle floor albedo + bump (512x512)
+  const [fcCanvas, fcCtx] = makeCanvas(512, 512);
+  const [fbCanvas, fbCtx] = makeCanvas(512, 512);
+  {
+    const rand = seededRand(8821);
+    fcCtx.fillStyle = '#364d33';
+    fcCtx.fillRect(0, 0, 512, 512);
+    fbCtx.fillStyle = '#767676';
+    fbCtx.fillRect(0, 0, 512, 512);
+
+    // Moss & rich soil patches
+    for (let i = 0; i < 420; i++) {
+      const x = rand() * 512;
+      const y = rand() * 512;
+      const rad = 14 + rand() * 44;
+      const isMoss = rand() > 0.36;
+      const grad = fcCtx.createRadialGradient(x, y, 2, x, y, rad);
+      if (isMoss) {
+        const gVal = 78 + Math.floor(rand() * 38);
+        grad.addColorStop(0, `rgba(${46 + Math.floor(rand() * 18)}, ${gVal}, ${40 + Math.floor(rand() * 16)}, 0.42)`);
+        grad.addColorStop(1, 'rgba(46, 80, 42, 0)');
+      } else {
+        grad.addColorStop(0, 'rgba(72, 54, 38, 0.45)');
+        grad.addColorStop(1, 'rgba(72, 54, 38, 0)');
+      }
+      fcCtx.fillStyle = grad;
+      fcCtx.beginPath();
+      fcCtx.arc(x, y, rad, 0, Math.PI * 2);
+      fcCtx.fill();
+
+      const bGrad = fbCtx.createRadialGradient(x, y, 2, x, y, rad);
+      const bVal = isMoss ? 170 : 95;
+      bGrad.addColorStop(0, `rgba(${bVal},${bVal},${bVal},0.35)`);
+      bGrad.addColorStop(1, 'rgba(128,128,128,0)');
+      fbCtx.fillStyle = bGrad;
+      fbCtx.beginPath();
+      fbCtx.arc(x, y, rad, 0, Math.PI * 2);
+      fbCtx.fill();
+    }
+
+    // Scattered pine needles & clover flecks
+    for (let i = 0; i < 1600; i++) {
+      const x = rand() * 512;
+      const y = rand() * 512;
+      const len = 4 + rand() * 10;
+      const ang = rand() * Math.PI * 2;
+      const isBrown = rand() > 0.55;
+      fcCtx.strokeStyle = isBrown
+        ? 'rgba(105, 76, 46, 0.48)'
+        : 'rgba(92, 134, 68, 0.42)';
+      fcCtx.lineWidth = 1.2;
+      fcCtx.beginPath();
+      fcCtx.moveTo(x, y);
+      fcCtx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+      fcCtx.stroke();
+
+      fbCtx.strokeStyle = 'rgba(215, 215, 215, 0.35)';
+      fbCtx.lineWidth = 1.1;
+      fbCtx.beginPath();
+      fbCtx.moveTo(x, y);
+      fbCtx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+      fbCtx.stroke();
+    }
+  }
+
+  const forestColor = new THREE.CanvasTexture(fcCanvas);
+  forestColor.colorSpace = THREE.SRGBColorSpace;
+  forestColor.wrapS = forestColor.wrapT = THREE.RepeatWrapping;
+  forestColor.anisotropy = aniso;
+
+  const forestBump = new THREE.CanvasTexture(fbCanvas);
+  forestBump.wrapS = forestBump.wrapT = THREE.RepeatWrapping;
+  forestBump.anisotropy = aniso;
+
+  // 3. Aggressive Mud-Terrain Tire Tread Bump Map (256x512)
+  const [ttCanvas, ttCtx] = makeCanvas(256, 512);
+  {
+    ttCtx.fillStyle = '#242424';
+    ttCtx.fillRect(0, 0, 256, 512);
+
+    const rows = 16;
+    const rowH = 512 / rows;
+    ttCtx.fillStyle = '#e6e6e6';
+    for (let i = 0; i < rows; i++) {
+      const y = i * rowH;
+      // Left outer chunky lug
+      ttCtx.beginPath();
+      ttCtx.roundRect(14, y + 4, 64, rowH * 0.62, 5);
+      ttCtx.fill();
+
+      // Center staggered lugs
+      const offset = (i % 2) * 10;
+      ttCtx.beginPath();
+      ttCtx.roundRect(92, y + 3 + offset * 0.4, 72, rowH * 0.58, 5);
+      ttCtx.fill();
+
+      // Right outer chunky lug (staggered half-step)
+      ttCtx.beginPath();
+      ttCtx.roundRect(178, ((y + rowH * 0.5) % 512) + 4, 64, rowH * 0.62, 5);
+      ttCtx.fill();
+    }
+
+    // Subtle siping grooves inside lugs
+    ttCtx.strokeStyle = '#606060';
+    ttCtx.lineWidth = 2;
+    for (let i = 0; i < rows; i++) {
+      const y = i * rowH + rowH * 0.35;
+      ttCtx.beginPath();
+      ttCtx.moveTo(22, y);
+      ttCtx.lineTo(70, y + 4);
+      ttCtx.moveTo(100, y + 2);
+      ttCtx.lineTo(156, y - 2);
+      ttCtx.stroke();
+    }
+  }
+  const tireTreadBump = new THREE.CanvasTexture(ttCanvas);
+  tireTreadBump.wrapS = tireTreadBump.wrapT = THREE.RepeatWrapping;
+  tireTreadBump.repeat.set(1, 2);
+  tireTreadBump.anisotropy = aniso;
+
+  // 3b. Off-Road Tire Sidewall Armor & Lettering Bump Map (512x512)
+  const [swCanvas, swCtx] = makeCanvas(512, 512);
+  {
+    swCtx.fillStyle = '#404040';
+    swCtx.fillRect(0, 0, 512, 512);
+    swCtx.save();
+    swCtx.translate(256, 256);
+
+    // Concentric molded sidewall bead ribs
+    swCtx.strokeStyle = '#787878';
+    swCtx.lineWidth = 4;
+    swCtx.beginPath();
+    swCtx.arc(0, 0, 162, 0, Math.PI * 2);
+    swCtx.stroke();
+    swCtx.beginPath();
+    swCtx.arc(0, 0, 198, 0, Math.PI * 2);
+    swCtx.stroke();
+
+    // Aggressive radial sidewall armor blocks around outer rim shoulder
+    const blockCount = 24;
+    for (let i = 0; i < blockCount; i++) {
+      swCtx.save();
+      swCtx.rotate((i / blockCount) * Math.PI * 2);
+      swCtx.fillStyle = '#c8c8c8';
+      swCtx.beginPath();
+      swCtx.roundRect(-11, -244, 22, 34, 4);
+      swCtx.fill();
+      swCtx.fillStyle = '#909090';
+      swCtx.fillRect(-5, -206, 10, 12);
+      swCtx.restore();
+    }
+
+    // Subtle radial tire lettering marks
+    swCtx.fillStyle = '#b4b4b4';
+    swCtx.font = '700 18px "Barlow Condensed", sans-serif';
+    swCtx.textAlign = 'center';
+    swCtx.textBaseline = 'middle';
+    const label = 'OUTLAND M/T  35X12.50R17  ';
+    for (let rep = 0; rep < 2; rep++) {
+      for (let c = 0; c < label.length; c++) {
+        const ang = rep * Math.PI + (c / label.length) * Math.PI * 0.85 - Math.PI * 0.42;
+        swCtx.save();
+        swCtx.rotate(ang);
+        swCtx.fillText(label[c], 0, -180);
+        swCtx.restore();
+      }
+    }
+    swCtx.restore();
+  }
+  const tireSidewallBump = new THREE.CanvasTexture(swCanvas);
+  tireSidewallBump.anisotropy = aniso;
+
+  // 4. Bronco Front Grille Textured Badge (512x128) with crisp honeycomb cells & raised white lettering
+  const [gbCanvas, gbCtx] = makeCanvas(512, 128);
+  {
+    gbCtx.fillStyle = '#141619';
+    gbCtx.fillRect(0, 0, 512, 128);
+
+    // Sculpted perforated dark metallic grille cells with top-edge highlight
+    for (let gy = 8; gy < 120; gy += 12) {
+      for (let gx = 6; gx < 506; gx += 16) {
+        const ox = ((gy / 12) % 2) * 8;
+        gbCtx.fillStyle = '#25292e';
+        gbCtx.fillRect(gx + ox, gy, 11, 8);
+        gbCtx.fillStyle = '#090a0c';
+        gbCtx.fillRect(gx + ox + 1, gy + 1, 9, 6);
+      }
+    }
+
+    // Horizontal dark trim ribs behind lettering
+    gbCtx.fillStyle = 'rgba(30, 34, 39, 0.88)';
+    gbCtx.fillRect(28, 36, 456, 56);
+
+    // Bold clean "BRONCO" lettering with subtle drop shadow for 3D relief
+    gbCtx.font = '700 54px "Barlow Condensed", "Arial Narrow", sans-serif';
+    gbCtx.textAlign = 'center';
+    gbCtx.textBaseline = 'middle';
+    const word = 'BRONCO';
+    const startX = 110;
+    const stepX = 58;
+    for (let i = 0; i < word.length; i++) {
+      gbCtx.fillStyle = '#070809';
+      gbCtx.fillText(word[i], startX + i * stepX + 2, 68);
+      gbCtx.fillStyle = '#f4f2ec';
+      gbCtx.fillText(word[i], startX + i * stepX, 65);
+    }
+  }
+  const grilleBadge = new THREE.CanvasTexture(gbCanvas);
+  grilleBadge.colorSpace = THREE.SRGBColorSpace;
+  grilleBadge.anisotropy = aniso;
+
+  // 4b. Illuminated Bronco Center Overland Infotainment Screen (256x128)
+  const [dsCanvas, dsCtx] = makeCanvas(256, 128);
+  {
+    dsCtx.fillStyle = '#0e1519';
+    dsCtx.fillRect(0, 0, 256, 128);
+    // Subtle topo contour lines
+    dsCtx.strokeStyle = 'rgba(72, 168, 134, 0.35)';
+    dsCtx.lineWidth = 1.5;
+    for (let r = 18; r < 140; r += 18) {
+      dsCtx.beginPath();
+      dsCtx.ellipse(155, 68, r * 1.15, r * 0.65, 0.25, 0, Math.PI * 2);
+      dsCtx.stroke();
+    }
+    // Warm amber trail line
+    dsCtx.strokeStyle = '#e88a3a';
+    dsCtx.lineWidth = 3;
+    dsCtx.beginPath();
+    dsCtx.moveTo(95, 118);
+    dsCtx.bezierCurveTo(125, 90, 148, 52, 195, 18);
+    dsCtx.stroke();
+    // Left side pitch/roll gauge accent
+    dsCtx.fillStyle = '#18242b';
+    dsCtx.fillRect(10, 12, 66, 104);
+    dsCtx.strokeStyle = '#d4e2e6';
+    dsCtx.lineWidth = 2;
+    dsCtx.beginPath();
+    dsCtx.arc(43, 52, 18, 0, Math.PI * 2);
+    dsCtx.stroke();
+    dsCtx.fillStyle = '#e88a3a';
+    dsCtx.fillRect(24, 92, 38, 6);
+  }
+  const dashScreen = new THREE.CanvasTexture(dsCanvas);
+  dashScreen.colorSpace = THREE.SRGBColorSpace;
+  dashScreen.anisotropy = aniso;
+
+  // 5. Rear License Plate ("OVERLAND")
+  const [lpCanvas, lpCtx] = makeCanvas(256, 128);
+  {
+    lpCtx.fillStyle = '#ece6d8';
+    lpCtx.fillRect(0, 0, 256, 128);
+    lpCtx.strokeStyle = '#2c3d35';
+    lpCtx.lineWidth = 8;
+    lpCtx.strokeRect(8, 8, 240, 112);
+
+    lpCtx.fillStyle = '#c45b28';
+    lpCtx.font = '600 18px "Plus Jakarta Sans", sans-serif';
+    lpCtx.textAlign = 'center';
+    lpCtx.fillText('OUTLAND 4X4', 128, 34);
+
+    lpCtx.fillStyle = '#1d2724';
+    lpCtx.font = '700 46px "Barlow Condensed", sans-serif';
+    lpCtx.fillText('BRN 066', 128, 88);
+  }
+  const licensePlate = new THREE.CanvasTexture(lpCanvas);
+  licensePlate.colorSpace = THREE.SRGBColorSpace;
+  licensePlate.anisotropy = aniso;
+
+  // 6. Soft Radial Contact Shadow Plane (256x256)
+  const [csCanvas, csCtx] = makeCanvas(256, 256);
+  {
+    csCtx.clearRect(0, 0, 256, 256);
+    const grad = csCtx.createRadialGradient(128, 128, 28, 128, 128, 122);
+    grad.addColorStop(0, 'rgba(8, 10, 12, 0.85)');
+    grad.addColorStop(0.58, 'rgba(8, 10, 12, 0.48)');
+    grad.addColorStop(0.82, 'rgba(8, 10, 12, 0.14)');
+    grad.addColorStop(1, 'rgba(8, 10, 12, 0)');
+    csCtx.fillStyle = grad;
+    csCtx.fillRect(0, 0, 256, 256);
+  }
+  const contactShadow = new THREE.CanvasTexture(csCanvas);
+
+  // 7. Soft Radial Particle Sprite (64x64)
+  const [psCanvas, psCtx] = makeCanvas(64, 64);
+  {
+    const grad = psCtx.createRadialGradient(32, 32, 0, 32, 32, 32);
+    grad.addColorStop(0, 'rgba(255, 255, 255, 1)');
+    grad.addColorStop(0.35, 'rgba(255, 255, 255, 0.65)');
+    grad.addColorStop(0.7, 'rgba(255, 255, 255, 0.16)');
+    grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    psCtx.fillStyle = grad;
+    psCtx.fillRect(0, 0, 64, 64);
+  }
+  const particleSprite = new THREE.CanvasTexture(psCanvas);
+
+  return {
+    desertColor,
+    desertBump,
+    forestColor,
+    forestBump,
+    tireTreadBump,
+    tireSidewallBump,
+    grilleBadge,
+    dashScreen,
+    licensePlate,
+    contactShadow,
+    particleSprite,
+    dispose: () => {
+      desertColor.dispose();
+      desertBump.dispose();
+      forestColor.dispose();
+      forestBump.dispose();
+      tireTreadBump.dispose();
+      tireSidewallBump.dispose();
+      grilleBadge.dispose();
+      dashScreen.dispose();
+      licensePlate.dispose();
+      contactShadow.dispose();
+      particleSprite.dispose();
+    },
+  };
+}

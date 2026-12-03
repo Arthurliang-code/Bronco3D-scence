@@ -1,0 +1,6 @@
+{
+  "name": "Bronco Overland — Desert to Forest",
+  "description": "Interactive 3D Ford Bronco overland scene with a real-time radial biome transfer morphing seamlessly between desert dunes and misty evergreen forest.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

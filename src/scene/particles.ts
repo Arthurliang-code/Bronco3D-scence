@@ -1,0 +1,293 @@
+import * as THREE from 'three';
+import { getLocalBiomeFactor } from './terrain';
+import type { ProceduralTexturePack } from './textures';
+
+export interface SceneParticlesSystem {
+  group: THREE.Group;
+  update: (
+    dt: number,
+    time: number,
+    speed: number,
+    broncoX: number,
+    biomeProgress: number,
+    waveRadius: number,
+    waveDirection: number,
+    waveIntensity: number,
+    rearLeftPos: THREE.Vector3,
+    rearRightPos: THREE.Vector3,
+    broncoGroundY: number,
+  ) => void;
+  dispose: () => void;
+}
+
+const _desertMoteColor = new THREE.Color(0xf2c58a);
+const _forestMoteColor = new THREE.Color(0xb6f0a8);
+const _frontierMoteColor = new THREE.Color(0xfff1b8);
+const _tmpColor = new THREE.Color();
+
+const _dustDesertColor = new THREE.Color(0xd29c68);
+const _dustForestColor = new THREE.Color(0x7d8f7e);
+
+export function createSceneParticles(textures: ProceduralTexturePack): SceneParticlesSystem {
+  const group = new THREE.Group();
+  group.name = 'SceneParticlesSystem';
+
+  // --- 1. Atmospheric Floating Motes (Desert Sand Dust <-> Forest Pollen & Fireflies) ---
+  const moteCount = 260;
+  const motePositions = new Float32Array(moteCount * 3);
+  const moteColors = new Float32Array(moteCount * 3);
+  const moteSeeds = new Float32Array(moteCount * 3);
+
+  for (let i = 0; i < moteCount; i++) {
+    motePositions[i * 3] = (Math.random() - 0.5) * 62;
+    motePositions[i * 3 + 1] = 0.5 + Math.random() * 11;
+    motePositions[i * 3 + 2] = (Math.random() - 0.5) * 62;
+
+    moteSeeds[i * 3] = Math.random() * Math.PI * 2;
+    moteSeeds[i * 3 + 1] = 0.5 + Math.random() * 1.1;
+    moteSeeds[i * 3 + 2] = Math.random();
+
+    moteColors[i * 3] = _desertMoteColor.r;
+    moteColors[i * 3 + 1] = _desertMoteColor.g;
+    moteColors[i * 3 + 2] = _desertMoteColor.b;
+  }
+
+  const moteGeo = new THREE.BufferGeometry();
+  const motePosAttr = new THREE.BufferAttribute(motePositions, 3);
+  const moteColAttr = new THREE.BufferAttribute(moteColors, 3);
+  moteGeo.setAttribute('position', motePosAttr);
+  moteGeo.setAttribute('color', moteColAttr);
+
+  const moteMat = new THREE.PointsMaterial({
+    size: 0.36,
+    map: textures.particleSprite,
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.72,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    sizeAttenuation: true,
+  });
+
+  const motePoints = new THREE.Points(moteGeo, moteMat);
+  motePoints.frustumCulled = false;
+  group.add(motePoints);
+
+  // --- 2. Rear Tire Trail Kickup Plumes (Desert Sand Plumes <-> Forest Mist/Soil) ---
+  const dustCount = 84;
+  const dustPositions = new Float32Array(dustCount * 3);
+  const dustVelocities = new Float32Array(dustCount * 3);
+  const dustAges = new Float32Array(dustCount);
+  const dustMaxAges = new Float32Array(dustCount);
+
+  for (let i = 0; i < dustCount; i++) {
+    dustPositions[i * 3] = 0;
+    dustPositions[i * 3 + 1] = -20;
+    dustPositions[i * 3 + 2] = 0;
+    dustAges[i] = Math.random() * 1.2;
+    dustMaxAges[i] = 0.75 + Math.random() * 0.55;
+  }
+
+  const dustGeo = new THREE.BufferGeometry();
+  const dustPosAttr = new THREE.BufferAttribute(dustPositions, 3);
+  dustGeo.setAttribute('position', dustPosAttr);
+
+  const dustMat = new THREE.PointsMaterial({
+    size: 0.95,
+    map: textures.particleSprite,
+    color: _dustDesertColor.clone(),
+    transparent: true,
+    opacity: 0.42,
+    depthWrite: false,
+    sizeAttenuation: true,
+  });
+
+  const dustPoints = new THREE.Points(dustGeo, dustMat);
+  dustPoints.frustumCulled = false;
+  group.add(dustPoints);
+
+  // --- 3. Volumetric Radial Biome Transfer Frontier Veil (Cylindrical Atmospheric Curtain) ---
+  const ringGeo = new THREE.CylinderGeometry(1, 1, 5.2, 64, 1, true);
+  ringGeo.translate(0, 2.3, 0);
+
+  const ringUniforms = {
+    uTime: { value: 0 },
+    uIntensity: { value: 0 },
+    uBiome: { value: 0 },
+  };
+
+  const ringMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    uniforms: ringUniforms,
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vPos;
+      void main() {
+        vUv = uv;
+        vPos = position;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uIntensity;
+      uniform float uBiome;
+      varying vec2 vUv;
+      varying vec3 vPos;
+
+      void main() {
+        // Soft vertical fade at base and top so the atmospheric veil melts into air
+        float vFade = smoothstep(0.0, 0.25, vUv.y) * smoothstep(1.0, 0.12, vUv.y);
+        float wisp = 0.65 + 0.35 * sin(vUv.x * 37.699 + uTime * 2.4) * cos(vUv.y * 9.0 - uTime * 3.1);
+        float streak = 0.6 + 0.4 * sin(vUv.x * 75.398 - uTime * 3.8);
+
+        vec3 desertGold = vec3(1.0, 0.78, 0.44);
+        vec3 forestSage = vec3(0.50, 0.94, 0.72);
+        vec3 col = mix(desertGold, forestSage, clamp(uBiome * 0.75 + vUv.y * 0.35, 0.0, 1.0));
+
+        float alpha = vFade * wisp * streak * uIntensity * 0.34;
+        if (alpha < 0.004) discard;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+
+  const frontierRing = new THREE.Mesh(ringGeo, ringMat);
+  frontierRing.frustumCulled = false;
+  frontierRing.renderOrder = 4;
+  group.add(frontierRing);
+
+  let dustCursor = 0;
+  let spawnTimer = 0;
+
+  return {
+    group,
+    update: (
+      dt: number,
+      time: number,
+      speed: number,
+      broncoX: number,
+      biomeProgress: number,
+      waveRadius: number,
+      waveDirection: number,
+      waveIntensity: number,
+      rearLeftPos: THREE.Vector3,
+      rearRightPos: THREE.Vector3,
+      broncoGroundY: number,
+    ) => {
+      // 1. Update floating atmospheric motes
+      for (let i = 0; i < moteCount; i++) {
+        const i3 = i * 3;
+        let x = motePositions[i3];
+        let y = motePositions[i3 + 1];
+        let z = motePositions[i3 + 2];
+
+        const phase = moteSeeds[i3];
+        const drift = moteSeeds[i3 + 1];
+
+        const localMorph = getLocalBiomeFactor(
+          x,
+          z,
+          broncoX,
+          biomeProgress,
+          waveRadius,
+          waveDirection,
+        );
+
+        // Desert wind blows briskly sideways; forest pollen & fireflies bob gently upward
+        const windX = THREE.MathUtils.lerp(2.4, 0.45, localMorph) * drift;
+        const bobY = Math.sin(time * (1.1 + localMorph) + phase) * 0.35 + localMorph * 0.35;
+        x += windX * dt;
+        y += bobY * dt;
+        z += speed * 0.72 * dt;
+
+        // Wrap within 62m volume around Bronco
+        if (x > broncoX + 31) x -= 62;
+        if (x < broncoX - 31) x += 62;
+        if (z > 31) z -= 62;
+        if (z < -31) z += 62;
+        if (y > 12.5) y = 0.6;
+        if (y < 0.4) y = 11.5;
+
+        motePositions[i3] = x;
+        motePositions[i3 + 1] = y;
+        motePositions[i3 + 2] = z;
+
+        // Color shift + gentle brightening when crossing the active wave frontier
+        const distToWave = Math.abs(Math.hypot(x - broncoX, z) - waveRadius);
+        const onWave = Math.exp(-distToWave * distToWave * 0.06) * waveIntensity;
+
+        _tmpColor.copy(_desertMoteColor).lerp(_forestMoteColor, localMorph);
+        if (onWave > 0.05) {
+          _tmpColor.lerp(_frontierMoteColor, Math.min(1, onWave * 0.85));
+        }
+        moteColors[i3] = _tmpColor.r;
+        moteColors[i3 + 1] = _tmpColor.g;
+        moteColors[i3 + 2] = _tmpColor.b;
+      }
+      motePosAttr.needsUpdate = true;
+      moteColAttr.needsUpdate = true;
+
+      // 2. Update rear tire dust/mist kickup
+      dustMat.color.copy(_dustDesertColor).lerp(_dustForestColor, biomeProgress);
+      dustMat.opacity = speed > 0.25 ? THREE.MathUtils.lerp(0.46, 0.3, biomeProgress) : 0.0;
+
+      if (speed > 0.25) {
+        spawnTimer += dt * speed * 9.5;
+        while (spawnTimer >= 1) {
+          spawnTimer -= 1;
+          const idx = dustCursor % dustCount;
+          dustCursor++;
+          const src = idx % 2 === 0 ? rearLeftPos : rearRightPos;
+          const i3 = idx * 3;
+          dustPositions[i3] = src.x + (Math.random() - 0.5) * 0.28;
+          dustPositions[i3 + 1] = src.y + 0.12 + Math.random() * 0.14;
+          dustPositions[i3 + 2] = src.z + 0.25;
+
+          dustVelocities[i3] = (Math.random() - 0.5) * 0.85;
+          dustVelocities[i3 + 1] = 0.75 + Math.random() * 0.85;
+          dustVelocities[i3 + 2] = speed * 0.52 + Math.random() * 1.1;
+
+          dustAges[idx] = 0;
+          dustMaxAges[idx] = 0.65 + Math.random() * 0.55;
+        }
+      }
+
+      for (let i = 0; i < dustCount; i++) {
+        dustAges[i] += dt;
+        const i3 = i * 3;
+        if (dustAges[i] >= dustMaxAges[i] || speed <= 0.25) {
+          dustPositions[i3 + 1] = -25;
+        } else {
+          dustPositions[i3] += dustVelocities[i3] * dt;
+          dustPositions[i3 + 1] += dustVelocities[i3 + 1] * dt;
+          dustPositions[i3 + 2] += dustVelocities[i3 + 2] * dt;
+          dustVelocities[i3 + 1] *= 0.96;
+        }
+      }
+      dustPosAttr.needsUpdate = true;
+
+      // 3. Update expanding radial biome frontier veil
+      const showRing = waveIntensity > 0.015 && waveRadius > 1.2 && waveRadius < 76;
+      frontierRing.visible = showRing;
+      if (showRing) {
+        frontierRing.position.set(broncoX, broncoGroundY - 0.6, 0);
+        frontierRing.scale.set(waveRadius, 1, waveRadius);
+        ringUniforms.uTime.value = time;
+        ringUniforms.uIntensity.value = waveIntensity;
+        ringUniforms.uBiome.value = biomeProgress;
+      }
+    },
+    dispose: () => {
+      moteGeo.dispose();
+      moteMat.dispose();
+      dustGeo.dispose();
+      dustMat.dispose();
+      ringGeo.dispose();
+      ringMat.dispose();
+    },
+  };
+}
