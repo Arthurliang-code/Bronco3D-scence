@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ControlDock } from './components/ControlDock';
 import { GuideModal } from './components/GuideModal';
+import { TouchDriveControls } from './components/TouchDriveControls';
 import { BroncoSceneEngine } from './scene/BroncoSceneEngine';
+import { detectPadOrTouchDevice, type InputControlMode } from './utils/deviceInput';
 import {
   BRONCO_PAINTS,
   TIME_PRESETS,
@@ -44,6 +46,10 @@ export default function App() {
   const [snapshot, setSnapshot] = useState<SceneSnapshot>(INITIAL_SNAPSHOT);
   const [collapsed, setCollapsed] = useState(false);
   const [photoUiHidden, setPhotoUiHidden] = useState(false);
+  // iPad / Android tablets default to the virtual stick rig; desktops default to keyboard
+  const [inputControlMode, setInputControlMode] = useState<InputControlMode>(() =>
+    detectPadOrTouchDevice() ? 'virtual' : 'keyboard',
+  );
   const [guideOpen, setGuideOpen] = useState(false);
   const [webglError, setWebglError] = useState<string | null>(null);
 
@@ -92,6 +98,11 @@ export default function App() {
 
   const handleSelectDriveMode = useCallback((mode: DriveMode) => {
     engineRef.current?.setDriveMode(mode);
+  }, []);
+
+  // Analog channel from the Pad / Tablet virtual stick and pedals
+  const handleDriveInput = useCallback((throttle: number, steer: number, drift: boolean) => {
+    engineRef.current?.setVirtualDriveInput(throttle, steer, drift);
   }, []);
 
   const handleSelectGoatMode = useCallback((mode: GoatModeId) => {
@@ -207,6 +218,7 @@ export default function App() {
   // Space (transfer), H (toggle HUD/Photo UI), P (cruise/park or photo freeze),
   // L (lights), E (weather), W (weather ONLY in autopilot — drives forward in manual!),
   // B (Ford truck horn), C (Photo Mode), T (cycle time presets),
+  // V (Keys / virtual stick driving input),
   // ? / F1 (Quick Guide modal), Esc (close Guide or exit Photo Mode)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -265,6 +277,8 @@ export default function App() {
         handleTogglePhotoMode();
       } else if (e.key === 't' || e.key === 'T') {
         handleCycleTimePreset();
+      } else if ((e.key === 'v' || e.key === 'V') && !e.repeat) {
+        setInputControlMode((mode) => (mode === 'virtual' ? 'keyboard' : 'virtual'));
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -301,34 +315,49 @@ export default function App() {
           </div>
         </div>
       ) : (
-        <ControlDock
-          snapshot={snapshot}
-          collapsed={collapsed}
-          photoUiHidden={photoUiHidden}
-          onToggleCollapse={() => setCollapsed((c) => !c)}
-          onTogglePhotoUiHidden={() => setPhotoUiHidden((h) => !h)}
-          onTriggerTransfer={handleTriggerTransfer}
-          onScrubBiome={handleScrubBiome}
-          onSelectPaint={handleSelectPaint}
-          onSelectCamera={handleSelectCamera}
-          onSelectDriveMode={handleSelectDriveMode}
-          onSelectGoatMode={handleSelectGoatMode}
-          onToggleCruise={handleToggleCruise}
-          onToggleCamp={handleToggleCamp}
-          onTriggerHorn={handleTriggerHorn}
-          onToggleLights={handleToggleLights}
-          onToggleWeather={handleToggleWeather}
-          onToggleAudio={handleToggleAudio}
-          onSetTimeOfDay={handleSetTimeOfDay}
-          onToggleRoof={handleToggleRoof}
-          onToggleDoors={handleToggleDoors}
-          onChangeLicensePlate={handleChangeLicensePlate}
-          onSetPhotoMode={handleSetPhotoMode}
-          onTogglePhotoFrozen={handleTogglePhotoFrozen}
-          onChangeCameraFov={handleChangeCameraFov}
-          onCaptureScreenshot={handleCaptureScreenshot}
-          onOpenGuide={() => setGuideOpen(true)}
-        />
+        <>
+          <ControlDock
+            snapshot={snapshot}
+            collapsed={collapsed}
+            photoUiHidden={photoUiHidden}
+            inputControlMode={inputControlMode}
+            onToggleCollapse={() => setCollapsed((c) => !c)}
+            onTogglePhotoUiHidden={() => setPhotoUiHidden((h) => !h)}
+            onTriggerTransfer={handleTriggerTransfer}
+            onScrubBiome={handleScrubBiome}
+            onSelectPaint={handleSelectPaint}
+            onSelectCamera={handleSelectCamera}
+            onSelectDriveMode={handleSelectDriveMode}
+            onSelectInputControlMode={setInputControlMode}
+            onSelectGoatMode={handleSelectGoatMode}
+            onToggleCruise={handleToggleCruise}
+            onToggleCamp={handleToggleCamp}
+            onTriggerHorn={handleTriggerHorn}
+            onToggleLights={handleToggleLights}
+            onToggleWeather={handleToggleWeather}
+            onToggleAudio={handleToggleAudio}
+            onSetTimeOfDay={handleSetTimeOfDay}
+            onToggleRoof={handleToggleRoof}
+            onToggleDoors={handleToggleDoors}
+            onChangeLicensePlate={handleChangeLicensePlate}
+            onSetPhotoMode={handleSetPhotoMode}
+            onTogglePhotoFrozen={handleTogglePhotoFrozen}
+            onChangeCameraFov={handleChangeCameraFov}
+            onCaptureScreenshot={handleCaptureScreenshot}
+            onOpenGuide={() => setGuideOpen(true)}
+          />
+
+          {/* Unmounted outside Stick mode / Photo Mode / Guide so its unmount reset never leaves input held */}
+          {inputControlMode === 'virtual' && !snapshot.photoMode && !guideOpen && (
+            <TouchDriveControls
+              driveMode={snapshot.driveMode}
+              dockCollapsed={collapsed}
+              onDriveInput={handleDriveInput}
+              onSelectDriveMode={handleSelectDriveMode}
+              onTriggerHorn={handleTriggerHorn}
+            />
+          )}
+        </>
       )}
 
       <GuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
