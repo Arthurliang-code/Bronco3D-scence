@@ -6,6 +6,8 @@ import {
   TIME_PRESETS,
   type CameraPresetId,
   type PhotoAspect,
+  type DriveMode,
+  type GoatModeId,
   type SceneSnapshot,
 } from './types/scene';
 
@@ -14,6 +16,9 @@ const INITIAL_SNAPSHOT: SceneSnapshot = {
   isTransferring: false,
   targetBiome: 'desert',
   isCruising: true,
+  driveMode: 'autopilot',
+  goatMode: 'normal',
+  campMode: false,
   lightsOn: true,
   weatherEnabled: true,
   paintId: BRONCO_PAINTS[0].id,
@@ -26,15 +31,23 @@ const INITIAL_SNAPSHOT: SceneSnapshot = {
   photoMode: false,
   photoFrozen: false,
   cameraFov: 44,
+  speedKmh: 23,
+  pitchDeg: 0,
+  rollDeg: 0,
 };
 
 export default function App() {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<BroncoSceneEngine | null>(null);
+  const driveModeRef = useRef<DriveMode>(INITIAL_SNAPSHOT.driveMode);
   const [snapshot, setSnapshot] = useState<SceneSnapshot>(INITIAL_SNAPSHOT);
   const [collapsed, setCollapsed] = useState(false);
   const [photoUiHidden, setPhotoUiHidden] = useState(false);
   const [webglError, setWebglError] = useState<string | null>(null);
+
+  useEffect(() => {
+    driveModeRef.current = snapshot.driveMode;
+  }, [snapshot.driveMode]);
 
   useEffect(() => {
     const mount = canvasMountRef.current;
@@ -75,11 +88,30 @@ export default function App() {
     engineRef.current?.setCameraPreset(preset);
   }, []);
 
+  const handleSelectDriveMode = useCallback((mode: DriveMode) => {
+    engineRef.current?.setDriveMode(mode);
+  }, []);
+
+  const handleSelectGoatMode = useCallback((mode: GoatModeId) => {
+    engineRef.current?.setGoatMode(mode);
+  }, []);
+
   const handleToggleCruise = useCallback(() => {
     setSnapshot((prev) => {
       engineRef.current?.setCruising(!prev.isCruising);
       return prev;
     });
+  }, []);
+
+  const handleToggleCamp = useCallback(() => {
+    setSnapshot((prev) => {
+      engineRef.current?.setCampMode(!prev.campMode);
+      return prev;
+    });
+  }, []);
+
+  const handleTriggerHorn = useCallback(() => {
+    engineRef.current?.triggerHorn();
   }, []);
 
   const handleToggleLights = useCallback(() => {
@@ -169,8 +201,10 @@ export default function App() {
     engineRef.current?.captureScreenshot(aspect);
   }, []);
 
-  // Keyboard shortcuts: Space (transfer), H (toggle HUD), P (cruise/park),
-  // L (lights), W (weather), C (Photo Mode), T (cycle time presets), Esc (exit Photo Mode)
+  // Keyboard shortcuts:
+  // Space (transfer), H (toggle HUD/Photo UI), P (cruise/park or photo freeze),
+  // L (lights), E (weather), W (weather ONLY in autopilot — drives forward in manual!),
+  // B (Ford truck horn), C (Photo Mode), T (cycle time presets), Esc (exit Photo Mode)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -192,11 +226,19 @@ export default function App() {
           setCollapsed((c) => !c);
         }
       } else if (e.key === 'p' || e.key === 'P') {
-        handleToggleCruise();
+        if (snapshot.photoMode) {
+          handleTogglePhotoFrozen();
+        } else {
+          handleToggleCruise();
+        }
       } else if (e.key === 'l' || e.key === 'L') {
         handleToggleLights();
-      } else if (e.key === 'w' || e.key === 'W') {
+      } else if (e.key === 'e' || e.key === 'E') {
         handleToggleWeather();
+      } else if ((e.key === 'w' || e.key === 'W') && driveModeRef.current === 'autopilot') {
+        handleToggleWeather();
+      } else if ((e.key === 'b' || e.key === 'B') && !e.repeat) {
+        handleTriggerHorn();
       } else if (e.key === 'c' || e.key === 'C') {
         handleTogglePhotoMode();
       } else if (e.key === 't' || e.key === 'T') {
@@ -210,8 +252,10 @@ export default function App() {
   }, [
     snapshot.photoMode,
     handleToggleCruise,
+    handleTogglePhotoFrozen,
     handleToggleLights,
     handleToggleWeather,
+    handleTriggerHorn,
     handleTogglePhotoMode,
     handleCycleTimePreset,
     handleSetPhotoMode,
@@ -246,7 +290,11 @@ export default function App() {
           onScrubBiome={handleScrubBiome}
           onSelectPaint={handleSelectPaint}
           onSelectCamera={handleSelectCamera}
+          onSelectDriveMode={handleSelectDriveMode}
+          onSelectGoatMode={handleSelectGoatMode}
           onToggleCruise={handleToggleCruise}
+          onToggleCamp={handleToggleCamp}
+          onTriggerHorn={handleTriggerHorn}
           onToggleLights={handleToggleLights}
           onToggleWeather={handleToggleWeather}
           onToggleAudio={handleToggleAudio}

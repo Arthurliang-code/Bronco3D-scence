@@ -1,4 +1,4 @@
-export type CameraPresetId = 'hero' | 'chase' | 'profile' | 'aerial';
+export type CameraPresetId = 'hero' | 'chase' | 'profile' | 'aerial' | 'cockpit' | 'wheel';
 
 export type BiomeTarget = 'desert' | 'forest';
 
@@ -19,6 +19,120 @@ export const TIME_PRESETS: TimePresetConfig[] = [
   { id: 'night', label: 'Night', hour: 22.5 },
 ];
 
+export type DriveMode = 'autopilot' | 'manual';
+
+export type GoatModeId = 'normal' | 'baja' | 'mud' | 'rock';
+
+export interface GoatModeConfig {
+  id: GoatModeId;
+  label: string;
+  shortLabel: string;
+  cruiseSpeed: number;
+  maxManualSpeed: number;
+  accelRate: number;
+  suspensionTravel: number;
+  suspensionFreq: number;
+  articulationScale: number;
+  plumeRate: number;
+  plumeVelocity: number;
+  plumeSize: number;
+  plumeTintHex: number;
+  plumeTintMix: number;
+  enginePitchScale: number;
+  engineFilterHz: number;
+  tireNoiseScale: number;
+  accentHex: string;
+}
+
+export const GOAT_MODES: GoatModeConfig[] = [
+  {
+    id: 'normal',
+    label: 'Normal',
+    shortLabel: 'NORM',
+    cruiseSpeed: 6.4,
+    maxManualSpeed: 13.5,
+    accelRate: 6.8,
+    suspensionTravel: 1.0,
+    suspensionFreq: 1.0,
+    articulationScale: 1.0,
+    plumeRate: 1.0,
+    plumeVelocity: 1.0,
+    plumeSize: 1.0,
+    plumeTintHex: 0xd29c68,
+    plumeTintMix: 0.0,
+    enginePitchScale: 1.0,
+    engineFilterHz: 185,
+    tireNoiseScale: 1.0,
+    accentHex: '#e88a3a',
+  },
+  {
+    id: 'baja',
+    label: 'Baja',
+    shortLabel: 'BAJA',
+    cruiseSpeed: 11.4,
+    maxManualSpeed: 21.0,
+    accelRate: 11.2,
+    suspensionTravel: 1.65,
+    suspensionFreq: 1.38,
+    articulationScale: 1.18,
+    plumeRate: 2.2,
+    plumeVelocity: 1.85,
+    plumeSize: 1.32,
+    plumeTintHex: 0xe6ad6e,
+    plumeTintMix: 0.45,
+    enginePitchScale: 1.32,
+    engineFilterHz: 310,
+    tireNoiseScale: 1.45,
+    accentHex: '#f59e0b',
+  },
+  {
+    id: 'mud',
+    label: 'Mud',
+    shortLabel: 'MUD',
+    cruiseSpeed: 5.2,
+    maxManualSpeed: 11.5,
+    accelRate: 5.8,
+    suspensionTravel: 1.45,
+    suspensionFreq: 0.86,
+    articulationScale: 1.38,
+    plumeRate: 1.55,
+    plumeVelocity: 1.2,
+    plumeSize: 1.2,
+    plumeTintHex: 0x4b3827,
+    plumeTintMix: 0.72,
+    enginePitchScale: 0.92,
+    engineFilterHz: 170,
+    tireNoiseScale: 1.32,
+    accentHex: '#b38353',
+  },
+  {
+    id: 'rock',
+    label: 'Rock',
+    shortLabel: 'ROCK',
+    cruiseSpeed: 2.6,
+    maxManualSpeed: 6.8,
+    accelRate: 4.4,
+    suspensionTravel: 1.9,
+    suspensionFreq: 0.56,
+    articulationScale: 1.68,
+    plumeRate: 0.3,
+    plumeVelocity: 0.52,
+    plumeSize: 0.75,
+    plumeTintHex: 0x9b8c7c,
+    plumeTintMix: 0.25,
+    enginePitchScale: 0.72,
+    engineFilterHz: 135,
+    tireNoiseScale: 0.58,
+    accentHex: '#6eb5a0',
+  },
+];
+
+export const GOAT_MODE_MAP: Record<GoatModeId, GoatModeConfig> = {
+  normal: GOAT_MODES[0],
+  baja: GOAT_MODES[1],
+  mud: GOAT_MODES[2],
+  rock: GOAT_MODES[3],
+};
 export interface PaintFinish {
   id: string;
   name: string;
@@ -81,6 +195,8 @@ export const CAMERA_PRESETS: CameraPresetConfig[] = [
   { id: 'chase', label: 'Chase' },
   { id: 'profile', label: 'Profile' },
   { id: 'aerial', label: 'Aerial' },
+  { id: 'cockpit', label: 'Cockpit' },
+  { id: 'wheel', label: 'Wheel' },
 ];
 
 export interface SceneSnapshot {
@@ -89,6 +205,9 @@ export interface SceneSnapshot {
   isTransferring: boolean;
   targetBiome: BiomeTarget;
   isCruising: boolean;
+  driveMode: DriveMode;
+  goatMode: GoatModeId;
+  campMode: boolean;
   lightsOn: boolean;
   weatherEnabled: boolean;
   paintId: string;
@@ -102,4 +221,7 @@ export interface SceneSnapshot {
   photoMode: boolean;
   photoFrozen: boolean;
   cameraFov: number;
+  speedKmh: number;
+  pitchDeg: number;
+  rollDeg: number;
 }

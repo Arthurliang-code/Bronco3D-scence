@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GOAT_MODE_MAP, type GoatModeId } from '../types/scene';
 import { getLocalBiomeFactor } from './terrain';
 import type { ProceduralTexturePack } from './textures';
 
@@ -17,6 +18,8 @@ export interface SceneParticlesSystem {
     rearRightPos: THREE.Vector3,
     broncoGroundY: number,
     nightFactor: number,
+    goatMode: GoatModeId,
+    driftIntensity: number,
   ) => void;
   dispose: () => void;
 }
@@ -32,6 +35,7 @@ const _tmpColor = new THREE.Color();
 const _dustDesertColor = new THREE.Color(0xd29c68);
 const _dustForestColor = new THREE.Color(0x7d8f7e);
 const _dustNightTint = new THREE.Color(0x2d3748);
+const _goatTintColor = new THREE.Color();
 
 export function createSceneParticles(textures: ProceduralTexturePack): SceneParticlesSystem {
   const group = new THREE.Group();
@@ -79,7 +83,7 @@ export function createSceneParticles(textures: ProceduralTexturePack): ScenePart
   group.add(motePoints);
 
   // --- 2. Rear Tire Trail Kickup Plumes (Desert Sand Plumes <-> Forest Mist/Soil) ---
-  const dustCount = 84;
+  const dustCount = 140;
   const dustPositions = new Float32Array(dustCount * 3);
   const dustVelocities = new Float32Array(dustCount * 3);
   const dustAges = new Float32Array(dustCount);
@@ -183,6 +187,8 @@ export function createSceneParticles(textures: ProceduralTexturePack): ScenePart
       rearRightPos: THREE.Vector3,
       broncoGroundY: number,
       nightFactor: number,
+      goatMode: GoatModeId,
+      driftIntensity: number,
     ) => {
       // 1. Update floating atmospheric motes (morph into warm pulsing fireflies at night!)
       moteMat.size = THREE.MathUtils.lerp(0.36, 0.52, nightFactor);
@@ -252,44 +258,67 @@ export function createSceneParticles(textures: ProceduralTexturePack): ScenePart
       motePosAttr.needsUpdate = true;
       moteColAttr.needsUpdate = true;
 
-      // 2. Update rear tire dust/mist kickup
-      dustMat.color
-        .copy(_dustDesertColor)
-        .lerp(_dustForestColor, biomeProgress)
-        .lerp(_dustNightTint, nightFactor * 0.72);
-      dustMat.opacity = speed > 0.25 ? THREE.MathUtils.lerp(0.46, 0.3, biomeProgress) : 0.0;
+      // 2. Update rear tire dust/mud/roostertail kickup (G.O.A.T. + Drift + Night reactive)
+      const goat = GOAT_MODE_MAP[goatMode];
+      const absSpeed = Math.abs(speed);
+      const activeDrift = THREE.MathUtils.clamp(driftIntensity, 0, 1);
 
-      if (speed > 0.25) {
-        spawnTimer += dt * speed * 9.5;
-        while (spawnTimer >= 1) {
+      dustMat.color.copy(_dustDesertColor).lerp(_dustForestColor, biomeProgress);
+      if (goat.plumeTintMix > 0.01) {
+        _goatTintColor.setHex(goat.plumeTintHex);
+        dustMat.color.lerp(_goatTintColor, goat.plumeTintMix);
+      }
+      dustMat.color.lerp(_dustNightTint, nightFactor * 0.72);
+
+      const isKicking = absSpeed > 0.25;
+      const baseOpacity = THREE.MathUtils.lerp(0.46, 0.34, biomeProgress);
+      const modeOpacityScale =
+        goatMode === 'rock' ? 0.55 : goatMode === 'mud' ? 1.28 : goatMode === 'baja' ? 1.18 : 1.0;
+      dustMat.opacity = isKicking
+        ? Math.min(0.74, baseOpacity * modeOpacityScale + activeDrift * 0.22)
+        : 0.0;
+      dustMat.size = 0.95 * goat.plumeSize * (1 + activeDrift * 0.35);
+
+      if (isKicking) {
+        const spawnBoost = goat.plumeRate * (1 + activeDrift * 1.85);
+        spawnTimer += dt * absSpeed * 9.5 * spawnBoost;
+        let safety = 0;
+        while (spawnTimer >= 1 && safety < 14) {
           spawnTimer -= 1;
+          safety++;
           const idx = dustCursor % dustCount;
           dustCursor++;
           const src = idx % 2 === 0 ? rearLeftPos : rearRightPos;
           const i3 = idx * 3;
-          dustPositions[i3] = src.x + (Math.random() - 0.5) * 0.28;
+          dustPositions[i3] = src.x + (Math.random() - 0.5) * (0.28 + activeDrift * 0.22);
           dustPositions[i3 + 1] = src.y + 0.12 + Math.random() * 0.14;
-          dustPositions[i3 + 2] = src.z + 0.25;
+          dustPositions[i3 + 2] = src.z + (speed >= 0 ? 0.25 : -0.25);
 
-          dustVelocities[i3] = (Math.random() - 0.5) * 0.85;
-          dustVelocities[i3 + 1] = 0.75 + Math.random() * 0.85;
-          dustVelocities[i3 + 2] = speed * 0.52 + Math.random() * 1.1;
+          const velScale = goat.plumeVelocity * (1 + activeDrift * 0.65);
+          const lateralSpray = (0.85 + activeDrift * 2.4) * (Math.random() - 0.5);
+          dustVelocities[i3] = lateralSpray;
+          dustVelocities[i3 + 1] = (0.75 + Math.random() * 0.9) * velScale;
+          dustVelocities[i3 + 2] =
+            (speed >= 0 ? 1 : -1) * (absSpeed * 0.48 + Math.random() * 1.15) * velScale;
 
           dustAges[idx] = 0;
-          dustMaxAges[idx] = 0.65 + Math.random() * 0.55;
+          dustMaxAges[idx] =
+            (0.6 + Math.random() * 0.55) * (goatMode === 'baja' ? 1.2 : goatMode === 'mud' ? 0.88 : 1.0);
         }
+        if (spawnTimer > 2) spawnTimer = 0;
       }
 
+      const gravity = goatMode === 'mud' ? 2.4 : 0.6;
       for (let i = 0; i < dustCount; i++) {
         dustAges[i] += dt;
         const i3 = i * 3;
-        if (dustAges[i] >= dustMaxAges[i] || speed <= 0.25) {
+        if (dustAges[i] >= dustMaxAges[i] || !isKicking) {
           dustPositions[i3 + 1] = -25;
         } else {
           dustPositions[i3] += dustVelocities[i3] * dt;
           dustPositions[i3 + 1] += dustVelocities[i3 + 1] * dt;
           dustPositions[i3 + 2] += dustVelocities[i3 + 2] * dt;
-          dustVelocities[i3 + 1] *= 0.96;
+          dustVelocities[i3 + 1] = dustVelocities[i3 + 1] * 0.96 - gravity * dt;
         }
       }
       dustPosAttr.needsUpdate = true;
