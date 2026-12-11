@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  CircleHelp,
   CloudSun,
   DoorOpen,
   Eye,
@@ -63,6 +64,7 @@ interface ControlDockProps {
   onTogglePhotoFrozen: () => void;
   onChangeCameraFov: (fov: number) => void;
   onCaptureScreenshot: (aspect: PhotoAspect) => void;
+  onOpenGuide: () => void;
 }
 
 type DockTabId = 'drive' | 'world' | 'garage';
@@ -133,6 +135,7 @@ export function ControlDock({
   onTogglePhotoFrozen,
   onChangeCameraFov,
   onCaptureScreenshot,
+  onOpenGuide,
 }: ControlDockProps) {
   const [activeTab, setActiveTab] = useState<DockTabId>('drive');
   const [photoAspect, setPhotoAspect] = useState<PhotoAspect>('full');
@@ -533,15 +536,28 @@ export function ControlDock({
               </span>
             </div>
 
-            <button
-              type="button"
-              onClick={() => onSetPhotoMode(true)}
-              title="Enter Photo Mode (C)"
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-white/16 bg-[#242a31] hover:bg-[#2f3740] text-[#f7f4ee] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e88a3a]"
-            >
-              <Camera className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Photo</span>
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => onSetPhotoMode(true)}
+                title="Enter Photo Mode (C)"
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-white/16 bg-[#242a31] hover:bg-[#2f3740] text-[#f7f4ee] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e88a3a]"
+              >
+                <Camera className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Photo</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenGuide}
+                title="Quick Guide (? or F1)"
+                aria-label="Open Quick Guide"
+                className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-white/12 bg-[#1a1f24] hover:bg-[#262d34] hover:border-[#e88a3a]/45 text-[#d6d2c8] hover:text-[#f7f4ee] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e88a3a]"
+              >
+                <CircleHelp className="w-3.5 h-3.5 text-[#e88a3a]" aria-hidden="true" />
+                <span className="hidden sm:inline">Guide</span>
+              </button>
+            </div>
           </div>
 
           {/* Row 2: Category Tabs (Drive | World | Garage) + Contextual Controls */}

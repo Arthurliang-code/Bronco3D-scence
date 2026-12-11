@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ControlDock } from './components/ControlDock';
+import { GuideModal } from './components/GuideModal';
 import { BroncoSceneEngine } from './scene/BroncoSceneEngine';
 import {
   BRONCO_PAINTS,
@@ -43,6 +44,7 @@ export default function App() {
   const [snapshot, setSnapshot] = useState<SceneSnapshot>(INITIAL_SNAPSHOT);
   const [collapsed, setCollapsed] = useState(false);
   const [photoUiHidden, setPhotoUiHidden] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
   const [webglError, setWebglError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -204,7 +206,8 @@ export default function App() {
   // Keyboard shortcuts:
   // Space (transfer), H (toggle HUD/Photo UI), P (cruise/park or photo freeze),
   // L (lights), E (weather), W (weather ONLY in autopilot — drives forward in manual!),
-  // B (Ford truck horn), C (Photo Mode), T (cycle time presets), Esc (exit Photo Mode)
+  // B (Ford truck horn), C (Photo Mode), T (cycle time presets),
+  // ? / F1 (Quick Guide modal), Esc (close Guide or exit Photo Mode)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -214,6 +217,25 @@ export default function App() {
         target instanceof HTMLSelectElement ||
         target?.isContentEditable
       ) {
+        return;
+      }
+      if (e.key === '?' || e.key === 'F1') {
+        e.preventDefault();
+        setGuideOpen((open) => !open);
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (guideOpen) {
+          e.preventDefault();
+          setGuideOpen(false);
+          return;
+        }
+        if (snapshot.photoMode) {
+          handleSetPhotoMode(false);
+        }
+        return;
+      }
+      if (guideOpen) {
         return;
       }
       if (e.code === 'Space') {
@@ -243,13 +265,12 @@ export default function App() {
         handleTogglePhotoMode();
       } else if (e.key === 't' || e.key === 'T') {
         handleCycleTimePreset();
-      } else if (e.key === 'Escape' && snapshot.photoMode) {
-        handleSetPhotoMode(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    guideOpen,
     snapshot.photoMode,
     handleToggleCruise,
     handleTogglePhotoFrozen,
@@ -306,8 +327,11 @@ export default function App() {
           onTogglePhotoFrozen={handleTogglePhotoFrozen}
           onChangeCameraFov={handleChangeCameraFov}
           onCaptureScreenshot={handleCaptureScreenshot}
+          onOpenGuide={() => setGuideOpen(true)}
         />
       )}
+
+      <GuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
     </main>
   );
 }
