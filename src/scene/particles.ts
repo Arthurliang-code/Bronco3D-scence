@@ -113,6 +113,7 @@ export function createSceneParticles(textures: ProceduralTexturePack): ScenePart
 
   const dustPoints = new THREE.Points(dustGeo, dustMat);
   dustPoints.frustumCulled = false;
+  dustPoints.visible = false;
   group.add(dustPoints);
 
   // --- 3. Volumetric Radial Biome Transfer Frontier Veil (Cylindrical Atmospheric Curtain) ---
@@ -171,6 +172,11 @@ export function createSceneParticles(textures: ProceduralTexturePack): ScenePart
 
   let dustCursor = 0;
   let spawnTimer = 0;
+  let dustDirty = false;
+  let prevMoteNight = Number.NaN;
+  let prevMoteBiome = Number.NaN;
+  let prevMoteWaveRadius = Number.NaN;
+  let prevMoteWaveIntensity = Number.NaN;
 
   return {
     group,
@@ -194,69 +200,98 @@ export function createSceneParticles(textures: ProceduralTexturePack): ScenePart
       moteMat.size = THREE.MathUtils.lerp(0.36, 0.52, nightFactor);
       moteMat.opacity = THREE.MathUtils.lerp(0.72, 0.96, nightFactor);
 
-      for (let i = 0; i < moteCount; i++) {
-        const i3 = i * 3;
-        let x = motePositions[i3];
-        let y = motePositions[i3 + 1];
-        let z = motePositions[i3 + 2];
+      const moteAppearanceChanged =
+        Number.isNaN(prevMoteNight) ||
+        Math.abs(nightFactor - prevMoteNight) > 0.002 ||
+        Math.abs(biomeProgress - prevMoteBiome) > 0.001 ||
+        Math.abs(waveRadius - prevMoteWaveRadius) > 0.05 ||
+        Math.abs(waveIntensity - prevMoteWaveIntensity) > 0.005;
 
-        const phase = moteSeeds[i3];
-        const drift = moteSeeds[i3 + 1];
+      // Skip all mote loops & buffer uploads while Photo Frozen unless lighting/biome changed
+      if (dt > 0 || moteAppearanceChanged) {
+        const moveMotes = dt > 0;
+        const hasWave = waveIntensity > 0.005;
+        const isNight = nightFactor > 0.01;
+        const isMidBiome = biomeProgress > 0.0005 && biomeProgress < 0.9995;
+        const updateColors = moteAppearanceChanged || isNight || hasWave || isMidBiome;
 
-        const localMorph = getLocalBiomeFactor(
-          x,
-          z,
-          broncoX,
-          biomeProgress,
-          waveRadius,
-          waveDirection,
-        );
+        for (let i = 0; i < moteCount; i++) {
+          const i3 = i * 3;
+          let x = motePositions[i3];
+          let y = motePositions[i3 + 1];
+          let z = motePositions[i3 + 2];
 
-        // Desert wind blows briskly sideways; forest pollen & night fireflies meander gently
-        const baseWindX = THREE.MathUtils.lerp(2.4, 0.45, localMorph) * drift;
-        const fireflyWanderX = Math.cos(time * (0.9 + drift * 0.6) + phase) * 0.65;
-        const windX = THREE.MathUtils.lerp(baseWindX, fireflyWanderX, nightFactor * 0.85);
-        const bobY =
-          Math.sin(time * (1.1 + localMorph + nightFactor * 0.7) + phase) *
-            (0.35 + nightFactor * 0.25) +
-          localMorph * (1 - nightFactor * 0.6) * 0.35;
-        x += windX * dt;
-        y += bobY * dt;
-        z += speed * 0.72 * dt;
+          const phase = moteSeeds[i3];
+          const drift = moteSeeds[i3 + 1];
 
-        // Wrap within 62m volume around Bronco
-        if (x > broncoX + 31) x -= 62;
-        if (x < broncoX - 31) x += 62;
-        if (z > 31) z -= 62;
-        if (z < -31) z += 62;
-        if (y > 12.5) y = 0.6;
-        if (y < 0.4) y = 11.5;
+          const localMorph = isMidBiome
+            ? getLocalBiomeFactor(x, z, broncoX, biomeProgress, waveRadius, waveDirection)
+            : biomeProgress <= 0.0005
+              ? 0
+              : 1;
 
-        motePositions[i3] = x;
-        motePositions[i3 + 1] = y;
-        motePositions[i3 + 2] = z;
+          if (moveMotes) {
+            // Desert wind blows briskly sideways; forest pollen & night fireflies meander gently
+            const baseWindX = THREE.MathUtils.lerp(2.4, 0.45, localMorph) * drift;
+            const fireflyWanderX = isNight
+              ? Math.cos(time * (0.9 + drift * 0.6) + phase) * 0.65
+              : 0;
+            const windX = isNight
+              ? THREE.MathUtils.lerp(baseWindX, fireflyWanderX, nightFactor * 0.85)
+              : baseWindX;
+            const bobY =
+              Math.sin(time * (1.1 + localMorph + nightFactor * 0.7) + phase) *
+                (0.35 + nightFactor * 0.25) +
+              localMorph * (1 - nightFactor * 0.6) * 0.35;
+            x += windX * dt;
+            y += bobY * dt;
+            z += speed * 0.72 * dt;
 
-        // Color shift + gentle brightening when crossing the active wave frontier + warm night fireflies
-        const distToWave = Math.abs(Math.hypot(x - broncoX, z) - waveRadius);
-        const onWave = Math.exp(-distToWave * distToWave * 0.06) * waveIntensity;
+            // Wrap within 62m volume around Bronco
+            if (x > broncoX + 31) x -= 62;
+            if (x < broncoX - 31) x += 62;
+            if (z > 31) z -= 62;
+            if (z < -31) z += 62;
+            if (y > 12.5) y = 0.6;
+            if (y < 0.4) y = 11.5;
 
-        _tmpColor.copy(_desertMoteColor).lerp(_forestMoteColor, localMorph);
-        if (nightFactor > 0.01) {
-          const pulseWave = 0.5 + 0.5 * Math.sin(time * (2.0 + drift * 2.4) + phase * 3.1);
-          const fireflyBlink = 0.18 + 1.25 * pulseWave * pulseWave;
-          _fireflyTarget.copy(_fireflyWarmColor).lerp(_fireflyForestColor, localMorph);
-          _fireflyTarget.multiplyScalar(fireflyBlink);
-          _tmpColor.lerp(_fireflyTarget, nightFactor);
+            motePositions[i3] = x;
+            motePositions[i3 + 1] = y;
+            motePositions[i3 + 2] = z;
+          }
+
+          if (updateColors) {
+            _tmpColor.copy(_desertMoteColor).lerp(_forestMoteColor, localMorph);
+            if (isNight) {
+              const pulseWave = 0.5 + 0.5 * Math.sin(time * (2.0 + drift * 2.4) + phase * 3.1);
+              const fireflyBlink = 0.18 + 1.25 * pulseWave * pulseWave;
+              _fireflyTarget.copy(_fireflyWarmColor).lerp(_fireflyForestColor, localMorph);
+              _fireflyTarget.multiplyScalar(fireflyBlink);
+              _tmpColor.lerp(_fireflyTarget, nightFactor);
+            }
+            if (hasWave) {
+              const distToWave = Math.abs(Math.hypot(x - broncoX, z) - waveRadius);
+              const onWave = Math.exp(-distToWave * distToWave * 0.06) * waveIntensity;
+              if (onWave > 0.05) {
+                _tmpColor.lerp(_frontierMoteColor, Math.min(1, onWave * 0.85));
+              }
+            }
+            moteColors[i3] = _tmpColor.r;
+            moteColors[i3 + 1] = _tmpColor.g;
+            moteColors[i3 + 2] = _tmpColor.b;
+          }
         }
-        if (onWave > 0.05) {
-          _tmpColor.lerp(_frontierMoteColor, Math.min(1, onWave * 0.85));
+        if (moveMotes) {
+          motePosAttr.needsUpdate = true;
         }
-        moteColors[i3] = _tmpColor.r;
-        moteColors[i3 + 1] = _tmpColor.g;
-        moteColors[i3 + 2] = _tmpColor.b;
+        if (updateColors) {
+          moteColAttr.needsUpdate = true;
+        }
+        prevMoteNight = nightFactor;
+        prevMoteBiome = biomeProgress;
+        prevMoteWaveRadius = waveRadius;
+        prevMoteWaveIntensity = waveIntensity;
       }
-      motePosAttr.needsUpdate = true;
-      moteColAttr.needsUpdate = true;
 
       // 2. Update rear tire dust/mud/roostertail kickup (G.O.A.T. + Drift + Night reactive)
       const goat = GOAT_MODE_MAP[goatMode];
@@ -279,49 +314,62 @@ export function createSceneParticles(textures: ProceduralTexturePack): ScenePart
         : 0.0;
       dustMat.size = 0.95 * goat.plumeSize * (1 + activeDrift * 0.35);
 
-      if (isKicking) {
-        const spawnBoost = goat.plumeRate * (1 + activeDrift * 1.85);
-        spawnTimer += dt * absSpeed * 9.5 * spawnBoost;
-        let safety = 0;
-        while (spawnTimer >= 1 && safety < 14) {
-          spawnTimer -= 1;
-          safety++;
-          const idx = dustCursor % dustCount;
-          dustCursor++;
-          const src = idx % 2 === 0 ? rearLeftPos : rearRightPos;
-          const i3 = idx * 3;
-          dustPositions[i3] = src.x + (Math.random() - 0.5) * (0.28 + activeDrift * 0.22);
-          dustPositions[i3 + 1] = src.y + 0.12 + Math.random() * 0.14;
-          dustPositions[i3 + 2] = src.z + (speed >= 0 ? 0.25 : -0.25);
+      // Skip tire plume simulation & GPU buffer upload while Photo Frozen (dt === 0)
+      if (dt > 0) {
+        if (isKicking) {
+          const spawnBoost = goat.plumeRate * (1 + activeDrift * 1.85);
+          spawnTimer += dt * absSpeed * 9.5 * spawnBoost;
+          let safety = 0;
+          while (spawnTimer >= 1 && safety < 14) {
+            spawnTimer -= 1;
+            safety++;
+            const idx = dustCursor % dustCount;
+            dustCursor++;
+            const src = idx % 2 === 0 ? rearLeftPos : rearRightPos;
+            const i3 = idx * 3;
+            dustPositions[i3] = src.x + (Math.random() - 0.5) * (0.28 + activeDrift * 0.22);
+            dustPositions[i3 + 1] = src.y + 0.12 + Math.random() * 0.14;
+            dustPositions[i3 + 2] = src.z + (speed >= 0 ? 0.25 : -0.25);
 
-          const velScale = goat.plumeVelocity * (1 + activeDrift * 0.65);
-          const lateralSpray = (0.85 + activeDrift * 2.4) * (Math.random() - 0.5);
-          dustVelocities[i3] = lateralSpray;
-          dustVelocities[i3 + 1] = (0.75 + Math.random() * 0.9) * velScale;
-          dustVelocities[i3 + 2] =
-            (speed >= 0 ? 1 : -1) * (absSpeed * 0.48 + Math.random() * 1.15) * velScale;
+            const velScale = goat.plumeVelocity * (1 + activeDrift * 0.65);
+            const lateralSpray = (0.85 + activeDrift * 2.4) * (Math.random() - 0.5);
+            dustVelocities[i3] = lateralSpray;
+            dustVelocities[i3 + 1] = (0.75 + Math.random() * 0.9) * velScale;
+            dustVelocities[i3 + 2] =
+              (speed >= 0 ? 1 : -1) * (absSpeed * 0.48 + Math.random() * 1.15) * velScale;
 
-          dustAges[idx] = 0;
-          dustMaxAges[idx] =
-            (0.6 + Math.random() * 0.55) * (goatMode === 'baja' ? 1.2 : goatMode === 'mud' ? 0.88 : 1.0);
+            dustAges[idx] = 0;
+            dustMaxAges[idx] =
+              (0.6 + Math.random() * 0.55) * (goatMode === 'baja' ? 1.2 : goatMode === 'mud' ? 0.88 : 1.0);
+          }
+          if (spawnTimer > 2) spawnTimer = 0;
+
+          const gravity = goatMode === 'mud' ? 2.4 : 0.6;
+          for (let i = 0; i < dustCount; i++) {
+            dustAges[i] += dt;
+            const i3 = i * 3;
+            if (dustAges[i] >= dustMaxAges[i]) {
+              dustPositions[i3 + 1] = -25;
+            } else {
+              dustPositions[i3] += dustVelocities[i3] * dt;
+              dustPositions[i3 + 1] += dustVelocities[i3 + 1] * dt;
+              dustPositions[i3 + 2] += dustVelocities[i3 + 2] * dt;
+              dustVelocities[i3 + 1] = dustVelocities[i3 + 1] * 0.96 - gravity * dt;
+            }
+          }
+          dustPoints.visible = true;
+          dustPosAttr.needsUpdate = true;
+          dustDirty = true;
+        } else if (dustDirty) {
+          // Tuck active plumes underground once when parked, then stop uploading every frame
+          for (let i = 0; i < dustCount; i++) {
+            dustPositions[i * 3 + 1] = -25;
+          }
+          dustPoints.visible = false;
+          dustPosAttr.needsUpdate = true;
+          dustDirty = false;
         }
-        if (spawnTimer > 2) spawnTimer = 0;
       }
-
-      const gravity = goatMode === 'mud' ? 2.4 : 0.6;
-      for (let i = 0; i < dustCount; i++) {
-        dustAges[i] += dt;
-        const i3 = i * 3;
-        if (dustAges[i] >= dustMaxAges[i] || !isKicking) {
-          dustPositions[i3 + 1] = -25;
-        } else {
-          dustPositions[i3] += dustVelocities[i3] * dt;
-          dustPositions[i3 + 1] += dustVelocities[i3 + 1] * dt;
-          dustPositions[i3 + 2] += dustVelocities[i3 + 2] * dt;
-          dustVelocities[i3 + 1] = dustVelocities[i3 + 1] * 0.96 - gravity * dt;
-        }
-      }
-      dustPosAttr.needsUpdate = true;
 
       // 3. Update expanding radial biome frontier veil
       const showRing = waveIntensity > 0.015 && waveRadius > 1.2 && waveRadius < 76;

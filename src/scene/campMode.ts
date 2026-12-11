@@ -583,6 +583,7 @@ export function createCampModeSystem(textures: ProceduralTexturePack): CampModeS
 
   // State
   let deployProgress = 0;
+  let embersInitialized = false;
 
   return {
     vehicleGroup,
@@ -695,30 +696,33 @@ export function createCampModeSystem(textures: ProceduralTexturePack): CampModeS
       fireLight.position.z = Math.cos(time * 9.1) * 0.06;
       fireLight.position.y = 0.72 + Math.sin(time * 13.0) * 0.04;
 
-      // Rising glowing ember particles
+      // Rising glowing ember particles (skip loop & upload while Photo Frozen)
       emberMat.opacity = fireIgnite * 0.92;
-      for (let i = 0; i < emberCount; i++) {
-        emberAges[i] += dt;
-        const i3 = i * 3;
-        if (emberAges[i] >= emberMaxAges[i]) {
-          emberAges[i] = 0;
-          emberMaxAges[i] = 1.0 + Math.random() * 1.2;
-        }
-        const age = emberAges[i];
-        const lifeT = age / emberMaxAges[i];
-        const phase = emberSeeds[i3];
-        const riseSpeed = emberSeeds[i3 + 1];
-        const swirlR = emberSeeds[i3 + 2] * (0.4 + lifeT * 1.6);
+      if (dt > 0 || !embersInitialized) {
+        embersInitialized = true;
+        for (let i = 0; i < emberCount; i++) {
+          emberAges[i] += dt;
+          const i3 = i * 3;
+          if (emberAges[i] >= emberMaxAges[i]) {
+            emberAges[i] = 0;
+            emberMaxAges[i] = 1.0 + Math.random() * 1.2;
+          }
+          const age = emberAges[i];
+          const lifeT = age / emberMaxAges[i];
+          const phase = emberSeeds[i3];
+          const riseSpeed = emberSeeds[i3 + 1];
+          const swirlR = emberSeeds[i3 + 2] * (0.4 + lifeT * 1.6);
 
-        if (fireIgnite < 0.05) {
-          emberPositions[i3 + 1] = -20;
-        } else {
-          emberPositions[i3] = Math.cos(phase + age * 2.8) * swirlR + lifeT * 0.28;
-          emberPositions[i3 + 1] = 0.25 + age * riseSpeed;
-          emberPositions[i3 + 2] = Math.sin(phase + age * 2.6) * swirlR;
+          if (fireIgnite < 0.05) {
+            emberPositions[i3 + 1] = -20;
+          } else {
+            emberPositions[i3] = Math.cos(phase + age * 2.8) * swirlR + lifeT * 0.28;
+            emberPositions[i3 + 1] = 0.25 + age * riseSpeed;
+            emberPositions[i3 + 2] = Math.sin(phase + age * 2.6) * swirlR;
+          }
         }
+        emberPosAttr.needsUpdate = true;
       }
-      emberPosAttr.needsUpdate = true;
     },
     dispose: () => {
       for (const g of geometries) g.dispose();

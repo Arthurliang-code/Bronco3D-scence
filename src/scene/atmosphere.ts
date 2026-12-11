@@ -36,6 +36,7 @@ const _dustNightHaze = new THREE.Color(0x283448);
 
 interface FogPatchSlot {
   mesh: THREE.Mesh;
+  mat: THREE.ShaderMaterial;
   side: number;
   trailOffset: number;
   baseZ: number;
@@ -48,6 +49,7 @@ interface FogPatchSlot {
 
 interface GodRaySlot {
   mesh: THREE.Mesh;
+  mat: THREE.ShaderMaterial;
   side: number;
   trailOffset: number;
   baseZ: number;
@@ -291,6 +293,7 @@ export function createAtmosphericEffects(
     const fMesh = new THREE.Mesh(flareGeo, fMat);
     fMesh.frustumCulled = false;
     fMesh.renderOrder = 11;
+    fMesh.visible = false;
     group.add(fMesh);
     flareMeshes.push({ mesh: fMesh, mat: fMat, t: fc.t, scale: fc.scale, baseOpacity: fc.opacity });
   }
@@ -379,10 +382,12 @@ export function createAtmosphericEffects(
     const mesh = new THREE.Mesh(fogBankGeo, fMat);
     mesh.frustumCulled = false;
     mesh.renderOrder = 5;
+    mesh.visible = false;
     group.add(mesh);
 
     fogSlots.push({
       mesh,
+      mat: fMat,
       side,
       trailOffset,
       baseZ,
@@ -462,10 +467,12 @@ export function createAtmosphericEffects(
     const mesh = new THREE.Mesh(rayGeo, rMat);
     mesh.frustumCulled = false;
     mesh.renderOrder = 6;
+    mesh.visible = false;
     group.add(mesh);
 
     raySlots.push({
       mesh,
+      mat: rMat,
       side,
       trailOffset,
       baseZ,
@@ -475,6 +482,10 @@ export function createAtmosphericEffects(
   }
 
   let weatherScale = 1.0;
+  let flaresHidden = true;
+  let forestFogHidden = true;
+  let forestRaysHidden = true;
+  const _atmoResult = { sunGlareFactor: 0, canopyDappleLight: 1 };
 
   function wrapLocalZ(baseZ: number, travelZ: number): number {
     const shifted = (((baseZ + travelZ) % SPAN_Z) + SPAN_Z) % SPAN_Z;
@@ -521,58 +532,61 @@ export function createAtmosphericEffects(
         grainMat.opacity = 0.68 * desertStrength * (0.8 + 0.2 * gust) * (0.45 + 0.55 * dayLightFactor);
         hazeMat.opacity = 0.19 * desertStrength * (0.82 + 0.18 * gust) * (0.35 + 0.65 * dayLightFactor);
 
-        for (let i = 0; i < grainCount; i++) {
-          const i3 = i * 3;
-          let x = grainPos[i3];
-          let y = grainPos[i3 + 1];
-          let z = grainPos[i3 + 2];
+        // Skip particle advection and GPU buffer uploads when frozen (dt === 0)
+        if (dt > 0) {
+          for (let i = 0; i < grainCount; i++) {
+            const i3 = i * 3;
+            let x = grainPos[i3];
+            let y = grainPos[i3 + 1];
+            let z = grainPos[i3 + 2];
 
-          const spd = grainSeeds[i3];
-          const ph = grainSeeds[i3 + 1];
-          const vDrift = grainSeeds[i3 + 2];
+            const spd = grainSeeds[i3];
+            const ph = grainSeeds[i3 + 1];
+            const vDrift = grainSeeds[i3 + 2];
 
-          x += (6.8 * gust * spd) * dt;
-          y += (Math.sin(time * 2.2 + ph) * 0.65 * vDrift) * dt;
-          z += (speed * 0.85 + 1.8 * gust) * dt;
+            x += (6.8 * gust * spd) * dt;
+            y += (Math.sin(time * 2.2 + ph) * 0.65 * vDrift) * dt;
+            z += (speed * 0.85 + 1.8 * gust) * dt;
 
-          if (x > broncoX + 28) x -= 56;
-          if (x < broncoX - 28) x += 56;
-          if (z > 28) z -= 56;
-          if (z < -28) z += 56;
-          if (y < 0.25) y = 7.8;
-          if (y > 8.6) y = 0.35;
+            if (x > broncoX + 28) x -= 56;
+            if (x < broncoX - 28) x += 56;
+            if (z > 28) z -= 56;
+            if (z < -28) z += 56;
+            if (y < 0.25) y = 7.8;
+            if (y > 8.6) y = 0.35;
 
-          grainPos[i3] = x;
-          grainPos[i3 + 1] = y;
-          grainPos[i3 + 2] = z;
+            grainPos[i3] = x;
+            grainPos[i3 + 1] = y;
+            grainPos[i3 + 2] = z;
+          }
+          grainPosAttr.needsUpdate = true;
+
+          for (let i = 0; i < hazeCount; i++) {
+            const i3 = i * 3;
+            let x = hazePos[i3];
+            let y = hazePos[i3 + 1];
+            let z = hazePos[i3 + 2];
+
+            const spd = hazeSeeds[i * 2];
+            const ph = hazeSeeds[i * 2 + 1];
+
+            x += 3.6 * gust * spd * dt;
+            y += Math.sin(time * 0.9 + ph) * 0.18 * dt;
+            z += (speed * 0.6 + 0.9 * gust) * dt;
+
+            if (x > broncoX + 32) x -= 64;
+            if (x < broncoX - 32) x += 64;
+            if (z > 32) z -= 64;
+            if (z < -32) z += 64;
+            if (y < 0.5) y = 3.2;
+            if (y > 4.1) y = 0.65;
+
+            hazePos[i3] = x;
+            hazePos[i3 + 1] = y;
+            hazePos[i3 + 2] = z;
+          }
+          hazePosAttr.needsUpdate = true;
         }
-        grainPosAttr.needsUpdate = true;
-
-        for (let i = 0; i < hazeCount; i++) {
-          const i3 = i * 3;
-          let x = hazePos[i3];
-          let y = hazePos[i3 + 1];
-          let z = hazePos[i3 + 2];
-
-          const spd = hazeSeeds[i * 2];
-          const ph = hazeSeeds[i * 2 + 1];
-
-          x += 3.6 * gust * spd * dt;
-          y += Math.sin(time * 0.9 + ph) * 0.18 * dt;
-          z += (speed * 0.6 + 0.9 * gust) * dt;
-
-          if (x > broncoX + 32) x -= 64;
-          if (x < broncoX - 32) x += 64;
-          if (z > 32) z -= 64;
-          if (z < -32) z += 64;
-          if (y < 0.5) y = 3.2;
-          if (y > 4.1) y = 0.65;
-
-          hazePos[i3] = x;
-          hazePos[i3 + 1] = y;
-          hazePos[i3 + 2] = z;
-        }
-        hazePosAttr.needsUpdate = true;
       }
 
       // -----------------------------------------------------------------------
@@ -614,126 +628,145 @@ export function createAtmosphericEffects(
         _camRight.set(1, 0, 0).applyQuaternion(camera.quaternion);
         _camUp.set(0, 1, 0).applyQuaternion(camera.quaternion);
 
-        for (let i = 0; i < flareMeshes.length; i++) {
-          const fl = flareMeshes[i];
-          fl.mesh.visible = flareVis > 0.01;
-          if (!fl.mesh.visible) continue;
+        if (flareVis > 0.01) {
+          flaresHidden = false;
+          for (let i = 0; i < flareMeshes.length; i++) {
+            const fl = flareMeshes[i];
+            fl.mesh.visible = true;
 
-          const fx = _sunNdc.x * fl.t * halfW;
-          const fy = _sunNdc.y * fl.t * halfH;
-          _flarePos
-            .copy(camera.position)
-            .addScaledVector(_camForward, flareDist)
-            .addScaledVector(_camRight, fx)
-            .addScaledVector(_camUp, fy);
+            const fx = _sunNdc.x * fl.t * halfW;
+            const fy = _sunNdc.y * fl.t * halfH;
+            _flarePos
+              .copy(camera.position)
+              .addScaledVector(_camForward, flareDist)
+              .addScaledVector(_camRight, fx)
+              .addScaledVector(_camUp, fy);
 
-          fl.mesh.position.copy(_flarePos);
-          fl.mesh.quaternion.copy(camera.quaternion);
-          fl.mesh.scale.setScalar(fl.scale * (0.85 + 0.3 * viewGlare));
-          fl.mat.uniforms.uOpacity.value = fl.baseOpacity * flareVis;
+            fl.mesh.position.copy(_flarePos);
+            fl.mesh.quaternion.copy(camera.quaternion);
+            fl.mesh.scale.setScalar(fl.scale * (0.85 + 0.3 * viewGlare));
+            fl.mat.uniforms.uOpacity.value = fl.baseOpacity * flareVis;
+          }
+        } else if (!flaresHidden) {
+          for (let i = 0; i < flareMeshes.length; i++) {
+            flareMeshes[i].mesh.visible = false;
+          }
+          flaresHidden = true;
         }
-      } else {
+      } else if (!flaresHidden) {
         for (let i = 0; i < flareMeshes.length; i++) {
           flareMeshes[i].mesh.visible = false;
         }
+        flaresHidden = true;
       }
 
       // -----------------------------------------------------------------------
       // 3. Update Forest Volumetric Layered Ground Mist & Fog Banks
       // -----------------------------------------------------------------------
-      fogSharedTime.value = time;
       const anyForestFog = weatherScale > 0.01 && biomeProgress > 0.01;
-      _fogCurLow.copy(_fogDayLow).lerp(_fogSunsetLow, sunsetFactor).lerp(_fogNightLow, nightFactor);
-      _fogCurHigh.copy(_fogDayHigh).lerp(_fogSunsetHigh, sunsetFactor).lerp(_fogNightHigh, nightFactor);
-
-      for (let i = 0; i < fogSlots.length; i++) {
-        const slot = fogSlots[i];
-        if (!anyForestFog) {
-          slot.mesh.visible = false;
-          continue;
+      if (!anyForestFog) {
+        if (!forestFogHidden) {
+          for (let i = 0; i < fogSlots.length; i++) {
+            fogSlots[i].mesh.visible = false;
+          }
+          forestFogHidden = true;
         }
+      } else {
+        forestFogHidden = false;
+        fogSharedTime.value = time;
+        _fogCurLow.copy(_fogDayLow).lerp(_fogSunsetLow, sunsetFactor).lerp(_fogNightLow, nightFactor);
+        _fogCurHigh.copy(_fogDayHigh).lerp(_fogSunsetHigh, sunsetFactor).lerp(_fogNightHigh, nightFactor);
 
-        const localZ = wrapLocalZ(slot.baseZ, travelZ * 0.85);
-        const wz = localZ - travelZ;
-        const trailX = getTrailCenterX(wz);
-        const driftX = Math.sin(time * slot.driftSpeed + slot.phase) * 2.2;
-        const localX = trailX + (slot.side === 0 ? slot.trailOffset : slot.side * slot.trailOffset) + driftX;
+        for (let i = 0; i < fogSlots.length; i++) {
+          const slot = fogSlots[i];
+          const localZ = wrapLocalZ(slot.baseZ, travelZ * 0.85);
+          const wz = localZ - travelZ;
+          const trailX = getTrailCenterX(wz);
+          const driftX = Math.sin(time * slot.driftSpeed + slot.phase) * 2.2;
+          const localX = trailX + (slot.side === 0 ? slot.trailOffset : slot.side * slot.trailOffset) + driftX;
 
-        const localMorph = getLocalBiomeFactor(
-          localX,
-          localZ,
-          broncoX,
-          biomeProgress,
-          waveRadius,
-          waveDirection,
-        );
+          const localMorph = getLocalBiomeFactor(
+            localX,
+            localZ,
+            broncoX,
+            biomeProgress,
+            waveRadius,
+            waveDirection,
+          );
 
-        // Distance fade so fog sheets never clip harshly right against the lens
-        const distToCam = Math.hypot(localX - camera.position.x, localZ - camera.position.z);
-        const nearFade = THREE.MathUtils.smoothstep(distToCam, 4.5, 13.0);
-        const farFade = 1.0 - THREE.MathUtils.smoothstep(distToCam, 42.0, 62.0);
-        const opacity = localMorph * weatherScale * nearFade * farFade * (0.28 + nightFactor * 0.06);
+          // Distance fade so fog sheets never clip harshly right against the lens
+          const distToCam = Math.hypot(localX - camera.position.x, localZ - camera.position.z);
+          const nearFade = THREE.MathUtils.smoothstep(distToCam, 4.5, 13.0);
+          const farFade = 1.0 - THREE.MathUtils.smoothstep(distToCam, 42.0, 62.0);
+          const opacity = localMorph * weatherScale * nearFade * farFade * (0.28 + nightFactor * 0.06);
 
-        if (opacity <= 0.005) {
-          slot.mesh.visible = false;
-          continue;
+          if (opacity <= 0.005) {
+            slot.mesh.visible = false;
+            continue;
+          }
+
+          slot.mesh.visible = true;
+          const groundY = getTerrainHeight(localX, localZ, travelZ, localMorph);
+          slot.mesh.position.set(localX, groundY + slot.baseY, localZ);
+          // Billboard gently toward camera yaw while staying upright
+          slot.mesh.lookAt(camera.position.x, groundY + slot.baseY, camera.position.z);
+          slot.mesh.scale.set(slot.scaleX, slot.scaleY, 1);
+          const fUniforms = slot.mat.uniforms;
+          fUniforms.uOpacity.value = opacity;
+          (fUniforms.uColorLow.value as THREE.Color).copy(_fogCurLow);
+          (fUniforms.uColorHigh.value as THREE.Color).copy(_fogCurHigh);
         }
-
-        slot.mesh.visible = true;
-        const groundY = getTerrainHeight(localX, localZ, travelZ, localMorph);
-        slot.mesh.position.set(localX, groundY + slot.baseY, localZ);
-        // Billboard gently toward camera yaw while staying upright
-        slot.mesh.lookAt(camera.position.x, groundY + slot.baseY, camera.position.z);
-        slot.mesh.scale.set(slot.scaleX, slot.scaleY, 1);
-        const fUniforms = (slot.mesh.material as THREE.ShaderMaterial).uniforms;
-        fUniforms.uOpacity.value = opacity;
-        (fUniforms.uColorLow.value as THREE.Color).copy(_fogCurLow);
-        (fUniforms.uColorHigh.value as THREE.Color).copy(_fogCurHigh);
       }
 
       // -----------------------------------------------------------------------
       // 4. Update Forest Volumetric Diagonal Sunbeam God-Rays
       // -----------------------------------------------------------------------
-      raySharedTime.value = time;
       const rayDayVis = dayLightFactor * sunAboveFactor;
-      _rayCurCol.copy(_rayDayCol).lerp(_raySunsetCol, sunsetFactor);
-      // Align sunbeam shaft axis with forest sun direction
-      _quat.setFromUnitVectors(_upAxis, _beamDir);
-
-      for (let i = 0; i < raySlots.length; i++) {
-        const slot = raySlots[i];
-        if (!anyForestFog || rayDayVis <= 0.01) {
-          slot.mesh.visible = false;
-          continue;
+      const anyForestRays = anyForestFog && rayDayVis > 0.01;
+      if (!anyForestRays) {
+        if (!forestRaysHidden) {
+          for (let i = 0; i < raySlots.length; i++) {
+            raySlots[i].mesh.visible = false;
+          }
+          forestRaysHidden = true;
         }
+      } else {
+        forestRaysHidden = false;
+        raySharedTime.value = time;
+        _rayCurCol.copy(_rayDayCol).lerp(_raySunsetCol, sunsetFactor);
+        // Align sunbeam shaft axis with forest sun direction
+        _quat.setFromUnitVectors(_upAxis, _beamDir);
 
-        const localZ = wrapLocalZ(slot.baseZ, travelZ);
-        const wz = localZ - travelZ;
-        const trailX = getTrailCenterX(wz);
-        const localX = trailX + slot.side * slot.trailOffset;
+        for (let i = 0; i < raySlots.length; i++) {
+          const slot = raySlots[i];
+          const localZ = wrapLocalZ(slot.baseZ, travelZ);
+          const wz = localZ - travelZ;
+          const trailX = getTrailCenterX(wz);
+          const localX = trailX + slot.side * slot.trailOffset;
 
-        const localMorph = getLocalBiomeFactor(
-          localX,
-          localZ,
-          broncoX,
-          biomeProgress,
-          waveRadius,
-          waveDirection,
-        );
-        const opacity = slot.baseOpacity * localMorph * weatherScale * rayDayVis;
+          const localMorph = getLocalBiomeFactor(
+            localX,
+            localZ,
+            broncoX,
+            biomeProgress,
+            waveRadius,
+            waveDirection,
+          );
+          const opacity = slot.baseOpacity * localMorph * weatherScale * rayDayVis;
 
-        if (opacity <= 0.004) {
-          slot.mesh.visible = false;
-          continue;
+          if (opacity <= 0.004) {
+            slot.mesh.visible = false;
+            continue;
+          }
+
+          slot.mesh.visible = true;
+          const groundY = getTerrainHeight(localX, localZ, travelZ, localMorph);
+          slot.mesh.position.set(localX, groundY + 8.5, localZ);
+          slot.mesh.quaternion.copy(_quat);
+          const rUniforms = slot.mat.uniforms;
+          rUniforms.uOpacity.value = opacity;
+          (rUniforms.uColor.value as THREE.Color).copy(_rayCurCol);
         }
-
-        slot.mesh.visible = true;
-        const groundY = getTerrainHeight(localX, localZ, travelZ, localMorph);
-        slot.mesh.position.set(localX, groundY + 8.5, localZ);
-        slot.mesh.quaternion.copy(_quat);
-        const rUniforms = (slot.mesh.material as THREE.ShaderMaterial).uniforms;
-        rUniforms.uOpacity.value = opacity;
-        (rUniforms.uColor.value as THREE.Color).copy(_rayCurCol);
       }
 
       // Dappled upper-canopy sunlight flicker on the Bronco as it drives beneath forest pines
@@ -744,7 +777,9 @@ export function createAtmosphericEffects(
             Math.cos(travelZ * 0.89 - time * 1.15 + broncoY) * 0.45);
       const canopyDappleLight = THREE.MathUtils.lerp(1.0, 0.78 + canopyWave * 0.34, forestStrength);
 
-      return { sunGlareFactor, canopyDappleLight };
+      _atmoResult.sunGlareFactor = sunGlareFactor;
+      _atmoResult.canopyDappleLight = canopyDappleLight;
+      return _atmoResult;
     },
     dispose: () => {
       for (const g of geometries) g.dispose();

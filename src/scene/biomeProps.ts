@@ -552,6 +552,15 @@ export function createBiomePropsSystem(): BiomePropsSystem {
     if (coupledMesh) coupledMesh.instanceMatrix.needsUpdate = true;
   }
 
+  let prevTravelZ = Number.NaN;
+  let prevBroncoX = Number.NaN;
+  let prevBiomeProgress = Number.NaN;
+  let prevWaveRadius = Number.NaN;
+  let prevWaveDirection = 0;
+  let prevTime = Number.NaN;
+  let prevDesertVisible = false;
+  let prevForestVisible = false;
+
   return {
     group,
     update: (
@@ -562,101 +571,146 @@ export function createBiomePropsSystem(): BiomePropsSystem {
       waveDirection: number,
       time: number,
     ) => {
-      // Desert layers
-      updateLayer(
-        saguaroMesh,
-        saguaroSlots,
-        travelZ,
-        broncoX,
-        biomeProgress,
-        waveRadius,
-        waveDirection,
-        false,
-        time,
-        0.006,
-        1.8,
-      );
-      updateLayer(
-        mesaMesh,
-        mesaSlots,
-        travelZ,
-        broncoX,
-        biomeProgress,
-        waveRadius,
-        waveDirection,
-        false,
-        time,
-        0,
-        4.2,
-      );
-      updateLayer(
-        agaveMesh,
-        agaveSlots,
-        travelZ,
-        broncoX,
-        biomeProgress,
-        waveRadius,
-        waveDirection,
-        false,
-        time,
-        0.025,
-        0.55,
-      );
-      updateLayer(
-        desertRockMesh,
-        desertRockSlots,
-        travelZ,
-        broncoX,
-        biomeProgress,
-        waveRadius,
-        waveDirection,
-        false,
-        time,
-        0,
-        0.95,
-      );
+      const desertVisible = biomeProgress < 0.9995;
+      const forestVisible = biomeProgress > 0.0005;
 
-      // Forest layers
-      updateLayer(
-        pineFoliageMesh,
-        pineSlots,
-        travelZ,
-        broncoX,
-        biomeProgress,
-        waveRadius,
-        waveDirection,
-        true,
-        time,
-        0.022,
-        2.8,
-        pineTrunkMesh,
-      );
-      updateLayer(
-        fernMesh,
-        fernSlots,
-        travelZ,
-        broncoX,
-        biomeProgress,
-        waveRadius,
-        waveDirection,
-        true,
-        time,
-        0.045,
-        0.45,
-      );
-      updateLayer(
-        forestRockMesh,
-        forestRockSlots,
-        travelZ,
-        broncoX,
-        biomeProgress,
-        waveRadius,
-        waveDirection,
-        true,
-        time,
-        0,
-        0.9,
-      );
+      saguaroMesh.visible = desertVisible;
+      mesaMesh.visible = desertVisible;
+      agaveMesh.visible = desertVisible;
+      desertRockMesh.visible = desertVisible;
+
+      pineTrunkMesh.visible = forestVisible;
+      pineFoliageMesh.visible = forestVisible;
+      fernMesh.visible = forestVisible;
+      forestRockMesh.visible = forestVisible;
+
+      const spatialChanged =
+        Number.isNaN(prevTravelZ) ||
+        Math.abs(travelZ - prevTravelZ) > 1e-5 ||
+        Math.abs(broncoX - prevBroncoX) > 1e-5 ||
+        Math.abs(biomeProgress - prevBiomeProgress) > 1e-5 ||
+        Math.abs(waveRadius - prevWaveRadius) > 1e-4 ||
+        waveDirection !== prevWaveDirection;
+      const timeChanged = Number.isNaN(prevTime) || Math.abs(time - prevTime) > 1e-6;
+
+      // Desert layers (skipped completely in pure forest; static layers skipped when stationary)
+      if (desertVisible) {
+        const forceDesert = !prevDesertVisible;
+        if (forceDesert || spatialChanged || timeChanged) {
+          updateLayer(
+            saguaroMesh,
+            saguaroSlots,
+            travelZ,
+            broncoX,
+            biomeProgress,
+            waveRadius,
+            waveDirection,
+            false,
+            time,
+            0.006,
+            1.8,
+          );
+          updateLayer(
+            agaveMesh,
+            agaveSlots,
+            travelZ,
+            broncoX,
+            biomeProgress,
+            waveRadius,
+            waveDirection,
+            false,
+            time,
+            0.025,
+            0.55,
+          );
+        }
+        if (forceDesert || spatialChanged) {
+          updateLayer(
+            mesaMesh,
+            mesaSlots,
+            travelZ,
+            broncoX,
+            biomeProgress,
+            waveRadius,
+            waveDirection,
+            false,
+            time,
+            0,
+            4.2,
+          );
+          updateLayer(
+            desertRockMesh,
+            desertRockSlots,
+            travelZ,
+            broncoX,
+            biomeProgress,
+            waveRadius,
+            waveDirection,
+            false,
+            time,
+            0,
+            0.95,
+          );
+        }
+      }
+
+      // Forest layers (skipped completely in pure desert; static rocks skipped when stationary)
+      if (forestVisible) {
+        const forceForest = !prevForestVisible;
+        if (forceForest || spatialChanged || timeChanged) {
+          updateLayer(
+            pineFoliageMesh,
+            pineSlots,
+            travelZ,
+            broncoX,
+            biomeProgress,
+            waveRadius,
+            waveDirection,
+            true,
+            time,
+            0.022,
+            2.8,
+            pineTrunkMesh,
+          );
+          updateLayer(
+            fernMesh,
+            fernSlots,
+            travelZ,
+            broncoX,
+            biomeProgress,
+            waveRadius,
+            waveDirection,
+            true,
+            time,
+            0.045,
+            0.45,
+          );
+        }
+        if (forceForest || spatialChanged) {
+          updateLayer(
+            forestRockMesh,
+            forestRockSlots,
+            travelZ,
+            broncoX,
+            biomeProgress,
+            waveRadius,
+            waveDirection,
+            true,
+            time,
+            0,
+            0.9,
+          );
+        }
+      }
+
+      prevTravelZ = travelZ;
+      prevBroncoX = broncoX;
+      prevBiomeProgress = biomeProgress;
+      prevWaveRadius = waveRadius;
+      prevWaveDirection = waveDirection;
+      prevTime = time;
+      prevDesertVisible = desertVisible;
+      prevForestVisible = forestVisible;
     },
     dispose: () => {
       for (const g of geometries) g.dispose();
