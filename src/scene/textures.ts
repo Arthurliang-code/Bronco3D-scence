@@ -10,6 +10,7 @@ export interface ProceduralTexturePack {
   grilleBadge: THREE.CanvasTexture;
   dashScreen: THREE.CanvasTexture;
   licensePlate: THREE.CanvasTexture;
+  updateLicensePlate: (text: string) => void;
   contactShadow: THREE.CanvasTexture;
   particleSprite: THREE.CanvasTexture;
   dispose: () => void;
@@ -341,9 +342,14 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   dashScreen.colorSpace = THREE.SRGBColorSpace;
   dashScreen.anisotropy = aniso;
 
-  // 5. Rear License Plate ("OVERLAND")
+  // 5. Rear License Plate ("OUTLAND 4X4" with dynamic custom text)
   const [lpCanvas, lpCtx] = makeCanvas(256, 128);
-  {
+  const licensePlate = new THREE.CanvasTexture(lpCanvas);
+  licensePlate.colorSpace = THREE.SRGBColorSpace;
+  licensePlate.anisotropy = aniso;
+
+  const updateLicensePlate = (text: string) => {
+    const clean = text.toUpperCase().slice(0, 8);
     lpCtx.fillStyle = '#ece6d8';
     lpCtx.fillRect(0, 0, 256, 128);
     lpCtx.strokeStyle = '#2c3d35';
@@ -353,15 +359,16 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     lpCtx.fillStyle = '#c45b28';
     lpCtx.font = '600 18px "Plus Jakarta Sans", sans-serif';
     lpCtx.textAlign = 'center';
+    lpCtx.textBaseline = 'alphabetic';
     lpCtx.fillText('OUTLAND 4X4', 128, 34);
 
     lpCtx.fillStyle = '#1d2724';
-    lpCtx.font = '700 46px "Barlow Condensed", sans-serif';
-    lpCtx.fillText('BRN 066', 128, 88);
-  }
-  const licensePlate = new THREE.CanvasTexture(lpCanvas);
-  licensePlate.colorSpace = THREE.SRGBColorSpace;
-  licensePlate.anisotropy = aniso;
+    const fontSize = clean.length >= 8 ? 40 : clean.length === 7 ? 43 : 46;
+    lpCtx.font = `700 ${fontSize}px "Barlow Condensed", sans-serif`;
+    lpCtx.fillText(clean, 128, 88);
+    licensePlate.needsUpdate = true;
+  };
+  updateLicensePlate('BRN 066');
 
   // 6. Soft Radial Contact Shadow Plane (256x256)
   const [csCanvas, csCtx] = makeCanvas(256, 256);
@@ -400,6 +407,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     grilleBadge,
     dashScreen,
     licensePlate,
+    updateLicensePlate,
     contactShadow,
     particleSprite,
     dispose: () => {

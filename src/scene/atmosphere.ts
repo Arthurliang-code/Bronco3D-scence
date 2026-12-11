@@ -16,6 +16,24 @@ const _beamDir = new THREE.Vector3();
 const _upAxis = new THREE.Vector3(0, 1, 0);
 const _quat = new THREE.Quaternion();
 
+const _fogDayLow = new THREE.Color(0x9ab8b0);
+const _fogDayHigh = new THREE.Color(0xd2e4dc);
+const _fogSunsetLow = new THREE.Color(0x7c5a54);
+const _fogSunsetHigh = new THREE.Color(0xc88d6e);
+const _fogNightLow = new THREE.Color(0x162436);
+const _fogNightHigh = new THREE.Color(0x314a64);
+const _fogCurLow = new THREE.Color();
+const _fogCurHigh = new THREE.Color();
+
+const _rayDayCol = new THREE.Color(0xdcf0c2);
+const _raySunsetCol = new THREE.Color(0xffbe7a);
+const _rayCurCol = new THREE.Color();
+
+const _dustDayGrain = new THREE.Color(0xe6b57e);
+const _dustNightGrain = new THREE.Color(0x4a5568);
+const _dustDayHaze = new THREE.Color(0xd9a166);
+const _dustNightHaze = new THREE.Color(0x283448);
+
 interface FogPatchSlot {
   mesh: THREE.Mesh;
   side: number;
@@ -61,6 +79,8 @@ export interface AtmosphericEffectsSystem {
     sunDirection: THREE.Vector3,
     camera: THREE.PerspectiveCamera,
     weatherEnabled: boolean,
+    nightFactor: number,
+    sunsetFactor: number,
   ) => { sunGlareFactor: number; canopyDappleLight: number };
   dispose: () => void;
 }
@@ -476,12 +496,15 @@ export function createAtmosphericEffects(
       sunDirection: THREE.Vector3,
       camera: THREE.PerspectiveCamera,
       weatherEnabled: boolean,
+      nightFactor: number,
+      sunsetFactor: number,
     ) => {
       // Smoothly ramp weather intensity when toggled
       weatherScale = THREE.MathUtils.damp(weatherScale, weatherEnabled ? 1.0 : 0.0, 4.5, dt);
 
       const desertStrength = (1 - biomeProgress) * weatherScale;
       const forestStrength = biomeProgress * weatherScale;
+      const dayLightFactor = THREE.MathUtils.clamp(1.0 - nightFactor * 1.35, 0, 1);
 
       // -----------------------------------------------------------------------
       // 1. Update Desert Blowing Dust Grains & Sand Haze Billows
@@ -493,8 +516,10 @@ export function createAtmosphericEffects(
       if (showDesertDust) {
         // Periodic desert wind gusts
         const gust = 1.0 + 0.55 * Math.sin(time * 0.72) + 0.3 * Math.sin(time * 1.9);
-        grainMat.opacity = 0.68 * desertStrength * (0.8 + 0.2 * gust);
-        hazeMat.opacity = 0.19 * desertStrength * (0.82 + 0.18 * gust);
+        grainMat.color.copy(_dustDayGrain).lerp(_dustNightGrain, nightFactor * 0.85);
+        hazeMat.color.copy(_dustDayHaze).lerp(_dustNightHaze, nightFactor * 0.88);
+        grainMat.opacity = 0.68 * desertStrength * (0.8 + 0.2 * gust) * (0.45 + 0.55 * dayLightFactor);
+        hazeMat.opacity = 0.19 * desertStrength * (0.82 + 0.18 * gust) * (0.35 + 0.65 * dayLightFactor);
 
         for (let i = 0; i < grainCount; i++) {
           const i3 = i * 3;
@@ -556,11 +581,14 @@ export function createAtmosphericEffects(
       camera.getWorldDirection(_camForward);
       _beamDir.copy(sunDirection).normalize();
       const lookDot = _camForward.dot(_beamDir);
-      // Harsh glare intensifies noticeably as camera looks toward the desert sun
+      // Harsh glare intensifies noticeably as camera looks toward the desert sun,
+      // and suppresses smoothly as nightFactor rises or sun drops below horizon
+      const sunAboveFactor = THREE.MathUtils.smoothstep(_beamDir.y, -0.06, 0.14);
+      const glareDayGate = dayLightFactor * sunAboveFactor;
       const viewGlare = THREE.MathUtils.smoothstep(lookDot, -0.05, 0.92);
-      const sunGlareFactor = desertStrength * (0.35 + 0.65 * viewGlare);
+      const sunGlareFactor = desertStrength * (0.35 + 0.65 * viewGlare) * glareDayGate;
 
-      const showGlare = desertStrength > 0.01 && lookDot > -0.15;
+      const showGlare = desertStrength * glareDayGate > 0.01 && lookDot > -0.15;
       sunGlareMesh.visible = showGlare;
 
       if (showGlare) {
@@ -569,14 +597,16 @@ export function createAtmosphericEffects(
         sunGlareMesh.position.copy(_sunWorldPos);
         sunGlareMesh.quaternion.copy(camera.quaternion);
         glareUniforms.uTime.value = time;
-        glareUniforms.uIntensity.value = desertStrength * (0.55 + 0.85 * viewGlare);
+        glareUniforms.uIntensity.value = desertStrength * glareDayGate * (0.55 + 0.85 * viewGlare);
 
         // Project sun to NDC to place optical lens flare ghosts along the optical axis
         _sunNdc.copy(_sunWorldPos).project(camera);
         const onScreen =
           _sunNdc.z < 1.0 && Math.abs(_sunNdc.x) < 1.35 && Math.abs(_sunNdc.y) < 1.35;
 
-        const flareVis = onScreen ? desertStrength * THREE.MathUtils.smoothstep(lookDot, 0.25, 0.96) : 0;
+        const flareVis = onScreen
+          ? desertStrength * glareDayGate * THREE.MathUtils.smoothstep(lookDot, 0.25, 0.96)
+          : 0;
         const flareDist = 2.6;
         const halfH = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)) * flareDist;
         const halfW = halfH * camera.aspect;
@@ -613,6 +643,8 @@ export function createAtmosphericEffects(
       // -----------------------------------------------------------------------
       fogSharedTime.value = time;
       const anyForestFog = weatherScale > 0.01 && biomeProgress > 0.01;
+      _fogCurLow.copy(_fogDayLow).lerp(_fogSunsetLow, sunsetFactor).lerp(_fogNightLow, nightFactor);
+      _fogCurHigh.copy(_fogDayHigh).lerp(_fogSunsetHigh, sunsetFactor).lerp(_fogNightHigh, nightFactor);
 
       for (let i = 0; i < fogSlots.length; i++) {
         const slot = fogSlots[i];
@@ -640,7 +672,7 @@ export function createAtmosphericEffects(
         const distToCam = Math.hypot(localX - camera.position.x, localZ - camera.position.z);
         const nearFade = THREE.MathUtils.smoothstep(distToCam, 4.5, 13.0);
         const farFade = 1.0 - THREE.MathUtils.smoothstep(distToCam, 42.0, 62.0);
-        const opacity = localMorph * weatherScale * nearFade * farFade * 0.28;
+        const opacity = localMorph * weatherScale * nearFade * farFade * (0.28 + nightFactor * 0.06);
 
         if (opacity <= 0.005) {
           slot.mesh.visible = false;
@@ -653,19 +685,24 @@ export function createAtmosphericEffects(
         // Billboard gently toward camera yaw while staying upright
         slot.mesh.lookAt(camera.position.x, groundY + slot.baseY, camera.position.z);
         slot.mesh.scale.set(slot.scaleX, slot.scaleY, 1);
-        (slot.mesh.material as THREE.ShaderMaterial).uniforms.uOpacity.value = opacity;
+        const fUniforms = (slot.mesh.material as THREE.ShaderMaterial).uniforms;
+        fUniforms.uOpacity.value = opacity;
+        (fUniforms.uColorLow.value as THREE.Color).copy(_fogCurLow);
+        (fUniforms.uColorHigh.value as THREE.Color).copy(_fogCurHigh);
       }
 
       // -----------------------------------------------------------------------
       // 4. Update Forest Volumetric Diagonal Sunbeam God-Rays
       // -----------------------------------------------------------------------
       raySharedTime.value = time;
+      const rayDayVis = dayLightFactor * sunAboveFactor;
+      _rayCurCol.copy(_rayDayCol).lerp(_raySunsetCol, sunsetFactor);
       // Align sunbeam shaft axis with forest sun direction
       _quat.setFromUnitVectors(_upAxis, _beamDir);
 
       for (let i = 0; i < raySlots.length; i++) {
         const slot = raySlots[i];
-        if (!anyForestFog) {
+        if (!anyForestFog || rayDayVis <= 0.01) {
           slot.mesh.visible = false;
           continue;
         }
@@ -683,7 +720,7 @@ export function createAtmosphericEffects(
           waveRadius,
           waveDirection,
         );
-        const opacity = slot.baseOpacity * localMorph * weatherScale;
+        const opacity = slot.baseOpacity * localMorph * weatherScale * rayDayVis;
 
         if (opacity <= 0.004) {
           slot.mesh.visible = false;
@@ -694,7 +731,9 @@ export function createAtmosphericEffects(
         const groundY = getTerrainHeight(localX, localZ, travelZ, localMorph);
         slot.mesh.position.set(localX, groundY + 8.5, localZ);
         slot.mesh.quaternion.copy(_quat);
-        (slot.mesh.material as THREE.ShaderMaterial).uniforms.uOpacity.value = opacity;
+        const rUniforms = (slot.mesh.material as THREE.ShaderMaterial).uniforms;
+        rUniforms.uOpacity.value = opacity;
+        (rUniforms.uColor.value as THREE.Color).copy(_rayCurCol);
       }
 
       // Dappled upper-canopy sunlight flicker on the Bronco as it drives beneath forest pines

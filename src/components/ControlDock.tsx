@@ -1,26 +1,42 @@
+import { useEffect, useState } from 'react';
 import {
+  Camera,
+  Check,
   ChevronDown,
   ChevronUp,
   CloudSun,
+  DoorOpen,
+  Eye,
+  EyeOff,
   Lightbulb,
+  Moon,
   Pause,
   Play,
   Sun,
+  Sunrise,
+  Sunset,
   Trees,
   Volume2,
   VolumeX,
+  Wind,
+  X,
 } from 'lucide-react';
 import {
   BRONCO_PAINTS,
   CAMERA_PRESETS,
+  TIME_PRESETS,
   type CameraPresetId,
+  type PhotoAspect,
   type SceneSnapshot,
+  type TimePresetId,
 } from '../types/scene';
 
 interface ControlDockProps {
   snapshot: SceneSnapshot;
   collapsed: boolean;
+  photoUiHidden: boolean;
   onToggleCollapse: () => void;
+  onTogglePhotoUiHidden: () => void;
   onTriggerTransfer: () => void;
   onScrubBiome: (value: number) => void;
   onSelectPaint: (paintId: string) => void;
@@ -29,12 +45,56 @@ interface ControlDockProps {
   onToggleLights: () => void;
   onToggleWeather: () => void;
   onToggleAudio: () => void;
+  onSetTimeOfDay: (hour: number) => void;
+  onToggleRoof: () => void;
+  onToggleDoors: () => void;
+  onChangeLicensePlate: (text: string) => void;
+  onSetPhotoMode: (active: boolean) => void;
+  onTogglePhotoFrozen: () => void;
+  onChangeCameraFov: (fov: number) => void;
+  onCaptureScreenshot: (aspect: PhotoAspect) => void;
+}
+
+const PHOTO_ASPECTS: { id: PhotoAspect; label: string }[] = [
+  { id: 'full', label: 'Full' },
+  { id: '16:9', label: '16:9' },
+  { id: '21:9', label: '21:9' },
+];
+
+function formatHour(timeOfDay: number): string {
+  const wrapped = ((timeOfDay % 24) + 24) % 24;
+  const totalMinutes = Math.round(wrapped * 60) % (24 * 60);
+  const hh = Math.floor(totalMinutes / 60);
+  const mm = totalMinutes % 60;
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
+function getTimePhaseLabel(timeOfDay: number): string {
+  if (timeOfDay >= 5.2 && timeOfDay < 8.0) return 'Dawn';
+  if (timeOfDay >= 8.0 && timeOfDay < 16.8) return 'Day';
+  if (timeOfDay >= 16.8 && timeOfDay < 19.6) return 'Sunset';
+  return 'Night';
+}
+
+function TimePresetIcon({ id }: { id: TimePresetId }) {
+  switch (id) {
+    case 'dawn':
+      return <Sunrise className="w-3 h-3" aria-hidden="true" />;
+    case 'day':
+      return <Sun className="w-3 h-3" aria-hidden="true" />;
+    case 'sunset':
+      return <Sunset className="w-3 h-3" aria-hidden="true" />;
+    case 'night':
+      return <Moon className="w-3 h-3" aria-hidden="true" />;
+  }
 }
 
 export function ControlDock({
   snapshot,
   collapsed,
+  photoUiHidden,
   onToggleCollapse,
+  onTogglePhotoUiHidden,
   onTriggerTransfer,
   onScrubBiome,
   onSelectPaint,
@@ -43,22 +103,237 @@ export function ControlDock({
   onToggleLights,
   onToggleWeather,
   onToggleAudio,
+  onSetTimeOfDay,
+  onToggleRoof,
+  onToggleDoors,
+  onChangeLicensePlate,
+  onSetPhotoMode,
+  onTogglePhotoFrozen,
+  onChangeCameraFov,
+  onCaptureScreenshot,
 }: ControlDockProps) {
+  const [photoAspect, setPhotoAspect] = useState<PhotoAspect>('full');
+  const [justCaptured, setJustCaptured] = useState(false);
+  const [viewport, setViewport] = useState(() => ({
+    w: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    h: typeof window !== 'undefined' ? window.innerHeight : 720,
+  }));
+
+  useEffect(() => {
+    const onResize = () => {
+      setViewport({ w: window.innerWidth, h: window.innerHeight });
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
   const forestPct = Math.round(snapshot.biomeProgress * 100);
   const desertPct = 100 - forestPct;
   const headingToForest = snapshot.biomeProgress < 0.5;
+  const formattedTime = formatHour(snapshot.timeOfDay);
+  const timePhase = getTimePhaseLabel(snapshot.timeOfDay);
 
   const activeBiomeLabel =
     forestPct <= 4
       ? snapshot.weatherEnabled
-        ? 'Mojave Desert · Sun Glare & Dust'
-        : 'Mojave Desert · Calm'
+        ? `Mojave Desert · ${timePhase}`
+        : `Mojave Desert · Calm`
       : forestPct >= 96
         ? snapshot.weatherEnabled
-          ? 'Evergreen Forest · Dappled Light & Mist'
-          : 'Evergreen Forest · Calm'
+          ? `Evergreen Forest · ${timePhase}`
+          : `Evergreen Forest · Calm`
         : `Desert ${desertPct}% · Forest ${forestPct}%`;
 
+  const handleCapture = () => {
+    onCaptureScreenshot(photoAspect);
+    setJustCaptured(true);
+    window.setTimeout(() => setJustCaptured(false), 1200);
+  };
+
+  // Compute exact letterbox / pillarbox pixel dimensions for Photo Mode composition guides
+  let letterboxBarY = 0;
+  let pillarboxBarX = 0;
+  if (snapshot.photoMode && photoAspect !== 'full' && viewport.w > 0 && viewport.h > 0) {
+    const targetRatio = photoAspect === '21:9' ? 21 / 9 : 16 / 9;
+    const currentRatio = viewport.w / viewport.h;
+    if (currentRatio > targetRatio) {
+      pillarboxBarX = Math.max(0, Math.round((viewport.w - viewport.h * targetRatio) / 2));
+    } else {
+      letterboxBarY = Math.max(0, Math.round((viewport.h - viewport.w / targetRatio) / 2));
+    }
+  }
+
+  // =========================================================================
+  // PHOTO MODE OVERLAY (Letterbox Guides + Minimal Floating Photo Bar)
+  // =========================================================================
+  if (snapshot.photoMode) {
+    return (
+      <>
+        {/* Visual Aspect-Ratio Letterbox / Pillarbox Bars */}
+        {letterboxBarY > 0 && (
+          <>
+            <div
+              className="pointer-events-none fixed top-0 left-0 right-0 z-20 bg-[#080a0c] border-b border-white/12"
+              style={{ height: letterboxBarY }}
+              aria-hidden="true"
+            />
+            <div
+              className="pointer-events-none fixed bottom-0 left-0 right-0 z-20 bg-[#080a0c] border-t border-white/12"
+              style={{ height: letterboxBarY }}
+              aria-hidden="true"
+            />
+          </>
+        )}
+        {pillarboxBarX > 0 && (
+          <>
+            <div
+              className="pointer-events-none fixed top-0 bottom-0 left-0 z-20 bg-[#080a0c] border-r border-white/12"
+              style={{ width: pillarboxBarX }}
+              aria-hidden="true"
+            />
+            <div
+              className="pointer-events-none fixed top-0 bottom-0 right-0 z-20 bg-[#080a0c] border-l border-white/12"
+              style={{ width: pillarboxBarX }}
+              aria-hidden="true"
+            />
+          </>
+        )}
+
+        {photoUiHidden ? (
+          <div className="fixed bottom-4 right-4 z-30">
+            <button
+              type="button"
+              onClick={onTogglePhotoUiHidden}
+              className="pointer-events-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-[#ece8df] bg-[#14171a]/[0.94] border border-white/14 hover:bg-[#1f242a] shadow-lg cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e88a3a]"
+            >
+              <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Show Photo Bar</span>
+            </button>
+          </div>
+        ) : (
+          <div className="fixed bottom-5 left-1/2 z-30 -translate-x-1/2 w-[min(780px,94vw)]">
+            <div className="pointer-events-auto flex flex-wrap items-center justify-between gap-2.5 rounded-xl bg-[#14171a]/[0.94] border border-white/14 px-3.5 py-2.5 shadow-[0_14px_38px_rgba(0,0,0,0.62)]">
+              {/* Freeze / Resume Action Toggle */}
+              <button
+                type="button"
+                onClick={onTogglePhotoFrozen}
+                aria-pressed={snapshot.photoFrozen}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e88a3a] ${
+                  snapshot.photoFrozen
+                    ? 'bg-[#2a2319] border-[#e88a3a]/60 text-[#ffd8a8]'
+                    : 'bg-[#1d2227] border-white/12 text-[#f0ede6] hover:bg-[#272d34]'
+                }`}
+              >
+                {snapshot.photoFrozen ? (
+                  <>
+                    <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Resume</span>
+                  </>
+                ) : (
+                  <>
+                    <Pause className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Freeze</span>
+                  </>
+                )}
+              </button>
+
+              {/* Camera FOV Slider */}
+              <div className="flex items-center gap-2 flex-1 min-w-[140px]">
+                <span className="text-[11px] font-medium text-[#a5a8ad] uppercase tracking-wider shrink-0">
+                  FOV
+                </span>
+                <input
+                  type="range"
+                  min={24}
+                  max={72}
+                  step={1}
+                  value={snapshot.cameraFov}
+                  onChange={(e) => onChangeCameraFov(Number(e.target.value))}
+                  aria-label="Camera field of view"
+                  className="fov-slider flex-1 min-w-[72px] h-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e88a3a] rounded"
+                />
+                <span className="font-mono-nums text-xs text-[#e8e3d9] w-8 text-right shrink-0">
+                  {Math.round(snapshot.cameraFov)}°
+                </span>
+              </div>
+
+              {/* Aspect Ratio Selector */}
+              <div
+                className="flex items-center gap-0.5 p-0.5 rounded-lg bg-[#0d0f12] border border-white/10 shrink-0"
+                role="group"
+                aria-label="Photo aspect ratio"
+              >
+                {PHOTO_ASPECTS.map((item) => {
+                  const active = photoAspect === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setPhotoAspect(item.id)}
+                      aria-pressed={active}
+                      className={`px-2 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e88a3a] ${
+                        active
+                          ? 'bg-[#2a3036] text-[#f7f4ee]'
+                          : 'text-[#a3a7ad] hover:text-[#f0ede6]'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Hide UI, Capture PNG & Exit */}
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={onTogglePhotoUiHidden}
+                  title="Hide photo bar (H)"
+                  aria-label="Hide photo bar"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-white/10 text-[#b0b4ba] hover:text-[#f7f4ee] hover:bg-[#22272d] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e88a3a]"
+                >
+                  <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">Hide UI</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleCapture}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold text-[#faf7f2] bg-[#c96223] hover:bg-[#dd712e] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f09652]"
+                >
+                  {justCaptured ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Saved PNG</span>
+                    </>
+                  ) : (
+                    <>
+                      <Camera className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Capture PNG</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onSetPhotoMode(false)}
+                  title="Exit Photo Mode (Esc)"
+                  aria-label="Exit Photo Mode"
+                  className="inline-flex items-center justify-center p-1.5 rounded-lg text-[#b0b4ba] hover:text-[#f7f4ee] hover:bg-[#252b31] border border-white/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e88a3a]"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </>
+    );
+  }
+
+  // =========================================================================
+  // STANDARD OVERLAND HUD + COLLAPSIBLE BOTTOM CONTROL DOCK
+  // =========================================================================
   return (
     <>
       {/* Minimal Top-Left Brand Lockup (Static, Zero Pills, Zero Pulsating Dots) */}
@@ -67,13 +342,14 @@ export function ControlDock({
           BRONCO OVERLAND
         </h1>
         <p className="text-xs font-medium text-[#e8e3d9]/85 tracking-[0.02em] drop-shadow-[0_1px_6px_rgba(0,0,0,0.65)]">
-          {activeBiomeLabel} <span aria-hidden="true">·</span> Drag to orbit
+          {activeBiomeLabel} <span aria-hidden="true">·</span> {formattedTime}{' '}
+          <span aria-hidden="true">·</span> Drag to orbit
         </p>
       </header>
 
       {/* Unified Collapsible Bottom Control Dock (Solid/RGBA — Zero backdrop-filter over WebGL) */}
       <div
-        className={`fixed bottom-4 left-1/2 z-20 w-[min(920px,94vw)] -translate-x-1/2 transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+        className={`fixed bottom-4 left-1/2 z-20 w-[min(960px,95vw)] -translate-x-1/2 transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
           collapsed ? 'translate-y-[calc(100%+18px)]' : 'translate-y-0'
         }`}
       >
@@ -84,7 +360,7 @@ export function ControlDock({
             onClick={onToggleCollapse}
             aria-expanded={!collapsed}
             aria-label={collapsed ? 'Show controls' : 'Hide controls'}
-            className={`pointer-events-auto inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-t-lg text-xs font-medium text-[#ece8df] bg-[#14171a]/[0.94] border border-white/12 hover:bg-[#1e2328] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e88a3a] ${
+            className={`pointer-events-auto inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-t-lg text-xs font-medium text-[#ece8df] bg-[#14171a]/[0.94] border border-white/12 hover:bg-[#1e2328] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e88a3a] ${
               collapsed ? '-translate-y-[42px] rounded-lg shadow-lg' : 'border-b-0'
             }`}
           >
@@ -103,13 +379,13 @@ export function ControlDock({
         </div>
 
         {/* Compact Horizontal Dock Container */}
-        <div className="pointer-events-auto rounded-xl bg-[#14171a]/[0.94] border border-white/12 px-4 py-3 shadow-[0_14px_38px_rgba(0,0,0,0.52)]">
-          {/* Primary Row: Biome Transfer Action + Interactive Scrub Slider */}
-          <div className="flex flex-col sm:flex-row sm:items-center gap-3 pb-2.5 border-b border-white/10">
+        <div className="pointer-events-auto rounded-xl bg-[#14171a]/[0.94] border border-white/12 px-4 py-2.5 shadow-[0_14px_38px_rgba(0,0,0,0.52)]">
+          {/* Row 1: Biome Transfer Action + Interactive Scrub Slider */}
+          <div className="flex flex-col sm:flex-row sm:items-center gap-3 pb-2 border-b border-white/10">
             <button
               type="button"
               onClick={onTriggerTransfer}
-              className={`inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold text-[#faf7f2] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-offset-[#14171a] ${
+              className={`inline-flex items-center justify-center gap-2 px-4 py-1.5 rounded-lg text-sm font-semibold text-[#faf7f2] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-offset-[#14171a] ${
                 headingToForest
                   ? 'bg-[#2c6e4e] hover:bg-[#35825d] focus-visible:ring-[#58b885]'
                   : 'bg-[#c96223] hover:bg-[#dd712e] focus-visible:ring-[#f09652]'
@@ -136,7 +412,7 @@ export function ControlDock({
               )}
             </button>
 
-            <div className="flex items-center gap-3 flex-1 min-w-0">
+            <div className="flex items-center gap-2.5 flex-1 min-w-0">
               <span className="text-xs font-medium text-[#e4a66a] whitespace-nowrap shrink-0">
                 Desert
               </span>
@@ -148,22 +424,117 @@ export function ControlDock({
                 value={snapshot.biomeProgress * 100}
                 onChange={(e) => onScrubBiome(Number(e.target.value) / 100)}
                 aria-label="Desert to Forest biome transfer progress"
-                className="biome-slider flex-1 min-w-[100px] h-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e88a3a] rounded"
+                className="biome-slider flex-1 min-w-[90px] h-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e88a3a] rounded"
               />
               <span className="text-xs font-medium text-[#7ac79c] whitespace-nowrap shrink-0">
                 Forest
               </span>
-              <span className="font-mono-nums text-xs text-[#d6d2c8] w-10 text-right shrink-0">
+              <span className="font-mono-nums text-xs text-[#d6d2c8] w-9 text-right shrink-0">
                 {forestPct}%
               </span>
             </div>
           </div>
 
-          {/* Secondary Row: Paint Swatches | Camera Presets | Drive & Light Toggles */}
-          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pt-2.5">
+          {/* Row 2: 24h Time of Day Slider + Quick Presets | Open-Air Toggles | Custom License Plate */}
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-2 border-b border-white/10">
+            {/* Time of Day Slider + Presets + HH:MM */}
+            <div className="flex items-center gap-2 flex-1 min-w-[260px]">
+              <span className="font-mono-nums text-xs font-semibold text-[#f3eee5] w-11 shrink-0">
+                {formattedTime}
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={23.95}
+                step={0.05}
+                value={snapshot.timeOfDay}
+                onChange={(e) => onSetTimeOfDay(Number(e.target.value))}
+                aria-label="Time of day (24-hour cycle)"
+                className="time-slider flex-1 min-w-[78px] h-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e88a3a] rounded"
+              />
+              <div
+                className="flex items-center gap-0.5 p-0.5 rounded-lg bg-[#0d0f12] border border-white/8 shrink-0"
+                role="group"
+                aria-label="Time of day presets"
+              >
+                {TIME_PRESETS.map((preset) => {
+                  const active = Math.abs(snapshot.timeOfDay - preset.hour) < 0.75;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => onSetTimeOfDay(preset.hour)}
+                      aria-pressed={active}
+                      title={`${preset.label} (${formatHour(preset.hour)}) · Press T to cycle`}
+                      className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e88a3a] ${
+                        active
+                          ? 'bg-[#2a3036] text-[#f7f4ee]'
+                          : 'text-[#a3a7ad] hover:text-[#f0ede6]'
+                      }`}
+                    >
+                      <TimePresetIcon id={preset.id} />
+                      <span className="hidden sm:inline">{preset.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Open-Air Toggles (Roof & Doors) + Custom License Plate Input */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={onToggleRoof}
+                aria-pressed={snapshot.roofOff}
+                title={snapshot.roofOff ? 'Re-attach modular hardtop roof' : 'Remove hardtop roof (Open-Air)'}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e88a3a] ${
+                  snapshot.roofOff
+                    ? 'bg-[#2b2319] border-[#e88a3a]/50 text-[#f9d1a0]'
+                    : 'bg-transparent border-white/10 text-[#b0b4ba] hover:text-[#f7f4ee]'
+                }`}
+              >
+                <Wind className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{snapshot.roofOff ? 'Roof Off' : 'Roof'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onToggleDoors}
+                aria-pressed={snapshot.doorsOff}
+                title={snapshot.doorsOff ? 'Re-attach front doors' : 'Remove front doors (Open-Air)'}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e88a3a] ${
+                  snapshot.doorsOff
+                    ? 'bg-[#2b2319] border-[#e88a3a]/50 text-[#f9d1a0]'
+                    : 'bg-transparent border-white/10 text-[#b0b4ba] hover:text-[#f7f4ee]'
+                }`}
+              >
+                <DoorOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{snapshot.doorsOff ? 'Doors Off' : 'Doors'}</span>
+              </button>
+
+              {/* Compact Custom Rear License Plate Input */}
+              <label className="inline-flex items-center gap-1.5 pl-2 pr-1.5 py-0.5 rounded-lg bg-[#0d0f12] border border-white/10 focus-within:border-[#e88a3a]/70">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-[#8e9399] select-none">
+                  Plate
+                </span>
+                <input
+                  type="text"
+                  value={snapshot.licensePlate}
+                  maxLength={8}
+                  placeholder="BRN 066"
+                  aria-label="Custom rear license plate text"
+                  onChange={(e) => onChangeLicensePlate(e.target.value)}
+                  className="font-mono-nums w-[74px] bg-transparent text-xs font-semibold uppercase tracking-[0.06em] text-[#f3eee5] placeholder:text-[#5c6168] focus:outline-none"
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* Row 3: Paint Swatches | Camera Presets | Drive, Weather, Lights, Sound & Photo Mode */}
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 pt-2">
             {/* Paint Finish Swatches */}
             <div className="flex items-center gap-2 shrink-0" role="group" aria-label="Body paint finish">
-              <span className="text-xs text-[#a5a8ad] mr-0.5 hidden md:inline">Paint</span>
+              <span className="text-xs text-[#a5a8ad] mr-0.5 hidden lg:inline">Paint</span>
               {BRONCO_PAINTS.map((paint) => {
                 const active = snapshot.paintId === paint.id;
                 return (
@@ -174,7 +545,7 @@ export function ControlDock({
                     aria-label={`Select ${paint.name} paint`}
                     aria-pressed={active}
                     onClick={() => onSelectPaint(paint.id)}
-                    className={`w-6 h-6 rounded-full cursor-pointer transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f7f4ee] ${
+                    className={`w-5.5 h-5.5 rounded-full cursor-pointer transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f7f4ee] ${
                       active
                         ? 'ring-2 ring-[#f7f4ee] ring-offset-2 ring-offset-[#14171a] scale-105'
                         : 'border border-white/25 hover:scale-105'
@@ -187,7 +558,7 @@ export function ControlDock({
 
             {/* Camera Angle Segmented Control */}
             <div
-              className="flex items-center gap-1 p-0.5 rounded-lg bg-[#0d0f12] border border-white/8 shrink-0"
+              className="flex items-center gap-0.5 p-0.5 rounded-lg bg-[#0d0f12] border border-white/8 shrink-0"
               role="group"
               aria-label="Camera angle"
             >
@@ -211,13 +582,13 @@ export function ControlDock({
               })}
             </div>
 
-            {/* Drive, Lights & Ambient Sound Controls */}
+            {/* Drive, Weather, Lights, Sound & Photo Mode Controls */}
             <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={onToggleCruise}
                 aria-pressed={snapshot.isCruising}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e88a3a] ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e88a3a] ${
                   snapshot.isCruising
                     ? 'bg-[#252b31] border-white/16 text-[#f7f4ee]'
                     : 'bg-transparent border-white/10 text-[#b0b4ba] hover:text-[#f7f4ee]'
@@ -240,7 +611,7 @@ export function ControlDock({
                 type="button"
                 onClick={onToggleWeather}
                 aria-pressed={snapshot.weatherEnabled}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e88a3a] ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e88a3a] ${
                   snapshot.weatherEnabled
                     ? headingToForest
                       ? 'bg-[#2c2218] border-[#df8a3c]/45 text-[#f7cca0]'
@@ -256,7 +627,7 @@ export function ControlDock({
                 type="button"
                 onClick={onToggleLights}
                 aria-pressed={snapshot.lightsOn}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e88a3a] ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e88a3a] ${
                   snapshot.lightsOn
                     ? 'bg-[#2b261d] border-[#d99c4a]/45 text-[#f7dca8]'
                     : 'bg-transparent border-white/10 text-[#b0b4ba] hover:text-[#f7f4ee]'
@@ -271,7 +642,7 @@ export function ControlDock({
                 onClick={onToggleAudio}
                 aria-pressed={snapshot.audioEnabled}
                 aria-label={snapshot.audioEnabled ? 'Mute ambient sound' : 'Enable ambient sound'}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e88a3a] ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e88a3a] ${
                   snapshot.audioEnabled
                     ? 'bg-[#252b31] border-white/16 text-[#f7f4ee]'
                     : 'bg-transparent border-white/10 text-[#b0b4ba] hover:text-[#f7f4ee]'
@@ -282,7 +653,17 @@ export function ControlDock({
                 ) : (
                   <VolumeX className="w-3.5 h-3.5" aria-hidden="true" />
                 )}
-                <span className="hidden sm:inline">Sound</span>
+                <span className="hidden md:inline">Sound</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onSetPhotoMode(true)}
+                title="Enter Photo Mode (C)"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border border-white/16 bg-[#242a31] hover:bg-[#2f3740] text-[#f7f4ee] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e88a3a]"
+              >
+                <Camera className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Photo</span>
               </button>
             </div>
           </div>
