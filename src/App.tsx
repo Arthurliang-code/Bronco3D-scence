@@ -347,7 +347,7 @@ export default function App() {
             onOpenGuide={() => setGuideOpen(true)}
           />
 
-          {/* Unmounted outside Stick mode / Photo Mode / Guide so its unmount reset never leaves input held */}
+          {/* Unmounted outside Pad mode / Photo Mode / Guide so its unmount reset never leaves input held */}
           {inputControlMode === 'virtual' && !snapshot.photoMode && !guideOpen && (
             <TouchDriveControls
               driveMode={snapshot.driveMode}

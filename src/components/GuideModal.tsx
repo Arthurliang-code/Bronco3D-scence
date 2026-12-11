@@ -54,7 +54,7 @@ const SHORTCUTS: ShortcutItem[] = [
   {
     keys: ['V'],
     action: '切换键盘 / 虚拟摇杆驾驶',
-    note: 'iPad 与平板默认启用虚拟摇杆，也可在 Drive → Keys / Stick 中切换',
+    note: 'iPad 与平板默认启用虚拟摇杆，也可在 Drive → Keys / Pad 中切换',
   },
   {
     keys: ['E'],
@@ -280,7 +280,7 @@ export function GuideModal({ open, onClose }: GuideModalProps) {
                   </div>
                   <ul className="space-y-1 text-[#b8bec5]">
                     <li>
-                      <strong className="text-[#f7f4ee]">Drive</strong>：Autopilot / Manual、Keys / Stick 驾驶输入、G.O.A.T. 四模式、Horn 喇叭
+                      <strong className="text-[#f7f4ee]">Drive</strong>：Autopilot / Manual、Keys / Pad 驾驶输入、G.O.A.T. 四模式、Horn 喇叭
                     </li>
                     <li>
                       <strong className="text-[#f7f4ee]">World</strong>：24h 时间滑块 + Dawn / Day / Sunset / Night
@@ -290,7 +290,7 @@ export function GuideModal({ open, onClose }: GuideModalProps) {
                     </li>
                   </ul>
                   <p className="text-[#9ea4ab]">
-                    iPad / 平板默认启用 <strong className="text-[#f7f4ee]">Stick</strong> 虚拟摇杆：左侧摇杆左右转向、上推加速、下拉刹车倒车，右侧按住 GAS / BRAKE / DRIFT，HORN 鸣笛；触摸摇杆或油门会自动切入 Manual。按 <Keycap label="V" /> 可随时切换键盘 / 摇杆。
+                    iPad / 平板默认启用 <strong className="text-[#f7f4ee]">Pad</strong> 虚拟摇杆：左侧摇杆左右转向、上推加速、下拉刹车倒车，右侧按住 GAS / BRAKE / DRIFT，HORN 鸣笛；触摸摇杆或油门会自动切入 Manual。按 <Keycap label="V" /> 可随时切换键盘 / 摇杆。
                   </p>
                 </section>
 
@@ -409,7 +409,7 @@ export function GuideModal({ open, onClose }: GuideModalProps) {
                     冲上两侧沙丘与林坡；按住 <Keycap label="Shift" /> 触发冲刺漂移或手刹滑停，刹车与倒车灯实时联动。
                   </p>
                   <p className="text-[#9ea4ab]">
-                    平板触控：切至 <strong className="text-[#f7f4ee]">Drive → Stick</strong>（或按 <Keycap label="V" />）后，左侧摇杆左右转向、上推油门、下拉刹车倒车；右侧按住 <strong className="text-[#f7f4ee]">GAS</strong> / <strong className="text-[#f7f4ee]">BRAKE</strong>，配合 <strong className="text-[#f7f4ee]">DRIFT</strong> 甩尾漂移。
+                    平板触控：切至 <strong className="text-[#f7f4ee]">Drive → Pad</strong>（或按 <Keycap label="V" />）后，左侧摇杆左右转向、上推油门、下拉刹车倒车；右侧按住 <strong className="text-[#f7f4ee]">GAS</strong> / <strong className="text-[#f7f4ee]">BRAKE</strong>，配合 <strong className="text-[#f7f4ee]">DRIFT</strong> 甩尾漂移。
                   </p>
                   <p className="text-[#9ea4ab]">
                     切回 <strong className="text-[#ece8df]">Autopilot</strong> 会自动平滑汇回主路中心线；在{' '}

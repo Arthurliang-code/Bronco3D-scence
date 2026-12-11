@@ -630,7 +630,7 @@ export function ControlDock({
                   })}
                 </div>
 
-                {/* Keyboard / Virtual Stick Input Switch (V) */}
+                {/* Keyboard / Virtual Pad Input Switch (V) */}
                 <div className="flex items-center gap-2 shrink-0">
                   <span className="text-[11px] font-mono-nums uppercase tracking-[0.06em] text-[#9ea4ab] hidden lg:inline">
                     Input
@@ -642,7 +642,7 @@ export function ControlDock({
                   >
                     {([
                       { id: 'keyboard', label: 'Keys', Icon: Keyboard },
-                      { id: 'virtual', label: 'Stick', Icon: Gamepad2 },
+                      { id: 'virtual', label: 'Pad', Icon: Gamepad2 },
                     ] as const).map((mode) => {
                       const active = inputControlMode === mode.id;
                       return (
@@ -651,7 +651,7 @@ export function ControlDock({
                           type="button"
                           onClick={() => onSelectInputControlMode(mode.id)}
                           aria-pressed={active}
-                          title="Toggle Keys / Stick (V)"
+                          title="Toggle Keys / Pad (V)"
                           className={`inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e88a3a] ${
                             active
                               ? 'bg-[#2a3036] text-[#f7f4ee]'
