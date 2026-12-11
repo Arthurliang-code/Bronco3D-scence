@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getTrailCenterX } from './terrain';
 
 export interface ProceduralTexturePack {
   desertColor: THREE.CanvasTexture;
@@ -12,6 +13,15 @@ export interface ProceduralTexturePack {
   licensePlate: THREE.CanvasTexture;
   contactShadow: THREE.CanvasTexture;
   particleSprite: THREE.CanvasTexture;
+  updateDashScreen: (
+    travelZ: number,
+    lateralOffset: number,
+    pitchDeg: number,
+    rollDeg: number,
+    biomeProgress: number,
+    goatShortLabel: string,
+    speedKmh: number,
+  ) => void;
   dispose: () => void;
 }
 
@@ -306,40 +316,289 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   grilleBadge.colorSpace = THREE.SRGBColorSpace;
   grilleBadge.anisotropy = aniso;
 
-  // 4b. Illuminated Bronco Center Overland Infotainment Screen (256x128)
-  const [dsCanvas, dsCtx] = makeCanvas(256, 128);
-  {
-    dsCtx.fillStyle = '#0e1519';
-    dsCtx.fillRect(0, 0, 256, 128);
-    // Subtle topo contour lines
-    dsCtx.strokeStyle = 'rgba(72, 168, 134, 0.35)';
-    dsCtx.lineWidth = 1.5;
-    for (let r = 18; r < 140; r += 18) {
-      dsCtx.beginPath();
-      dsCtx.ellipse(155, 68, r * 1.15, r * 0.65, 0.25, 0, Math.PI * 2);
-      dsCtx.stroke();
-    }
-    // Warm amber trail line
-    dsCtx.strokeStyle = '#e88a3a';
-    dsCtx.lineWidth = 3;
-    dsCtx.beginPath();
-    dsCtx.moveTo(95, 118);
-    dsCtx.bezierCurveTo(125, 90, 148, 52, 195, 18);
-    dsCtx.stroke();
-    // Left side pitch/roll gauge accent
-    dsCtx.fillStyle = '#18242b';
-    dsCtx.fillRect(10, 12, 66, 104);
-    dsCtx.strokeStyle = '#d4e2e6';
-    dsCtx.lineWidth = 2;
-    dsCtx.beginPath();
-    dsCtx.arc(43, 52, 18, 0, Math.PI * 2);
-    dsCtx.stroke();
-    dsCtx.fillStyle = '#e88a3a';
-    dsCtx.fillRect(24, 92, 38, 6);
-  }
+  // 4b. Live 12" Bronco Overland Infotainment Screen (512x256)
+  const [dsCanvas, dsCtx] = makeCanvas(512, 256);
   const dashScreen = new THREE.CanvasTexture(dsCanvas);
   dashScreen.colorSpace = THREE.SRGBColorSpace;
   dashScreen.anisotropy = aniso;
+
+  const updateDashScreen = (
+    travelZ: number,
+    lateralOffset: number,
+    pitchDeg: number,
+    rollDeg: number,
+    biomeProgress: number,
+    goatShortLabel: string,
+    speedKmh: number,
+  ) => {
+    const w = 512;
+    const h = 256;
+    const splitX = 212;
+
+    // Base dark SYNC 4 cockpit panel
+    dsCtx.fillStyle = '#0a0f14';
+    dsCtx.fillRect(0, 0, w, h);
+
+    // --- RIGHT PANEL: Live Scrolling Topo Map & Trail Line ---
+    const mapX = splitX + 8;
+    const mapY = 12;
+    const mapW = w - mapX - 12;
+    const mapH = h - 24;
+
+    dsCtx.save();
+    dsCtx.beginPath();
+    dsCtx.roundRect(mapX, mapY, mapW, mapH, 10);
+    dsCtx.clip();
+
+    // Biome-reactive topo map background (desert umber <-> alpine forest slate)
+    const bgR = Math.round(25 + (13 - 25) * biomeProgress);
+    const bgG = Math.round(20 + (29 - 20) * biomeProgress);
+    const bgB = Math.round(16 + (25 - 16) * biomeProgress);
+    dsCtx.fillStyle = `rgb(${bgR},${bgG},${bgB})`;
+    dsCtx.fillRect(mapX, mapY, mapW, mapH);
+
+    // Subtle map grid lines scrolling with travelZ
+    const pxPerMeter = 5.4;
+    const gridSpacingM = 10;
+    const gridStepPx = gridSpacingM * pxPerMeter;
+    const scrollOffsetPx = ((travelZ % gridSpacingM) + gridSpacingM) % gridSpacingM * pxPerMeter;
+
+    dsCtx.strokeStyle =
+      biomeProgress < 0.5 ? 'rgba(218, 162, 98, 0.10)' : 'rgba(110, 206, 162, 0.11)';
+    dsCtx.lineWidth = 1;
+    for (let gx = mapX + 24; gx < mapX + mapW; gx += gridStepPx) {
+      dsCtx.beginPath();
+      dsCtx.moveTo(gx, mapY);
+      dsCtx.lineTo(gx, mapY + mapH);
+      dsCtx.stroke();
+    }
+    for (let gy = mapY - gridStepPx + scrollOffsetPx; gy < mapY + mapH + gridStepPx; gy += gridStepPx) {
+      dsCtx.beginPath();
+      dsCtx.moveTo(mapX, gy);
+      dsCtx.lineTo(mapX + mapW, gy);
+      dsCtx.stroke();
+    }
+
+    // Scrolling topographic contour bands anchored to worldZ
+    const contourColor =
+      biomeProgress < 0.5 ? 'rgba(226, 158, 86, 0.28)' : 'rgba(84, 194, 146, 0.30)';
+    dsCtx.strokeStyle = contourColor;
+    dsCtx.lineWidth = 1.4;
+    const centerMapX = mapX + mapW * 0.5;
+    const vehicleScreenY = mapY + mapH * 0.64;
+    const baseWz = -travelZ;
+    const baseTrailX = getTrailCenterX(baseWz);
+
+    for (let band = -2; band <= 2; band++) {
+      if (band === 0) continue;
+      dsCtx.beginPath();
+      for (let sy = mapY - 6; sy <= mapY + mapH + 6; sy += 10) {
+        const dzMeters = (sy - vehicleScreenY) / pxPerMeter;
+        const wzSample = baseWz + dzMeters;
+        const ridgeX =
+          band * 48 +
+          Math.sin(wzSample * 0.055 + band * 1.7) * 26 +
+          Math.cos(wzSample * 0.028 - band) * 16;
+        const sx = centerMapX + ridgeX - lateralOffset * pxPerMeter * 0.35;
+        if (sy === mapY - 6) dsCtx.moveTo(sx, sy);
+        else dsCtx.lineTo(sx, sy);
+      }
+      dsCtx.stroke();
+    }
+
+    // Curving overland trail centerline (plotted relative to Bronco current X)
+    dsCtx.strokeStyle = 'rgba(244, 162, 68, 0.24)';
+    dsCtx.lineWidth = 10;
+    dsCtx.lineCap = 'round';
+    dsCtx.beginPath();
+    for (let sy = mapY - 4; sy <= mapY + mapH + 4; sy += 6) {
+      const dzMeters = (sy - vehicleScreenY) / pxPerMeter;
+      const wzSample = baseWz + dzMeters;
+      const tx = getTrailCenterX(wzSample) - baseTrailX;
+      const sx = centerMapX + tx * pxPerMeter;
+      if (sy === mapY - 4) dsCtx.moveTo(sx, sy);
+      else dsCtx.lineTo(sx, sy);
+    }
+    dsCtx.stroke();
+
+    dsCtx.strokeStyle = biomeProgress < 0.5 ? '#f0943c' : '#65d6a4';
+    dsCtx.lineWidth = 3;
+    dsCtx.stroke();
+
+    // GPS Vehicle Chevron (reflects live lateral off-trail excursion!)
+    const clampedLatPx = Math.max(-mapW * 0.42, Math.min(mapW * 0.42, lateralOffset * pxPerMeter));
+    const chevX = centerMapX + clampedLatPx;
+    const chevY = vehicleScreenY;
+
+    // Soft GPS halo
+    dsCtx.fillStyle = 'rgba(245, 158, 11, 0.26)';
+    dsCtx.beginPath();
+    dsCtx.arc(chevX, chevY, 13, 0, Math.PI * 2);
+    dsCtx.fill();
+
+    // Crisp upward GPS arrow
+    dsCtx.fillStyle = '#fff5e0';
+    dsCtx.strokeStyle = '#e88a3a';
+    dsCtx.lineWidth = 2;
+    dsCtx.beginPath();
+    dsCtx.moveTo(chevX, chevY - 11);
+    dsCtx.lineTo(chevX + 8.5, chevY + 8);
+    dsCtx.lineTo(chevX, chevY + 3.5);
+    dsCtx.lineTo(chevX - 8.5, chevY + 8);
+    dsCtx.closePath();
+    dsCtx.fill();
+    dsCtx.stroke();
+
+    // Top-right mini map label
+    dsCtx.fillStyle = 'rgba(10, 15, 20, 0.78)';
+    dsCtx.fillRect(mapX + 8, mapY + 8, 92, 22);
+    dsCtx.fillStyle = '#cfd8dc';
+    dsCtx.font = '700 12px "JetBrains Mono", monospace';
+    dsCtx.textAlign = 'left';
+    dsCtx.textBaseline = 'middle';
+    dsCtx.fillText(biomeProgress < 0.5 ? 'TOPO · MOJAVE' : 'TOPO · ALPINE', mapX + 14, mapY + 19);
+
+    dsCtx.restore();
+
+    // Map frame border
+    dsCtx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+    dsCtx.lineWidth = 1.5;
+    dsCtx.beginPath();
+    dsCtx.roundRect(mapX, mapY, mapW, mapH, 10);
+    dsCtx.stroke();
+
+    // --- LEFT PANEL: Artificial Horizon Inclinometer + G.O.A.T. Badge + Speed ---
+    const leftX = 12;
+    const leftY = 12;
+    const leftW = splitX - 18;
+    const leftH = h - 24;
+
+    dsCtx.fillStyle = '#111920';
+    dsCtx.beginPath();
+    dsCtx.roundRect(leftX, leftY, leftW, leftH, 10);
+    dsCtx.fill();
+    dsCtx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+    dsCtx.lineWidth = 1.5;
+    dsCtx.stroke();
+
+    // Top-left active G.O.A.T. Mode badge
+    const badgeColor =
+      goatShortLabel === 'BAJA'
+        ? '#f59e0b'
+        : goatShortLabel === 'MUD'
+          ? '#b8834d'
+          : goatShortLabel === 'ROCK'
+            ? '#5eb89b'
+            : '#e88a3a';
+    dsCtx.fillStyle = 'rgba(255,255,255,0.06)';
+    dsCtx.beginPath();
+    dsCtx.roundRect(leftX + 10, leftY + 10, leftW - 20, 26, 6);
+    dsCtx.fill();
+
+    dsCtx.fillStyle = '#8fa0ab';
+    dsCtx.font = '700 11px "Plus Jakarta Sans", sans-serif';
+    dsCtx.textAlign = 'left';
+    dsCtx.textBaseline = 'middle';
+    dsCtx.fillText('G.O.A.T.', leftX + 18, leftY + 23);
+
+    dsCtx.fillStyle = badgeColor;
+    dsCtx.font = '700 14px "JetBrains Mono", monospace';
+    dsCtx.textAlign = 'right';
+    dsCtx.fillText(goatShortLabel, leftX + leftW - 18, leftY + 23);
+
+    // Circular Pitch & Roll Artificial Horizon Inclinometer
+    const cx = leftX + leftW * 0.5;
+    const cy = leftY + 96;
+    const rad = 46;
+
+    dsCtx.save();
+    dsCtx.beginPath();
+    dsCtx.arc(cx, cy, rad, 0, Math.PI * 2);
+    dsCtx.clip();
+
+    // Sky half
+    dsCtx.fillStyle = '#1b3142';
+    dsCtx.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
+
+    // Rotated & pitch-shifted ground half
+    dsCtx.translate(cx, cy);
+    dsCtx.rotate((-rollDeg * Math.PI) / 180);
+    const pitchPx = Math.max(-rad * 0.8, Math.min(rad * 0.8, pitchDeg * 1.9));
+    dsCtx.fillStyle = biomeProgress < 0.5 ? '#754723' : '#264f38';
+    dsCtx.fillRect(-rad * 1.6, pitchPx, rad * 3.2, rad * 2);
+
+    // Crisp horizon line
+    dsCtx.strokeStyle = '#f8e3b8';
+    dsCtx.lineWidth = 2;
+    dsCtx.beginPath();
+    dsCtx.moveTo(-rad * 1.4, pitchPx);
+    dsCtx.lineTo(rad * 1.4, pitchPx);
+    dsCtx.stroke();
+
+    // Pitch ladder ticks
+    dsCtx.strokeStyle = 'rgba(248, 227, 184, 0.45)';
+    dsCtx.lineWidth = 1.2;
+    for (const tick of [-20, -10, 10, 20]) {
+      const ty = pitchPx + tick * 1.3;
+      dsCtx.beginPath();
+      dsCtx.moveTo(-14, ty);
+      dsCtx.lineTo(14, ty);
+      dsCtx.stroke();
+    }
+    dsCtx.restore();
+
+    // Inclinometer bezel & fixed center vehicle crosshair
+    dsCtx.strokeStyle = 'rgba(216, 232, 240, 0.65)';
+    dsCtx.lineWidth = 2;
+    dsCtx.beginPath();
+    dsCtx.arc(cx, cy, rad, 0, Math.PI * 2);
+    dsCtx.stroke();
+
+    dsCtx.strokeStyle = badgeColor;
+    dsCtx.lineWidth = 2.5;
+    dsCtx.beginPath();
+    dsCtx.moveTo(cx - 16, cy);
+    dsCtx.lineTo(cx - 5, cy);
+    dsCtx.moveTo(cx + 5, cy);
+    dsCtx.lineTo(cx + 16, cy);
+    dsCtx.stroke();
+    dsCtx.fillStyle = badgeColor;
+    dsCtx.beginPath();
+    dsCtx.arc(cx, cy, 2.5, 0, Math.PI * 2);
+    dsCtx.fill();
+
+    // Numeric Pitch & Roll readouts below inclinometer
+    const pSign = pitchDeg >= 0 ? '+' : '';
+    const rSign = rollDeg >= 0 ? '+' : '';
+    dsCtx.font = '600 12px "JetBrains Mono", monospace';
+    dsCtx.fillStyle = '#c4d2d9';
+    dsCtx.textAlign = 'left';
+    dsCtx.fillText(`P ${pSign}${Math.round(pitchDeg)}°`, leftX + 14, leftY + 160);
+    dsCtx.textAlign = 'right';
+    dsCtx.fillText(`R ${rSign}${Math.round(rollDeg)}°`, leftX + leftW - 14, leftY + 160);
+
+    // Speed readout bar at bottom-left
+    dsCtx.fillStyle = 'rgba(255,255,255,0.06)';
+    dsCtx.beginPath();
+    dsCtx.roundRect(leftX + 10, leftY + 178, leftW - 20, 42, 7);
+    dsCtx.fill();
+
+    dsCtx.fillStyle = '#f7f4ee';
+    dsCtx.font = '700 28px "JetBrains Mono", monospace';
+    dsCtx.textAlign = 'left';
+    dsCtx.textBaseline = 'middle';
+    dsCtx.fillText(String(Math.round(Math.abs(speedKmh))).padStart(2, '0'), leftX + 20, leftY + 200);
+
+    dsCtx.fillStyle = '#8fa0ab';
+    dsCtx.font = '700 12px "Plus Jakarta Sans", sans-serif';
+    dsCtx.textAlign = 'right';
+    dsCtx.fillText('KM/H', leftX + leftW - 18, leftY + 202);
+
+    dashScreen.needsUpdate = true;
+  };
+
+  // Draw initial frame immediately
+  updateDashScreen(0, 0, 0, 0, 0, 'NORM', 23);
 
   // 5. Rear License Plate ("OVERLAND")
   const [lpCanvas, lpCtx] = makeCanvas(256, 128);
@@ -402,6 +661,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     licensePlate,
     contactShadow,
     particleSprite,
+    updateDashScreen,
     dispose: () => {
       desertColor.dispose();
       desertBump.dispose();

@@ -4,6 +4,8 @@ import { BroncoSceneEngine } from './scene/BroncoSceneEngine';
 import {
   BRONCO_PAINTS,
   type CameraPresetId,
+  type DriveMode,
+  type GoatModeId,
   type SceneSnapshot,
 } from './types/scene';
 
@@ -12,19 +14,30 @@ const INITIAL_SNAPSHOT: SceneSnapshot = {
   isTransferring: false,
   targetBiome: 'desert',
   isCruising: true,
+  driveMode: 'autopilot',
+  goatMode: 'normal',
+  campMode: false,
   lightsOn: true,
   weatherEnabled: true,
   paintId: BRONCO_PAINTS[0].id,
   cameraPreset: 'hero',
   audioEnabled: false,
+  speedKmh: 23,
+  pitchDeg: 0,
+  rollDeg: 0,
 };
 
 export default function App() {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<BroncoSceneEngine | null>(null);
+  const driveModeRef = useRef<DriveMode>(INITIAL_SNAPSHOT.driveMode);
   const [snapshot, setSnapshot] = useState<SceneSnapshot>(INITIAL_SNAPSHOT);
   const [collapsed, setCollapsed] = useState(false);
   const [webglError, setWebglError] = useState<string | null>(null);
+
+  useEffect(() => {
+    driveModeRef.current = snapshot.driveMode;
+  }, [snapshot.driveMode]);
 
   useEffect(() => {
     const mount = canvasMountRef.current;
@@ -65,11 +78,30 @@ export default function App() {
     engineRef.current?.setCameraPreset(preset);
   }, []);
 
+  const handleSelectDriveMode = useCallback((mode: DriveMode) => {
+    engineRef.current?.setDriveMode(mode);
+  }, []);
+
+  const handleSelectGoatMode = useCallback((mode: GoatModeId) => {
+    engineRef.current?.setGoatMode(mode);
+  }, []);
+
   const handleToggleCruise = useCallback(() => {
     setSnapshot((prev) => {
       engineRef.current?.setCruising(!prev.isCruising);
       return prev;
     });
+  }, []);
+
+  const handleToggleCamp = useCallback(() => {
+    setSnapshot((prev) => {
+      engineRef.current?.setCampMode(!prev.campMode);
+      return prev;
+    });
+  }, []);
+
+  const handleTriggerHorn = useCallback(() => {
+    engineRef.current?.triggerHorn();
   }, []);
 
   const handleToggleLights = useCallback(() => {
@@ -93,10 +125,16 @@ export default function App() {
     });
   }, []);
 
-  // Keyboard shortcuts: Space (transfer), H (toggle HUD), P (cruise/park), L (lights), W (weather)
+  // Keyboard shortcuts:
+  // Space (transfer), H (HUD), P (cruise/park), L (lights), E (weather),
+  // W (weather ONLY in autopilot — drives forward in manual!), B (Ford truck horn)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement
+      ) {
         return;
       }
       if (e.code === 'Space') {
@@ -108,13 +146,17 @@ export default function App() {
         handleToggleCruise();
       } else if (e.key === 'l' || e.key === 'L') {
         handleToggleLights();
-      } else if (e.key === 'w' || e.key === 'W') {
+      } else if (e.key === 'e' || e.key === 'E') {
         handleToggleWeather();
+      } else if ((e.key === 'w' || e.key === 'W') && driveModeRef.current === 'autopilot') {
+        handleToggleWeather();
+      } else if ((e.key === 'b' || e.key === 'B') && !e.repeat) {
+        handleTriggerHorn();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleToggleCruise, handleToggleLights, handleToggleWeather]);
+  }, [handleToggleCruise, handleToggleLights, handleToggleWeather, handleTriggerHorn]);
 
   return (
     <main className="relative w-screen h-screen overflow-hidden bg-[#111315]">
@@ -143,7 +185,11 @@ export default function App() {
           onScrubBiome={handleScrubBiome}
           onSelectPaint={handleSelectPaint}
           onSelectCamera={handleSelectCamera}
+          onSelectDriveMode={handleSelectDriveMode}
+          onSelectGoatMode={handleSelectGoatMode}
           onToggleCruise={handleToggleCruise}
+          onToggleCamp={handleToggleCamp}
+          onTriggerHorn={handleTriggerHorn}
           onToggleLights={handleToggleLights}
           onToggleWeather={handleToggleWeather}
           onToggleAudio={handleToggleAudio}

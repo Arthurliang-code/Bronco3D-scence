@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { PaintFinish } from '../types/scene';
+import { GOAT_MODE_MAP, type GoatModeId, type PaintFinish } from '../types/scene';
 import type { ProceduralTexturePack } from './textures';
 
 export interface BroncoModelHandle {
@@ -15,8 +15,14 @@ export interface BroncoModelHandle {
     roadRoll: number,
     roadPitch: number,
     waveBump: number,
+    goatMode: GoatModeId,
+    accelPitchOffset: number,
+    isBraking: boolean,
+    isReversing: boolean,
+    driftYawOffset: number,
   ) => void;
   getRearWheelWorldPositions: (leftOut: THREE.Vector3, rightOut: THREE.Vector3) => void;
+  getSprungPitchRoll: () => { pitchRad: number; rollRad: number };
   dispose: () => void;
 }
 
@@ -290,11 +296,11 @@ export function createBroncoModel(
   const dashScreenMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: textures.dashScreen,
-      emissive: new THREE.Color(0x9ac8c0),
+      emissive: new THREE.Color(0xffffff),
       emissiveMap: textures.dashScreen,
-      emissiveIntensity: 0.85,
-      roughness: 0.22,
-      metalness: 0.1,
+      emissiveIntensity: 0.95,
+      roughness: 0.18,
+      metalness: 0.08,
     }),
   );
 
@@ -356,6 +362,7 @@ export function createBroncoModel(
   // =========================================================================
   const bodyGroup = new THREE.Group();
   bodyGroup.name = 'BroncoSprungBody';
+  bodyGroup.rotation.order = 'YXZ';
   root.add(bodyGroup);
 
   const wheelRadius = 0.49;
@@ -441,14 +448,18 @@ export function createBroncoModel(
     [-0.72, rearAxleZ],
     [0.72, rearAxleZ],
   ];
+  const coilSprings: THREE.Mesh[] = [];
+  const shockStruts: THREE.Mesh[] = [];
   for (const [sx, sz] of shockCoords) {
     const strut = new THREE.Mesh(shockBodyGeo, bilsteinBlueMat);
     strut.position.set(sx, 0.72, sz);
     bodyGroup.add(strut);
+    shockStruts.push(strut);
 
     const spring = new THREE.Mesh(coilSpringGeo, caliperRedMat);
-    spring.position.set(sx, 0.54, sz);
+    spring.position.set(sx, 0.52, sz);
     bodyGroup.add(spring);
+    coilSprings.push(spring);
   }
 
   // =========================================================================
@@ -662,12 +673,21 @@ export function createBroncoModel(
   dash.position.set(0, 1.28, -0.50);
   bodyGroup.add(dash);
 
-  // Center console & 12" illuminated overland nav screen
+  // Center console & 12" illuminated overland SYNC 4 nav screen with sleek bezel
+  const screenBezel = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.36, 0.20, 0.024)),
+    mattePlasticMat,
+  );
+  screenBezel.position.set(0, 1.375, -0.275);
+  screenBezel.rotation.x = -0.14;
+  bodyGroup.add(screenBezel);
+
   const screenMesh = new THREE.Mesh(
-    trackGeo(new THREE.PlaneGeometry(0.32, 0.17)),
+    trackGeo(new THREE.PlaneGeometry(0.33, 0.175)),
     dashScreenMat,
   );
-  screenMesh.position.set(0, 1.34, -0.275);
+  screenMesh.position.set(0, 1.375, -0.261);
+  screenMesh.rotation.x = -0.14;
   bodyGroup.add(screenMesh);
 
   const consoleBox = new THREE.Mesh(
@@ -686,22 +706,65 @@ export function createBroncoModel(
   shifter.rotation.x = -0.16;
   bodyGroup.add(shifter);
 
-  // Three-spoke steering wheel + steering column
-  const steeringRing = new THREE.Mesh(
-    trackGeo(new THREE.TorusGeometry(0.165, 0.022, 8, 22)),
-    rubberSealMat,
-  );
-  steeringRing.position.set(-0.42, 1.37, -0.26);
-  steeringRing.rotation.x = 0.36;
-  bodyGroup.add(steeringRing);
-
-  const steeringHub = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.055, 0.055, 0.06, 12)),
+  // Animated three-spoke Bronco steering wheel + column + 12-o'clock rally marker
+  const steeringColumn = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.036, 0.042, 0.26, 12)),
     interiorMat,
   );
-  steeringHub.position.set(-0.42, 1.37, -0.27);
-  steeringHub.rotation.x = Math.PI / 2 + 0.36;
-  bodyGroup.add(steeringHub);
+  steeringColumn.position.set(-0.42, 1.33, -0.37);
+  steeringColumn.rotation.x = Math.PI / 2 + 0.36;
+  bodyGroup.add(steeringColumn);
+
+  const steeringWheelMount = new THREE.Group();
+  steeringWheelMount.position.set(-0.42, 1.37, -0.25);
+  steeringWheelMount.rotation.x = 0.36;
+  bodyGroup.add(steeringWheelMount);
+
+  const steeringWheelSpin = new THREE.Group();
+  steeringWheelMount.add(steeringWheelSpin);
+
+  const steeringRing = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(0.165, 0.021, 10, 26)),
+    rubberSealMat,
+  );
+  steeringWheelSpin.add(steeringRing);
+
+  // High-contrast 12-o'clock rally centering stripe (super clear in Cockpit POV!)
+  const rallyStripe = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(0.165, 0.0235, 8, 8, 0.22)),
+    caliperRedMat,
+  );
+  rallyStripe.rotation.z = Math.PI / 2 - 0.11;
+  steeringWheelSpin.add(rallyStripe);
+
+  const steeringHub = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.056, 0.058, 0.055, 14)),
+    interiorMat,
+  );
+  steeringHub.rotation.x = Math.PI / 2;
+  steeringWheelSpin.add(steeringHub);
+
+  const hubAccent = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.026, 0.026, 0.06, 12)),
+    brushedAluMat,
+  );
+  hubAccent.rotation.x = Math.PI / 2;
+  steeringWheelSpin.add(hubAccent);
+
+  // 3 sculpted spokes (left, right, lower-center split)
+  const sideSpokeGeo = trackGeo(new THREE.BoxGeometry(0.115, 0.034, 0.022));
+  for (const sgn of [-1, 1]) {
+    const sp = new THREE.Mesh(sideSpokeGeo, brushedAluMat);
+    sp.position.set(sgn * 0.098, -0.015, -0.004);
+    sp.rotation.z = sgn * -0.14;
+    steeringWheelSpin.add(sp);
+  }
+  const bottomSpoke = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.044, 0.115, 0.022)),
+    brushedAluMat,
+  );
+  bottomSpoke.position.set(0, -0.102, -0.004);
+  steeringWheelSpin.add(bottomSpoke);
 
   // Sculpted Saddle-Leather Bolstered Front Bucket Seats + Rear Folding Bench
   const seatCushionGeo = trackGeo(new THREE.BoxGeometry(0.50, 0.14, 0.50));
@@ -1488,12 +1551,17 @@ export function createBroncoModel(
 
   const spinningWheels = [wheelFL, wheelFR, wheelRL, wheelRR];
 
-  // Dynamic suspension state
+  // Dynamic suspension & lighting state
   let suspTime = 0;
   let currentSteer = 0;
   let currentRoll = 0;
   let currentPitch = 0;
   let currentHeave = 0;
+  let currentDriftYaw = 0;
+  let baseTailIntensity = 1.8;
+  let brakeGlow = 0;
+  let reverseGlow = 0;
+  const telemetryOut = { pitchRad: 0, rollRad: 0 };
 
   return {
     root,
@@ -1509,7 +1577,8 @@ export function createBroncoModel(
       headlightHaloMat.emissiveIntensity = on ? 2.6 + forestFactor * 0.9 : 0.15;
       amberDrlMat.emissiveIntensity = on ? 2.1 : 0.12;
       lightbarEmissiveMat.emissiveIntensity = on ? 2.7 + forestFactor * 1.1 : 0.08;
-      taillightMat.emissiveIntensity = on ? 1.8 : 0.35;
+      baseTailIntensity = on ? 1.8 : 0.35;
+      taillightMat.emissiveIntensity = baseTailIntensity + brakeGlow * 3.4;
       const spotVal = on ? 5.8 * intensityScale * (0.45 + forestFactor * 0.95) : 0;
       headlightSpotL.intensity = spotVal;
       headlightSpotR.intensity = spotVal;
@@ -1521,8 +1590,15 @@ export function createBroncoModel(
       roadRoll: number,
       roadPitch: number,
       waveBump: number,
+      goatMode: GoatModeId,
+      accelPitchOffset: number,
+      isBraking: boolean,
+      isReversing: boolean,
+      driftYawOffset: number,
     ) => {
-      suspTime += dt * (1.2 + speed * 0.8);
+      const goat = GOAT_MODE_MAP[goatMode];
+      const absSpeed = Math.abs(speed);
+      suspTime += dt * (1.1 + absSpeed * 0.65) * goat.suspensionFreq;
 
       // Spin all 4 tires + rotors accurately by linear travel / wheelRadius
       const dAngle = (speed * dt) / wheelRadius;
@@ -1530,34 +1606,71 @@ export function createBroncoModel(
         spinningWheels[i].rotation.x -= dAngle;
       }
 
-      // Smooth front wheel steering
-      currentSteer = THREE.MathUtils.damp(currentSteer, steerAngle, 8, dt);
+      // Smooth front wheel steering & proportional cockpit steering wheel rotation
+      currentSteer = THREE.MathUtils.damp(currentSteer, steerAngle, 9, dt);
       frontLeftPivot.rotation.y = currentSteer;
       frontRightPivot.rotation.y = currentSteer;
+      steeringWheelSpin.rotation.z = currentSteer * 3.8;
 
-      // Realistic trail suspension heave, pitch, roll & engine idle micro-vibration
+      // G.O.A.T.-tuned trail suspension heave, pitch, roll & articulation
+      const movingFactor = Math.min(1, absSpeed / 1.4);
+      const travelAmp = goat.suspensionTravel;
       const driveBounce =
-        speed > 0.2
-          ? Math.sin(suspTime * 4.2) * 0.022 + Math.cos(suspTime * 7.1) * 0.011
-          : 0;
-      const idleHum = Math.sin(suspTime * 15.0) * 0.002;
+        movingFactor *
+        (Math.sin(suspTime * 4.2) * 0.024 + Math.cos(suspTime * 7.1) * 0.012) *
+        travelAmp;
+      const idleHum = Math.sin(suspTime * 14.5) * 0.0018;
       const targetHeave = driveBounce + idleHum + waveBump * 0.075;
+
+      // Rock crawl & mud exaggerate slow terrain articulation; Baja adds lively pre-runner body motion
+      const rockCrawlFlex =
+        goatMode === 'rock' && absSpeed > 0.12
+          ? Math.sin(suspTime * 2.2) * 0.042
+          : 0;
       const targetRoll =
-        roadRoll +
-        Math.sin(suspTime * 2.4) * (speed > 0.2 ? 0.018 : 0.002) -
-        currentSteer * 0.06;
+        roadRoll * goat.articulationScale +
+        Math.sin(suspTime * 2.4) * (movingFactor * 0.02 * travelAmp + 0.002) +
+        rockCrawlFlex -
+        currentSteer * (0.065 + Math.min(absSpeed, 18) * 0.0045);
+
       const targetPitch =
-        roadPitch +
-        Math.cos(suspTime * 3.1) * (speed > 0.2 ? 0.014 : 0.002) -
+        roadPitch * Math.min(1.35, goat.articulationScale) +
+        accelPitchOffset +
+        Math.cos(suspTime * 3.1) * (movingFactor * 0.015 * travelAmp + 0.002) -
         waveBump * 0.025;
 
       currentHeave = THREE.MathUtils.damp(currentHeave, targetHeave, 10, dt);
-      currentRoll = THREE.MathUtils.damp(currentRoll, targetRoll, 9, dt);
-      currentPitch = THREE.MathUtils.damp(currentPitch, targetPitch, 9, dt);
+      currentRoll = THREE.MathUtils.damp(currentRoll, targetRoll, 8.5, dt);
+      currentPitch = THREE.MathUtils.damp(currentPitch, targetPitch, 8.5, dt);
+      currentDriftYaw = THREE.MathUtils.damp(currentDriftYaw, driftYawOffset, 7.5, dt);
 
       bodyGroup.position.y = currentHeave;
       bodyGroup.rotation.z = currentRoll;
       bodyGroup.rotation.x = currentPitch;
+      bodyGroup.rotation.y = currentDriftYaw;
+
+      // Animate Bilstein helical coilover compression & rebound (clearly visible in Wheel Cam!)
+      for (let i = 0; i < coilSprings.length; i++) {
+        const isLeft = i % 2 === 0;
+        const isFront = i < 2;
+        const cornerDelta =
+          currentHeave +
+          (isLeft ? -currentRoll * 0.72 : currentRoll * 0.72) +
+          (isFront ? currentPitch * 1.15 : -currentPitch * 1.15);
+        const compScale = THREE.MathUtils.clamp(1.0 + cornerDelta * 2.4, 0.65, 1.38);
+        coilSprings[i].scale.y = compScale;
+        coilSprings[i].position.y = 0.52 - cornerDelta * 0.45;
+        shockStruts[i].position.y = 0.72 - cornerDelta * 0.25;
+      }
+
+      // Dynamic brake light + 3rd brake light boost & reverse lamp glow
+      brakeGlow = THREE.MathUtils.damp(brakeGlow, isBraking ? 1.0 : 0.0, 14, dt);
+      reverseGlow = THREE.MathUtils.damp(reverseGlow, isReversing ? 1.0 : 0.0, 12, dt);
+      taillightMat.emissiveIntensity = baseTailIntensity + brakeGlow * 3.4;
+      reverseLampMat.emissiveIntensity = 0.35 + reverseGlow * 2.6;
+
+      telemetryOut.pitchRad = currentPitch;
+      telemetryOut.rollRad = currentRoll;
     },
     getRearWheelWorldPositions: (leftOut: THREE.Vector3, rightOut: THREE.Vector3) => {
       rearLeftHub.getWorldPosition(leftOut);
@@ -1565,6 +1678,7 @@ export function createBroncoModel(
       leftOut.y -= wheelRadius * 0.85;
       rightOut.y -= wheelRadius * 0.85;
     },
+    getSprungPitchRoll: () => telemetryOut,
     dispose: () => {
       for (const g of geometries) g.dispose();
       for (const m of materials) m.dispose();
