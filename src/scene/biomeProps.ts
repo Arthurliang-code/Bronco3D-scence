@@ -500,6 +500,12 @@ export function createBiomePropsSystem(): BiomePropsSystem {
     sinkOffset: number,
     coupledMesh?: THREE.InstancedMesh,
   ) {
+    const arr = mesh.instanceMatrix.array as Float32Array;
+    const coupledArr = coupledMesh ? (coupledMesh.instanceMatrix.array as Float32Array) : null;
+    const twistDir = isForestProp ? -0.45 : 0.45;
+    const hasSway = windSwayAmp > 0;
+    const timeFreq = time * 1.45;
+
     for (let i = 0; i < slots.length; i++) {
       const s = slots[i];
       const localZ = wrapLocalZ(s.baseZ, travelZ);
@@ -517,36 +523,76 @@ export function createBiomePropsSystem(): BiomePropsSystem {
       );
       const rawPresence = isForestProp ? localMorph : 1 - localMorph;
       const pop = springEmerge(rawPresence);
+      const o = i * 16;
 
       if (pop <= 0.002) {
-        _scale.set(0.0001, 0.0001, 0.0001);
-        _pos.set(localX, -30, localZ);
-        _quat.identity();
-        _mat4.compose(_pos, _quat, _scale);
-        mesh.setMatrixAt(i, _mat4);
-        if (coupledMesh) coupledMesh.setMatrixAt(i, _mat4);
+        arr[o] = 0.0001;
+        arr[o + 1] = 0;
+        arr[o + 2] = 0;
+        arr[o + 3] = 0;
+        arr[o + 4] = 0;
+        arr[o + 5] = 0.0001;
+        arr[o + 6] = 0;
+        arr[o + 7] = 0;
+        arr[o + 8] = 0;
+        arr[o + 9] = 0;
+        arr[o + 10] = 0.0001;
+        arr[o + 11] = 0;
+        arr[o + 12] = localX;
+        arr[o + 13] = -30;
+        arr[o + 14] = localZ;
+        arr[o + 15] = 1;
+        if (coupledArr) {
+          for (let k = 0; k < 16; k++) coupledArr[o + k] = arr[o + k];
+        }
         continue;
       }
 
       const groundY = getTerrainHeight(localX, localZ, travelZ, localMorph);
+      const clampedPop = pop < 1 ? pop : 1;
+      const invPop = 1 - clampedPop;
       // Graceful rise from earth as the biome wave passes over this prop
-      const emergeLift = (1 - Math.min(1, pop)) * -sinkOffset;
-      const twistSpin = (1 - Math.min(1, pop)) * (isForestProp ? -0.45 : 0.45);
-      const sway =
-        windSwayAmp > 0 ? Math.sin(time * 1.45 + s.swayPhase) * windSwayAmp * pop : 0;
-
-      _pos.set(localX, groundY - 0.14 + emergeLift, localZ);
-      _euler.set(sway * 0.55, s.rotY + twistSpin, sway);
-      _quat.setFromEuler(_euler);
-
+      const emergeLift = invPop * -sinkOffset;
+      const yaw = s.rotY + invPop * twistDir;
       const finalScale = s.scaleBase * pop;
       // Subtle vertical stretch during emergence makes sprouting trees & cacti feel magical
-      const yScale = finalScale * (0.85 + 0.15 * Math.min(1, pop));
-      _scale.set(finalScale, yScale, finalScale);
+      const yScale = finalScale * (0.85 + 0.15 * clampedPop);
+      const posY = groundY - 0.14 + emergeLift;
 
-      _mat4.compose(_pos, _quat, _scale);
-      mesh.setMatrixAt(i, _mat4);
-      if (coupledMesh) coupledMesh.setMatrixAt(i, _mat4);
+      if (!hasSway) {
+        // Fast direct yaw-only transform for static mesas & boulders (no Euler/Quaternion overhead)
+        const cy = Math.cos(yaw);
+        const sy = Math.sin(yaw);
+        arr[o] = cy * finalScale;
+        arr[o + 1] = 0;
+        arr[o + 2] = -sy * finalScale;
+        arr[o + 3] = 0;
+        arr[o + 4] = 0;
+        arr[o + 5] = yScale;
+        arr[o + 6] = 0;
+        arr[o + 7] = 0;
+        arr[o + 8] = sy * finalScale;
+        arr[o + 9] = 0;
+        arr[o + 10] = cy * finalScale;
+        arr[o + 11] = 0;
+        arr[o + 12] = localX;
+        arr[o + 13] = posY;
+        arr[o + 14] = localZ;
+        arr[o + 15] = 1;
+      } else {
+        const sway = Math.sin(timeFreq + s.swayPhase) * windSwayAmp * pop;
+        _pos.set(localX, posY, localZ);
+        _euler.set(sway * 0.55, yaw, sway);
+        _quat.setFromEuler(_euler);
+        _scale.set(finalScale, yScale, finalScale);
+        _mat4.compose(_pos, _quat, _scale);
+        const e = _mat4.elements;
+        for (let k = 0; k < 16; k++) arr[o + k] = e[k];
+      }
+
+      if (coupledArr) {
+        for (let k = 0; k < 16; k++) coupledArr[o + k] = arr[o + k];
+      }
     }
     mesh.instanceMatrix.needsUpdate = true;
     if (coupledMesh) coupledMesh.instanceMatrix.needsUpdate = true;

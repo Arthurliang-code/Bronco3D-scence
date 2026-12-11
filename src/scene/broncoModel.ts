@@ -40,6 +40,139 @@ function prepNonIndexed(geo: THREE.BufferGeometry): THREE.BufferGeometry {
   return g;
 }
 
+function materialNeedsUv(mat: THREE.Material): boolean {
+  const m = mat as THREE.MeshPhysicalMaterial;
+  return Boolean(
+    m.map ||
+      m.normalMap ||
+      m.bumpMap ||
+      m.roughnessMap ||
+      m.clearcoatNormalMap ||
+      (m.anisotropy && m.anisotropy > 0),
+  );
+}
+
+/**
+ * Safely merges static non-animated meshes sharing the same material & castShadow flag
+ * inside a container Group into combined BufferGeometries to slash draw calls across
+ * main, shadow, and transmission passes.
+ */
+function mergeStaticMeshesInContainer(
+  container: THREE.Object3D,
+  excludeObjects: Set<THREE.Object3D>,
+  excludeMaterials: Set<THREE.Material>,
+  trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
+): void {
+  container.updateMatrixWorld(true);
+  const invContainer = container.matrixWorld.clone().invert();
+  const relMatrix = new THREE.Matrix4();
+
+  interface Bucket {
+    material: THREE.Material;
+    castShadow: boolean;
+    receiveShadow: boolean;
+    meshes: THREE.Mesh[];
+  }
+
+  const buckets = new Map<string, Bucket>();
+  const matIds = new WeakMap<THREE.Material, number>();
+  let nextMatId = 1;
+
+  const visit = (node: THREE.Object3D) => {
+    if (excludeObjects.has(node)) return;
+    if (node instanceof THREE.Mesh) {
+      const mat = node.material;
+      if (
+        !Array.isArray(mat) &&
+        !excludeMaterials.has(mat) &&
+        !mat.transparent &&
+        node.renderOrder === 0
+      ) {
+        let mid = matIds.get(mat);
+        if (mid === undefined) {
+          mid = nextMatId++;
+          matIds.set(mat, mid);
+        }
+        const key = `${mid}:${node.castShadow ? 1 : 0}`;
+        let bucket = buckets.get(key);
+        if (!bucket) {
+          bucket = {
+            material: mat,
+            castShadow: node.castShadow,
+            receiveShadow: node.receiveShadow,
+            meshes: [],
+          };
+          buckets.set(key, bucket);
+        } else if (node.receiveShadow) {
+          bucket.receiveShadow = true;
+        }
+        bucket.meshes.push(node);
+      }
+      return;
+    }
+    // Traverse static child groups (e.g., seatGrp)
+    const children = [...node.children];
+    for (const child of children) {
+      visit(child);
+    }
+  };
+
+  for (const child of [...container.children]) {
+    visit(child);
+  }
+
+  const emptyGroupCandidates = new Set<THREE.Object3D>();
+
+  for (const bucket of buckets.values()) {
+    if (bucket.meshes.length < 2) continue;
+    const needsUv = materialNeedsUv(bucket.material);
+    const prepped: THREE.BufferGeometry[] = [];
+
+    for (const mesh of bucket.meshes) {
+      const src = mesh.geometry;
+      const g = src.index ? src.toNonIndexed() : src.clone();
+      relMatrix.multiplyMatrices(invContainer, mesh.matrixWorld);
+      g.applyMatrix4(relMatrix);
+      if (!g.attributes.normal) g.computeVertexNormals();
+      if (needsUv && !g.attributes.uv) {
+        const count = g.attributes.position.count;
+        g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+      }
+      for (const attr of Object.keys(g.attributes)) {
+        if (attr !== 'position' && attr !== 'normal' && !(needsUv && attr === 'uv')) {
+          g.deleteAttribute(attr);
+        }
+      }
+      prepped.push(g);
+    }
+
+    const merged = mergeGeometries(prepped, false);
+    for (const g of prepped) g.dispose();
+    if (!merged) continue;
+
+    trackGeo(merged);
+    const mergedMesh = new THREE.Mesh(merged, bucket.material);
+    mergedMesh.castShadow = bucket.castShadow;
+    mergedMesh.receiveShadow = bucket.receiveShadow;
+    container.add(mergedMesh);
+
+    for (const mesh of bucket.meshes) {
+      const parent = mesh.parent;
+      if (parent) {
+        parent.remove(mesh);
+        if (parent !== container) emptyGroupCandidates.add(parent);
+      }
+    }
+  }
+
+  // Clean up now-empty static sub-groups (e.g., seatGrp)
+  for (const grp of emptyGroupCandidates) {
+    if (grp.children.length === 0 && grp.parent) {
+      grp.parent.remove(grp);
+    }
+  }
+}
+
 /**
  * Builds an automotive-grade procedural 2-Door Ford Bronco Sasquatch Overland 4x4.
  * Features real arched wheel-well cutouts, helical coilover shocks & control arms,
@@ -76,10 +209,12 @@ export function createBroncoModel(
       color: new THREE.Color(initialPaint.hex),
       metalness: initialPaint.metalness,
       roughness: initialPaint.roughness,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.06,
-      reflectivity: 0.95,
-      envMapIntensity: 1.35,
+      roughnessMap: textures.paintFlakeBump,
+      clearcoat: 0.86,
+      clearcoatRoughness: 0.15,
+      ior: 1.5,
+      specularIntensity: 0.74,
+      envMapIntensity: 0.86,
     }),
   );
 
@@ -119,8 +254,9 @@ export function createBroncoModel(
     new THREE.MeshPhysicalMaterial({
       color: 0xd0d6dc,
       metalness: 0.94,
-      roughness: 0.22,
+      roughness: 0.24,
       anisotropy: 0.65,
+      envMapIntensity: 0.95,
     }),
   );
 
@@ -128,8 +264,8 @@ export function createBroncoModel(
     new THREE.MeshPhysicalMaterial({
       color: 0xedf1f5,
       metalness: 0.98,
-      roughness: 0.1,
-      envMapIntensity: 1.5,
+      roughness: 0.12,
+      envMapIntensity: 1.15,
     }),
   );
 
@@ -197,9 +333,10 @@ export function createBroncoModel(
     new THREE.MeshPhysicalMaterial({
       color: 0x162129,
       metalness: 0.06,
-      roughness: 0.05,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.04,
+      roughness: 0.06,
+      clearcoat: 0.95,
+      clearcoatRoughness: 0.06,
+      envMapIntensity: 0.95,
       transmission: isSoftwareGl ? 0 : 0.56,
       transparent: true,
       opacity: isSoftwareGl ? 0.58 : 0.82,
@@ -334,8 +471,8 @@ export function createBroncoModel(
     new THREE.MeshPhysicalMaterial({
       color: 0xdde5ea,
       metalness: 0.96,
-      roughness: 0.06,
-      envMapIntensity: 1.6,
+      roughness: 0.08,
+      envMapIntensity: 1.15,
     }),
   );
 
@@ -1618,8 +1755,8 @@ export function createBroncoModel(
   const wheelBoltsGeo = trackGeo(mergeGeometries(boltParts, false));
   for (const p of boltParts) p.dispose();
 
-  // Merge 6 sculpted split-V alloy spokes
-  const spokeParts: THREE.BufferGeometry[] = [];
+  // Merge 6 sculpted split-V alloy spokes + rim barrel into one fast mesh per wheel
+  const spokeParts: THREE.BufferGeometry[] = [prepNonIndexed(rimBarrelGeo.clone())];
   for (let i = 0; i < 6; i++) {
     const baseA = (i / 6) * Math.PI * 2;
     for (const sgn of [-1, 1]) {
@@ -1658,9 +1795,6 @@ export function createBroncoModel(
     outerSidewall.position.x = outSign * (tireHalfW - 0.004);
     if (isLeft) outerSidewall.rotation.y = Math.PI;
     wheelGroup.add(outerSidewall);
-
-    const barrel = new THREE.Mesh(rimBarrelGeo, rimMat);
-    wheelGroup.add(barrel);
 
     // Inner rotor disc spins with wheel
     const rotor = new THREE.Mesh(rotorGeo, brakeRotorMat);
@@ -1742,6 +1876,45 @@ export function createBroncoModel(
   root.add(rearRightHub);
 
   const spinningWheels = [wheelFL, wheelFR, wheelRL, wheelRR];
+
+  // =========================================================================
+  // 11. MERGE STATIC SAME-MATERIAL SUB-MESHES TO CUT MAIN & SHADOW DRAW CALLS
+  // =========================================================================
+  const excludeMaterials = new Set<THREE.Material>([
+    headlightHaloMat,
+    amberDrlMat,
+    taillightMat,
+    reverseLampMat,
+    lightbarEmissiveMat,
+    dashScreenMat,
+  ]);
+
+  const excludeObjects = new Set<THREE.Object3D>([
+    contactShadowMesh,
+    bodyGroup,
+    removableRoofGroup,
+    doorLeftGroup,
+    doorRightGroup,
+    steeringWheelMount,
+    beamConeL,
+    beamConeR,
+    headlightSpotL,
+    headlightSpotR,
+    roofLightbarSpot,
+    spareWheel,
+    frontLeftPivot,
+    frontRightPivot,
+    rearLeftHub,
+    rearRightHub,
+    ...coilSprings,
+    ...shockStruts,
+  ]);
+
+  mergeStaticMeshesInContainer(root, excludeObjects, excludeMaterials, trackGeo);
+  mergeStaticMeshesInContainer(bodyGroup, excludeObjects, excludeMaterials, trackGeo);
+  mergeStaticMeshesInContainer(removableRoofContent, excludeObjects, excludeMaterials, trackGeo);
+  mergeStaticMeshesInContainer(doorLeftGroup.children[0], excludeObjects, excludeMaterials, trackGeo);
+  mergeStaticMeshesInContainer(doorRightGroup.children[0], excludeObjects, excludeMaterials, trackGeo);
 
   // Dynamic suspension, lighting & open-air animation state
   let suspTime = 0;

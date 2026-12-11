@@ -15,6 +15,10 @@ const _camUp = new THREE.Vector3();
 const _beamDir = new THREE.Vector3();
 const _upAxis = new THREE.Vector3(0, 1, 0);
 const _quat = new THREE.Quaternion();
+const _instPos = new THREE.Vector3();
+const _instScale = new THREE.Vector3();
+const _instMat = new THREE.Matrix4();
+const _unitScale = new THREE.Vector3(1, 1, 1);
 
 const _fogDayLow = new THREE.Color(0x9ab8b0);
 const _fogDayHigh = new THREE.Color(0xd2e4dc);
@@ -35,8 +39,6 @@ const _dustDayHaze = new THREE.Color(0xd9a166);
 const _dustNightHaze = new THREE.Color(0x283448);
 
 interface FogPatchSlot {
-  mesh: THREE.Mesh;
-  mat: THREE.ShaderMaterial;
   side: number;
   trailOffset: number;
   baseZ: number;
@@ -48,8 +50,6 @@ interface FogPatchSlot {
 }
 
 interface GodRaySlot {
-  mesh: THREE.Mesh;
-  mat: THREE.ShaderMaterial;
   side: number;
   trailOffset: number;
   baseZ: number;
@@ -299,13 +299,99 @@ export function createAtmosphericEffects(
   }
 
   // =========================================================================
-  // 3. FOREST: VOLUMETRIC LAYERED GROUND MIST & CANOPY FOG BANKS
+  // 3. FOREST: VOLUMETRIC LAYERED GROUND MIST & CANOPY FOG BANKS (INSTANCED)
   // =========================================================================
+  const fogCount = 36;
   const fogBankGeo = trackGeo(new THREE.PlaneGeometry(1, 1));
-  const fogSharedTime = { value: 0 };
+  const fogPhases = new Float32Array(fogCount);
+  const fogOpacities = new Float32Array(fogCount);
+  const fogPhaseAttr = new THREE.InstancedBufferAttribute(fogPhases, 1);
+  fogPhaseAttr.setUsage(THREE.DynamicDrawUsage);
+  const fogOpacityAttr = new THREE.InstancedBufferAttribute(fogOpacities, 1);
+  fogOpacityAttr.setUsage(THREE.DynamicDrawUsage);
+  fogBankGeo.setAttribute('aPhase', fogPhaseAttr);
+  fogBankGeo.setAttribute('aOpacity', fogOpacityAttr);
+
+  const fogUniforms = {
+    uTime: { value: 0 },
+    uColorLow: { value: new THREE.Color(0x9ab8b0) },
+    uColorHigh: { value: new THREE.Color(0xd2e4dc) },
+  };
+
+  const fogMat = trackMat(
+    new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: false,
+      uniforms: fogUniforms,
+      vertexShader: `
+        attribute float aPhase;
+        attribute float aOpacity;
+        varying vec2 vUv;
+        varying float vPhase;
+        varying float vOpacity;
+        void main() {
+          vUv = uv;
+          vPhase = aPhase;
+          vOpacity = aOpacity;
+          gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform vec3 uColorLow;
+        uniform vec3 uColorHigh;
+        varying vec2 vUv;
+        varying float vPhase;
+        varying float vOpacity;
+
+        // Lightweight smooth 2D value noise for billowing volumetric mist
+        float hash(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+        }
+        float noise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
+            mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
+        }
+
+        void main() {
+          if (vOpacity < 0.004) discard;
+          vec2 centered = vUv * 2.0 - 1.0;
+          // Soft elliptical cloud mask so plane edges are completely invisible
+          float radial = 1.0 - smoothstep(0.15, 0.98, length(centered * vec2(1.0, 1.08)));
+          float bottomFade = smoothstep(0.0, 0.26, vUv.y);
+          float topFade = smoothstep(1.0, 0.35, vUv.y);
+
+          vec2 uv1 = vUv * vec2(2.8, 2.0) + vec2(uTime * 0.045 + vPhase, -uTime * 0.015);
+          vec2 uv2 = vUv * vec2(5.4, 3.8) - vec2(uTime * 0.03, vPhase * 0.7);
+          float fbm = noise(uv1) * 0.65 + noise(uv2) * 0.35;
+          float wisps = smoothstep(0.24, 0.82, fbm);
+
+          float alpha = radial * bottomFade * topFade * wisps * vOpacity;
+          if (alpha < 0.004) discard;
+
+          vec3 col = mix(uColorLow, uColorHigh, vUv.y * 0.75 + wisps * 0.25);
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+    }),
+  );
+
+  const fogInstancedMesh = new THREE.InstancedMesh(fogBankGeo, fogMat, fogCount);
+  fogInstancedMesh.frustumCulled = false;
+  fogInstancedMesh.renderOrder = 5;
+  fogInstancedMesh.visible = false;
+  fogInstancedMesh.count = 0;
+  group.add(fogInstancedMesh);
 
   const fogSlots: FogPatchSlot[] = [];
-  const fogCount = 36;
   for (let i = 0; i < fogCount; i++) {
     const side = i % 3 === 0 ? 0 : i % 2 === 0 ? -1 : 1;
     const trailOffset = side === 0 ? (rand() - 0.5) * 6.5 : 4.5 + rand() * 24;
@@ -314,80 +400,7 @@ export function createAtmosphericEffects(
     const scaleY = 4.2 + rand() * 4.8;
     const phase = rand() * Math.PI * 2;
 
-    const fMat = trackMat(
-      new THREE.ShaderMaterial({
-        transparent: true,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-        fog: false,
-        uniforms: {
-          uTime: fogSharedTime,
-          uPhase: { value: phase },
-          uOpacity: { value: 0 },
-          uColorLow: { value: new THREE.Color(0x9ab8b0) },
-          uColorHigh: { value: new THREE.Color(0xd2e4dc) },
-        },
-        vertexShader: `
-          varying vec2 vUv;
-          void main() {
-            vUv = uv;
-            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-          }
-        `,
-        fragmentShader: `
-          uniform float uTime;
-          uniform float uPhase;
-          uniform float uOpacity;
-          uniform vec3 uColorLow;
-          uniform vec3 uColorHigh;
-          varying vec2 vUv;
-
-          // Lightweight smooth 2D value noise for billowing volumetric mist
-          float hash(vec2 p) {
-            return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-          }
-          float noise(vec2 p) {
-            vec2 i = floor(p);
-            vec2 f = fract(p);
-            vec2 u = f * f * (3.0 - 2.0 * f);
-            return mix(
-              mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
-              mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
-              u.y
-            );
-          }
-
-          void main() {
-            vec2 centered = vUv * 2.0 - 1.0;
-            // Soft elliptical cloud mask so plane edges are completely invisible
-            float radial = 1.0 - smoothstep(0.15, 0.98, length(centered * vec2(1.0, 1.08)));
-            float bottomFade = smoothstep(0.0, 0.26, vUv.y);
-            float topFade = smoothstep(1.0, 0.35, vUv.y);
-
-            vec2 uv1 = vUv * vec2(2.8, 2.0) + vec2(uTime * 0.045 + uPhase, -uTime * 0.015);
-            vec2 uv2 = vUv * vec2(5.4, 3.8) - vec2(uTime * 0.03, uPhase * 0.7);
-            float fbm = noise(uv1) * 0.65 + noise(uv2) * 0.35;
-            float wisps = smoothstep(0.24, 0.82, fbm);
-
-            float alpha = radial * bottomFade * topFade * wisps * uOpacity;
-            if (alpha < 0.004) discard;
-
-            vec3 col = mix(uColorLow, uColorHigh, vUv.y * 0.75 + wisps * 0.25);
-            gl_FragColor = vec4(col, alpha);
-          }
-        `,
-      }),
-    );
-
-    const mesh = new THREE.Mesh(fogBankGeo, fMat);
-    mesh.frustumCulled = false;
-    mesh.renderOrder = 5;
-    mesh.visible = false;
-    group.add(mesh);
-
     fogSlots.push({
-      mesh,
-      mat: fMat,
       side,
       trailOffset,
       baseZ,
@@ -400,79 +413,92 @@ export function createAtmosphericEffects(
   }
 
   // =========================================================================
-  // 4. FOREST: VOLUMETRIC DIAGONAL DAPPLED SUNBEAM SHAFTS (GOD-RAYS)
+  // 4. FOREST: VOLUMETRIC DIAGONAL DAPPLED SUNBEAM SHAFTS (GOD-RAYS, INSTANCED)
   // =========================================================================
-  const rayGeo = trackGeo(new THREE.CylinderGeometry(1.15, 3.1, 22, 12, 1, true));
-  const raySharedTime = { value: 0 };
-  const raySlots: GodRaySlot[] = [];
   const rayCount = 14;
+  const rayGeo = trackGeo(new THREE.CylinderGeometry(1.15, 3.1, 22, 12, 1, true));
+  const rayPhases = new Float32Array(rayCount);
+  const rayOpacities = new Float32Array(rayCount);
+  const rayPhaseAttr = new THREE.InstancedBufferAttribute(rayPhases, 1);
+  rayPhaseAttr.setUsage(THREE.DynamicDrawUsage);
+  const rayOpacityAttr = new THREE.InstancedBufferAttribute(rayOpacities, 1);
+  rayOpacityAttr.setUsage(THREE.DynamicDrawUsage);
+  rayGeo.setAttribute('aPhase', rayPhaseAttr);
+  rayGeo.setAttribute('aOpacity', rayOpacityAttr);
 
+  const rayUniforms = {
+    uTime: { value: 0 },
+    uColor: { value: new THREE.Color(0xdcf0c2) },
+  };
+
+  const rayMat = trackMat(
+    new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      fog: false,
+      uniforms: rayUniforms,
+      vertexShader: `
+        attribute float aPhase;
+        attribute float aOpacity;
+        varying vec2 vUv;
+        varying vec3 vNormalView;
+        varying vec3 vViewDir;
+        varying float vPhase;
+        varying float vOpacity;
+        void main() {
+          vUv = uv;
+          vPhase = aPhase;
+          vOpacity = aOpacity;
+          vec4 mvPos = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+          vNormalView = normalize(normalMatrix * mat3(instanceMatrix) * normal);
+          vViewDir = normalize(-mvPos.xyz);
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform vec3 uColor;
+        varying vec2 vUv;
+        varying vec3 vNormalView;
+        varying vec3 vViewDir;
+        varying float vPhase;
+        varying float vOpacity;
+
+        void main() {
+          if (vOpacity < 0.003) discard;
+          // Soft cylindrical edge falloff (thickest through center, zero at silhouette edge)
+          float edgeSoft = pow(abs(dot(vNormalView, vViewDir)), 1.6);
+          // Smooth top & bottom longitudinal fade
+          float vFade = smoothstep(0.0, 0.30, vUv.y) * smoothstep(1.0, 0.12, vUv.y);
+          // Shimmering dappled canopy striations streaming along the light shaft
+          float streaks = 0.58 + 0.42 * sin(vUv.x * 18.85 + vPhase + sin(uTime * 0.65 + vPhase) * 1.4);
+          float pulse = 0.82 + 0.18 * sin(uTime * 0.9 + vPhase);
+
+          float alpha = edgeSoft * vFade * streaks * pulse * vOpacity;
+          if (alpha < 0.003) discard;
+          gl_FragColor = vec4(uColor, alpha);
+        }
+      `,
+    }),
+  );
+
+  const rayInstancedMesh = new THREE.InstancedMesh(rayGeo, rayMat, rayCount);
+  rayInstancedMesh.frustumCulled = false;
+  rayInstancedMesh.renderOrder = 6;
+  rayInstancedMesh.visible = false;
+  rayInstancedMesh.count = 0;
+  group.add(rayInstancedMesh);
+
+  const raySlots: GodRaySlot[] = [];
   for (let i = 0; i < rayCount; i++) {
     const side = i % 2 === 0 ? -1 : 1;
     const trailOffset = 2.6 + rand() * 19;
     const baseZ = ((i + rand() * 0.75) / rayCount) * SPAN_Z;
     const phase = rand() * Math.PI * 2;
 
-    const rMat = trackMat(
-      new THREE.ShaderMaterial({
-        transparent: true,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-        blending: THREE.AdditiveBlending,
-        fog: false,
-        uniforms: {
-          uTime: raySharedTime,
-          uPhase: { value: phase },
-          uOpacity: { value: 0 },
-          uColor: { value: new THREE.Color(0xdcf0c2) },
-        },
-        vertexShader: `
-          varying vec2 vUv;
-          varying vec3 vNormalView;
-          varying vec3 vViewDir;
-          void main() {
-            vUv = uv;
-            vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-            vNormalView = normalize(normalMatrix * normal);
-            vViewDir = normalize(-mvPos.xyz);
-            gl_Position = projectionMatrix * mvPos;
-          }
-        `,
-        fragmentShader: `
-          uniform float uTime;
-          uniform float uPhase;
-          uniform float uOpacity;
-          uniform vec3 uColor;
-          varying vec2 vUv;
-          varying vec3 vNormalView;
-          varying vec3 vViewDir;
-
-          void main() {
-            // Soft cylindrical edge falloff (thickest through center, zero at silhouette edge)
-            float edgeSoft = pow(abs(dot(vNormalView, vViewDir)), 1.6);
-            // Smooth top & bottom longitudinal fade
-            float vFade = smoothstep(0.0, 0.30, vUv.y) * smoothstep(1.0, 0.12, vUv.y);
-            // Shimmering dappled canopy striations streaming along the light shaft
-            float streaks = 0.58 + 0.42 * sin(vUv.x * 18.85 + uPhase + sin(uTime * 0.65 + uPhase) * 1.4);
-            float pulse = 0.82 + 0.18 * sin(uTime * 0.9 + uPhase);
-
-            float alpha = edgeSoft * vFade * streaks * pulse * uOpacity;
-            if (alpha < 0.003) discard;
-            gl_FragColor = vec4(uColor, alpha);
-          }
-        `,
-      }),
-    );
-
-    const mesh = new THREE.Mesh(rayGeo, rMat);
-    mesh.frustumCulled = false;
-    mesh.renderOrder = 6;
-    mesh.visible = false;
-    group.add(mesh);
-
     raySlots.push({
-      mesh,
-      mat: rMat,
       side,
       trailOffset,
       baseZ,
@@ -483,8 +509,6 @@ export function createAtmosphericEffects(
 
   let weatherScale = 1.0;
   let flaresHidden = true;
-  let forestFogHidden = true;
-  let forestRaysHidden = true;
   const _atmoResult = { sunGlareFactor: 0, canopyDappleLight: 1 };
 
   function wrapLocalZ(baseZ: number, travelZ: number): number {
@@ -661,21 +685,23 @@ export function createAtmosphericEffects(
       }
 
       // -----------------------------------------------------------------------
-      // 3. Update Forest Volumetric Layered Ground Mist & Fog Banks
+      // 3. Update Forest Volumetric Layered Ground Mist & Fog Banks (1 InstancedMesh)
       // -----------------------------------------------------------------------
       const anyForestFog = weatherScale > 0.01 && biomeProgress > 0.01;
       if (!anyForestFog) {
-        if (!forestFogHidden) {
-          for (let i = 0; i < fogSlots.length; i++) {
-            fogSlots[i].mesh.visible = false;
-          }
-          forestFogHidden = true;
-        }
+        fogInstancedMesh.visible = false;
+        fogInstancedMesh.count = 0;
       } else {
-        forestFogHidden = false;
-        fogSharedTime.value = time;
+        fogUniforms.uTime.value = time;
         _fogCurLow.copy(_fogDayLow).lerp(_fogSunsetLow, sunsetFactor).lerp(_fogNightLow, nightFactor);
         _fogCurHigh.copy(_fogDayHigh).lerp(_fogSunsetHigh, sunsetFactor).lerp(_fogNightHigh, nightFactor);
+        fogUniforms.uColorLow.value.copy(_fogCurLow);
+        fogUniforms.uColorHigh.value.copy(_fogCurHigh);
+
+        const camX = camera.position.x;
+        const camZ = camera.position.z;
+        const opacityScale = weatherScale * (0.28 + nightFactor * 0.06);
+        let fogWriteIdx = 0;
 
         for (let i = 0; i < fogSlots.length; i++) {
           const slot = fogSlots[i];
@@ -695,47 +721,54 @@ export function createAtmosphericEffects(
           );
 
           // Distance fade so fog sheets never clip harshly right against the lens
-          const distToCam = Math.hypot(localX - camera.position.x, localZ - camera.position.z);
+          const distToCam = Math.hypot(localX - camX, localZ - camZ);
           const nearFade = THREE.MathUtils.smoothstep(distToCam, 4.5, 13.0);
           const farFade = 1.0 - THREE.MathUtils.smoothstep(distToCam, 42.0, 62.0);
-          const opacity = localMorph * weatherScale * nearFade * farFade * (0.28 + nightFactor * 0.06);
+          const opacity = localMorph * nearFade * farFade * opacityScale;
 
-          if (opacity <= 0.005) {
-            slot.mesh.visible = false;
-            continue;
-          }
+          if (opacity <= 0.005) continue;
 
-          slot.mesh.visible = true;
           const groundY = getTerrainHeight(localX, localZ, travelZ, localMorph);
-          slot.mesh.position.set(localX, groundY + slot.baseY, localZ);
-          // Billboard gently toward camera yaw while staying upright
-          slot.mesh.lookAt(camera.position.x, groundY + slot.baseY, camera.position.z);
-          slot.mesh.scale.set(slot.scaleX, slot.scaleY, 1);
-          const fUniforms = slot.mat.uniforms;
-          fUniforms.uOpacity.value = opacity;
-          (fUniforms.uColorLow.value as THREE.Color).copy(_fogCurLow);
-          (fUniforms.uColorHigh.value as THREE.Color).copy(_fogCurHigh);
+          // Upright yaw-only billboarding toward camera (zero Object3D.lookAt overhead)
+          const yaw = Math.atan2(camX - localX, camZ - localZ);
+          const halfYaw = yaw * 0.5;
+          _quat.set(0, Math.sin(halfYaw), 0, Math.cos(halfYaw));
+          _instPos.set(localX, groundY + slot.baseY, localZ);
+          _instScale.set(slot.scaleX, slot.scaleY, 1);
+          _instMat.compose(_instPos, _quat, _instScale);
+
+          fogInstancedMesh.setMatrixAt(fogWriteIdx, _instMat);
+          fogPhases[fogWriteIdx] = slot.phase;
+          fogOpacities[fogWriteIdx] = opacity;
+          fogWriteIdx++;
+        }
+
+        fogInstancedMesh.count = fogWriteIdx;
+        fogInstancedMesh.visible = fogWriteIdx > 0;
+        if (fogWriteIdx > 0) {
+          fogInstancedMesh.instanceMatrix.needsUpdate = true;
+          fogPhaseAttr.needsUpdate = true;
+          fogOpacityAttr.needsUpdate = true;
         }
       }
 
       // -----------------------------------------------------------------------
-      // 4. Update Forest Volumetric Diagonal Sunbeam God-Rays
+      // 4. Update Forest Volumetric Diagonal Sunbeam God-Rays (1 InstancedMesh)
       // -----------------------------------------------------------------------
       const rayDayVis = dayLightFactor * sunAboveFactor;
       const anyForestRays = anyForestFog && rayDayVis > 0.01;
       if (!anyForestRays) {
-        if (!forestRaysHidden) {
-          for (let i = 0; i < raySlots.length; i++) {
-            raySlots[i].mesh.visible = false;
-          }
-          forestRaysHidden = true;
-        }
+        rayInstancedMesh.visible = false;
+        rayInstancedMesh.count = 0;
       } else {
-        forestRaysHidden = false;
-        raySharedTime.value = time;
+        rayUniforms.uTime.value = time;
         _rayCurCol.copy(_rayDayCol).lerp(_raySunsetCol, sunsetFactor);
+        rayUniforms.uColor.value.copy(_rayCurCol);
         // Align sunbeam shaft axis with forest sun direction
         _quat.setFromUnitVectors(_upAxis, _beamDir);
+
+        const rayScale = weatherScale * rayDayVis;
+        let rayWriteIdx = 0;
 
         for (let i = 0; i < raySlots.length; i++) {
           const slot = raySlots[i];
@@ -752,20 +785,26 @@ export function createAtmosphericEffects(
             waveRadius,
             waveDirection,
           );
-          const opacity = slot.baseOpacity * localMorph * weatherScale * rayDayVis;
+          const opacity = slot.baseOpacity * localMorph * rayScale;
 
-          if (opacity <= 0.004) {
-            slot.mesh.visible = false;
-            continue;
-          }
+          if (opacity <= 0.004) continue;
 
-          slot.mesh.visible = true;
           const groundY = getTerrainHeight(localX, localZ, travelZ, localMorph);
-          slot.mesh.position.set(localX, groundY + 8.5, localZ);
-          slot.mesh.quaternion.copy(_quat);
-          const rUniforms = slot.mat.uniforms;
-          rUniforms.uOpacity.value = opacity;
-          (rUniforms.uColor.value as THREE.Color).copy(_rayCurCol);
+          _instPos.set(localX, groundY + 8.5, localZ);
+          _instMat.compose(_instPos, _quat, _unitScale);
+
+          rayInstancedMesh.setMatrixAt(rayWriteIdx, _instMat);
+          rayPhases[rayWriteIdx] = slot.phase;
+          rayOpacities[rayWriteIdx] = opacity;
+          rayWriteIdx++;
+        }
+
+        rayInstancedMesh.count = rayWriteIdx;
+        rayInstancedMesh.visible = rayWriteIdx > 0;
+        if (rayWriteIdx > 0) {
+          rayInstancedMesh.instanceMatrix.needsUpdate = true;
+          rayPhaseAttr.needsUpdate = true;
+          rayOpacityAttr.needsUpdate = true;
         }
       }
 

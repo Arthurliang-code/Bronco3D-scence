@@ -278,6 +278,8 @@ export function createMorphTerrain(textures: ProceduralTexturePack): MorphTerrai
         varying vec2 vWorldTexUv;
 
         float sampleBlendedTerrainBump(vec2 uv) {
+          if (vLocalMorph < 0.005) return texture2D(uDesertBump, uv).r;
+          if (vLocalMorph > 0.995) return texture2D(uForestBump, uv * 1.15).r;
           float dH = texture2D(uDesertBump, uv).r;
           float fH = texture2D(uForestBump, uv * 1.15).r;
           return mix(dH, fH, vLocalMorph);
@@ -287,49 +289,67 @@ export function createMorphTerrain(textures: ProceduralTexturePack): MorphTerrai
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-        vec3 desertTex = texture2D(uDesertMap, vWorldTexUv).rgb;
-        vec3 forestTex = texture2D(uForestMap, vWorldTexUv * 1.15).rgb;
-
-        // Warm ochre desert dunes with deeper packed-sand tire track
-        vec3 desertTrack = vec3(0.56, 0.36, 0.21);
-        vec3 desertCol = mix(desertTex * vec3(1.06, 0.96, 0.86), desertTrack, vTrackFactor * 0.48);
-
-        // Tire rut subtle twin grooves on the trail
-        float rutWave = sin(vWorldPosLocal.x * 2.1) * 0.5 + 0.5;
-        desertCol *= (1.0 - vTrackFactor * 0.08 * rutWave);
-
-        // Lush forest mossy hills with dark damp loam trail
-        vec3 forestTrack = vec3(0.24, 0.19, 0.13);
-        vec3 forestCol = mix(forestTex * vec3(0.86, 1.04, 0.84), forestTrack, vTrackFactor * 0.72);
-
-        // Elevation rock tint on high outer ridges
         float highMask = smoothstep(3.2, 10.5, vWorldPosLocal.y);
-        vec3 desertRidge = vec3(0.68, 0.35, 0.21);
-        vec3 forestRidge = vec3(0.25, 0.31, 0.28);
-        desertCol = mix(desertCol, desertRidge, highMask * 0.52);
-        forestCol = mix(forestCol, forestRidge, highMask * 0.45);
+        vec3 blended;
 
-        // Animated forest dappled canopy sunlight & swaying leaf-shadow projection
-        vec2 swayUv = vWorldTexUv * 2.6 + vec2(sin(uTime * 0.55 + vWorldTexUv.y * 2.2) * 0.09, cos(uTime * 0.45 + vWorldTexUv.x * 2.0) * 0.09);
-        float canopy1 = sin(swayUv.x * 3.1 + cos(swayUv.y * 2.7)) * 0.5 + 0.5;
-        float canopy2 = cos(swayUv.x * 5.8 - swayUv.y * 4.9 + sin(swayUv.x * 2.1)) * 0.5 + 0.5;
-        float canopy3 = sin(swayUv.x * 9.4 + swayUv.y * 8.2) * 0.5 + 0.5;
-        float sunGap = smoothstep(0.36, 0.76, canopy1 * 0.52 + canopy2 * 0.33 + canopy3 * 0.15);
-        vec3 forestShade = forestCol * vec3(0.58, 0.68, 0.66);
-        vec3 forestSunlit = forestCol * vec3(1.42, 1.38, 1.12);
-        forestCol = mix(forestCol, mix(forestShade, forestSunlit, sunGap), uWeatherIntensity);
+        if (vLocalMorph < 0.005) {
+          vec3 desertTex = texture2D(uDesertMap, vWorldTexUv).rgb;
+          vec3 desertTrack = vec3(0.56, 0.36, 0.21);
+          vec3 desertCol = mix(desertTex * vec3(1.06, 0.96, 0.86), desertTrack, vTrackFactor * 0.48);
+          float rutWave = sin(vWorldPosLocal.x * 2.1) * 0.5 + 0.5;
+          desertCol *= (1.0 - vTrackFactor * 0.08 * rutWave);
+          blended = mix(desertCol, vec3(0.68, 0.35, 0.21), highMask * 0.52);
+        } else if (vLocalMorph > 0.995) {
+          vec3 forestTex = texture2D(uForestMap, vWorldTexUv * 1.15).rgb;
+          vec3 forestTrack = vec3(0.24, 0.19, 0.13);
+          vec3 forestCol = mix(forestTex * vec3(0.86, 1.04, 0.84), forestTrack, vTrackFactor * 0.72);
+          forestCol = mix(forestCol, vec3(0.25, 0.31, 0.28), highMask * 0.45);
+          vec2 swayUv = vWorldTexUv * 2.6 + vec2(sin(uTime * 0.55 + vWorldTexUv.y * 2.2) * 0.09, cos(uTime * 0.45 + vWorldTexUv.x * 2.0) * 0.09);
+          float canopy1 = sin(swayUv.x * 3.1 + cos(swayUv.y * 2.7)) * 0.5 + 0.5;
+          float canopy2 = cos(swayUv.x * 5.8 - swayUv.y * 4.9 + sin(swayUv.x * 2.1)) * 0.5 + 0.5;
+          float canopy3 = sin(swayUv.x * 9.4 + swayUv.y * 8.2) * 0.5 + 0.5;
+          float sunGap = smoothstep(0.36, 0.76, canopy1 * 0.52 + canopy2 * 0.33 + canopy3 * 0.15);
+          vec3 forestShade = forestCol * vec3(0.58, 0.68, 0.66);
+          vec3 forestSunlit = forestCol * vec3(1.42, 1.38, 1.12);
+          blended = mix(forestCol, mix(forestShade, forestSunlit, sunGap), uWeatherIntensity);
+        } else {
+          vec3 desertTex = texture2D(uDesertMap, vWorldTexUv).rgb;
+          vec3 forestTex = texture2D(uForestMap, vWorldTexUv * 1.15).rgb;
 
-        vec3 blended = mix(desertCol, forestCol, vLocalMorph);
+          vec3 desertTrack = vec3(0.56, 0.36, 0.21);
+          vec3 desertCol = mix(desertTex * vec3(1.06, 0.96, 0.86), desertTrack, vTrackFactor * 0.48);
+          float rutWave = sin(vWorldPosLocal.x * 2.1) * 0.5 + 0.5;
+          desertCol *= (1.0 - vTrackFactor * 0.08 * rutWave);
+          desertCol = mix(desertCol, vec3(0.68, 0.35, 0.21), highMask * 0.52);
+
+          vec3 forestTrack = vec3(0.24, 0.19, 0.13);
+          vec3 forestCol = mix(forestTex * vec3(0.86, 1.04, 0.84), forestTrack, vTrackFactor * 0.72);
+          forestCol = mix(forestCol, vec3(0.25, 0.31, 0.28), highMask * 0.45);
+
+          vec2 swayUv = vWorldTexUv * 2.6 + vec2(sin(uTime * 0.55 + vWorldTexUv.y * 2.2) * 0.09, cos(uTime * 0.45 + vWorldTexUv.x * 2.0) * 0.09);
+          float canopy1 = sin(swayUv.x * 3.1 + cos(swayUv.y * 2.7)) * 0.5 + 0.5;
+          float canopy2 = cos(swayUv.x * 5.8 - swayUv.y * 4.9 + sin(swayUv.x * 2.1)) * 0.5 + 0.5;
+          float canopy3 = sin(swayUv.x * 9.4 + swayUv.y * 8.2) * 0.5 + 0.5;
+          float sunGap = smoothstep(0.36, 0.76, canopy1 * 0.52 + canopy2 * 0.33 + canopy3 * 0.15);
+          vec3 forestShade = forestCol * vec3(0.58, 0.68, 0.66);
+          vec3 forestSunlit = forestCol * vec3(1.42, 1.38, 1.12);
+          forestCol = mix(forestCol, mix(forestShade, forestSunlit, sunGap), uWeatherIntensity);
+
+          blended = mix(desertCol, forestCol, vLocalMorph);
+        }
 
         // Subtle world-scrolled micro-contrast from blended sand-ripple / mossy-loam bump maps
-        float bumpVal = sampleBlendedTerrainBump(vWorldTexUv);
-        float microContrast = mix(0.91, 1.09, bumpVal);
+        // Cached in terrainBumpCenter for reuse in normal_fragment_maps (avoids redundant fetches)
+        float terrainBumpCenter = sampleBlendedTerrainBump(vWorldTexUv);
+        float microContrast = mix(0.91, 1.09, terrainBumpCenter);
         blended *= mix(1.0, microContrast, mix(0.62, 0.84, vLocalMorph));
 
         // Elegant warm-gold to sage shimmer right on the radial biome frontier
-        vec3 frontierGlow = mix(vec3(1.0, 0.78, 0.42), vec3(0.45, 0.92, 0.68), vLocalMorph);
-        float shimmer = 0.75 + 0.25 * sin(vWorldTexUv.x * 6.0 + vWorldTexUv.y * 6.0 - uTime * 3.0);
-        blended += frontierGlow * vWaveRibbon * uWaveIntensity * 0.55 * shimmer;
+        if (vWaveRibbon * uWaveIntensity > 0.002) {
+          vec3 frontierGlow = mix(vec3(1.0, 0.78, 0.42), vec3(0.45, 0.92, 0.68), vLocalMorph);
+          float shimmer = 0.75 + 0.25 * sin(vWorldTexUv.x * 6.0 + vWorldTexUv.y * 6.0 - uTime * 3.0);
+          blended += frontierGlow * vWaveRibbon * uWaveIntensity * 0.55 * shimmer;
+        }
 
         diffuseColor.rgb = blended;
         `,
@@ -338,11 +358,11 @@ export function createMorphTerrain(textures: ProceduralTexturePack): MorphTerrai
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
         {
-          // World-scrolled blended bump micro-normal perturbation (sand ripples <-> mossy pine loam)
+          // World-scrolled blended bump micro-normal perturbation (reuses terrainBumpCenter)
           vec2 dUvDx = dFdx(vWorldTexUv);
           vec2 dUvDy = dFdy(vWorldTexUv);
           float bumpScaleBlended = mix(0.14, 0.19, vLocalMorph) * (1.0 - vTrackFactor * 0.35);
-          float hC = sampleBlendedTerrainBump(vWorldTexUv);
+          float hC = terrainBumpCenter;
           float hDx = sampleBlendedTerrainBump(vWorldTexUv + dUvDx);
           float hDy = sampleBlendedTerrainBump(vWorldTexUv + dUvDy);
           vec2 dHdxy = vec2(hDx - hC, hDy - hC) * bumpScaleBlended;
