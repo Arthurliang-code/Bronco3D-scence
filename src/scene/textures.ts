@@ -6,6 +6,7 @@ export interface ProceduralTexturePack {
   desertBump: THREE.CanvasTexture;
   forestColor: THREE.CanvasTexture;
   forestBump: THREE.CanvasTexture;
+  paintFlakeBump: THREE.CanvasTexture;
   tireTreadBump: THREE.CanvasTexture;
   tireSidewallBump: THREE.CanvasTexture;
   grilleBadge: THREE.CanvasTexture;
@@ -277,6 +278,30 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   const forestBump = new THREE.CanvasTexture(fbCanvas);
   forestBump.wrapS = forestBump.wrapT = THREE.RepeatWrapping;
   forestBump.anisotropy = aniso;
+
+  // 2b. Automotive Metallic Micro-Flake Roughness Map (128x128 seamless)
+  // Values in [198..255] modulate base paint roughness for crisp metallic micro-sparkle
+  const [pfCanvas, pfCtx] = makeCanvas(128, 128);
+  {
+    const rand = seededRand(4207);
+    const img = pfCtx.createImageData(128, 128);
+    const data = img.data;
+    for (let i = 0; i < 128 * 128; i++) {
+      // Bright metallic flake glints have slightly lower roughness (198..224), base binder 232..255
+      const isSparkle = rand() > 0.76;
+      const v = isSparkle ? Math.round(198 + rand() * 26) : Math.round(232 + rand() * 23);
+      const idx = i * 4;
+      data[idx] = v;
+      data[idx + 1] = v;
+      data[idx + 2] = v;
+      data[idx + 3] = 255;
+    }
+    pfCtx.putImageData(img, 0, 0);
+  }
+  const paintFlakeBump = new THREE.CanvasTexture(pfCanvas);
+  paintFlakeBump.wrapS = paintFlakeBump.wrapT = THREE.RepeatWrapping;
+  paintFlakeBump.repeat.set(22, 22);
+  paintFlakeBump.anisotropy = Math.min(aniso, 4);
 
   // 3. Aggressive Mud-Terrain Tire Tread Bump Map (256x512)
   const [ttCanvas, ttCtx] = makeCanvas(256, 512);
@@ -762,6 +787,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     desertBump,
     forestColor,
     forestBump,
+    paintFlakeBump,
     tireTreadBump,
     tireSidewallBump,
     grilleBadge,
@@ -776,6 +802,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       desertBump.dispose();
       forestColor.dispose();
       forestBump.dispose();
+      paintFlakeBump.dispose();
       tireTreadBump.dispose();
       tireSidewallBump.dispose();
       grilleBadge.dispose();

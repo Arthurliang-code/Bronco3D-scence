@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -125,6 +124,81 @@ function detectSoftwareGl(): boolean {
   } catch {
     return true;
   }
+}
+
+/**
+ * Builds a procedural Outdoor Overland IBL environment scene for PMREMGenerator.
+ * Produces smooth cobalt-sky zenith -> luminous soft horizon -> warm earth ground bounce
+ * with gentle directional sky specular accents (zero blocky studio ceiling panels).
+ */
+function buildOutdoorOverlandEnvScene(): { scene: THREE.Scene; dispose: () => void } {
+  const envScene = new THREE.Scene();
+  const domeGeo = new THREE.SphereGeometry(40, 32, 24);
+  const domeMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    vertexShader: `
+      varying vec3 vDir;
+      void main() {
+        vDir = normalize(position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      varying vec3 vDir;
+      void main() {
+        vec3 d = normalize(vDir);
+        float y = d.y;
+
+        // Smooth outdoor sky gradient: deep cerulean zenith -> crisp azure mid -> controlled warm horizon
+        // (keeps flat horizontal hoods rich & sculptural at grazing Fresnel angles instead of chalky white)
+        vec3 zenithCol = vec3(0.14, 0.32, 0.62);
+        vec3 midSkyCol = vec3(0.32, 0.50, 0.70);
+        vec3 horizonCol = vec3(0.68, 0.65, 0.58);
+
+        // Warm sunlit desert-ochre / earth ground bounce below horizon for lower-door contrast
+        vec3 groundHorizon = vec3(0.48, 0.36, 0.25);
+        vec3 groundNadir = vec3(0.18, 0.14, 0.10);
+
+        vec3 col;
+        if (y >= 0.0) {
+          col = mix(horizonCol, midSkyCol, smoothstep(0.0, 0.24, y));
+          col = mix(col, zenithCol, smoothstep(0.20, 0.85, y));
+        } else {
+          float g = clamp(-y, 0.0, 1.0);
+          col = mix(horizonCol * 0.78, groundHorizon, smoothstep(0.0, 0.14, g));
+          col = mix(col, groundNadir, smoothstep(0.12, 0.78, g));
+        }
+
+        // Crisp, sculptural automotive horizon reflection ribbon (subtle dark-to-bright horizon break)
+        float hBand = (y - 0.025) * 18.0;
+        float horizonGlow = exp(-(hBand * hBand)) * 0.14;
+        col += vec3(0.95, 0.86, 0.72) * horizonGlow;
+
+        // Soft directional solar-side atmospheric scattering accent (high elevation, controlled intensity)
+        vec3 sunAccentDir = normalize(vec3(0.45, 0.68, 0.58));
+        float sunDot = max(dot(d, sunAccentDir), 1e-4);
+        col += vec3(1.0, 0.88, 0.70) * (pow(sunDot, 12.0) * 0.38 + pow(sunDot, 52.0) * 0.50);
+
+        // Soft opposite-sky cool fill accent for fender/pillar edge definition
+        vec3 fillAccentDir = normalize(vec3(-0.68, 0.36, -0.64));
+        float fillDot = max(dot(d, fillAccentDir), 1e-4);
+        col += vec3(0.52, 0.72, 0.94) * pow(fillDot, 8.0) * 0.22;
+
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+  const dome = new THREE.Mesh(domeGeo, domeMat);
+  envScene.add(dome);
+
+  return {
+    scene: envScene,
+    dispose: () => {
+      domeGeo.dispose();
+      domeMat.dispose();
+    },
+  };
 }
 
 export class BroncoSceneEngine {
@@ -263,17 +337,17 @@ export class BroncoSceneEngine {
     this.renderer.domElement.style.height = '100%';
     container.appendChild(this.renderer.domElement);
 
-    // 2. Scene, Fog & Mandatory Studio RoomEnvironment Reflection Map
+    // 2. Scene, Fog & Procedural Outdoor Overland PMREM Reflection Map
     this.scene = new THREE.Scene();
     this.fog = new THREE.FogExp2(_desertFogColor.getHex(), 0.0115);
     this.scene.fog = this.fog;
     this.scene.background = _desertFogColor.clone();
 
     const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
-    const roomEnv = new RoomEnvironment();
-    this.envRT = pmremGenerator.fromScene(roomEnv, 0.04);
+    const outdoorEnv = buildOutdoorOverlandEnvScene();
+    this.envRT = pmremGenerator.fromScene(outdoorEnv.scene, 0.03);
     this.scene.environment = this.envRT.texture;
-    roomEnv.dispose();
+    outdoorEnv.dispose();
     pmremGenerator.dispose();
 
     // 3. Perspective Camera & Damped OrbitControls
@@ -298,23 +372,23 @@ export class BroncoSceneEngine {
     this.hemiLight.position.set(0, 40, 0);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(_desertSunColor, 2.35);
+    this.sunLight = new THREE.DirectionalLight(_desertSunColor, 2.25);
     this.sunLight.position.set(22, 24, -18);
     this.sunLight.castShadow = !this.isSoftwareGl;
-    this.sunLight.shadow.mapSize.set(2048, 2048);
-    const d = 17;
+    this.sunLight.shadow.mapSize.set(1536, 1536);
+    const d = 14;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
     this.sunLight.shadow.camera.near = 2;
-    this.sunLight.shadow.camera.far = 75;
+    this.sunLight.shadow.camera.far = 68;
     this.sunLight.shadow.bias = -0.0004;
     this.sunLight.shadow.normalBias = 0.025;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    this.rimLight = new THREE.DirectionalLight(_desertRimColor, 0.72);
+    this.rimLight = new THREE.DirectionalLight(_desertRimColor, 0.68);
     this.rimLight.position.set(-18, 12, 20);
     this.scene.add(this.rimLight);
 
@@ -902,8 +976,8 @@ export class BroncoSceneEngine {
       .lerp(_sunsetSunColor, sunsetFactor * 0.85)
       .lerp(_nightMoonColor, nightFactor);
 
-    const daySunIntensity = THREE.MathUtils.lerp(2.65, 2.1, b);
-    const sunsetAdjusted = THREE.MathUtils.lerp(daySunIntensity, 1.72, sunsetFactor * 0.85);
+    const daySunIntensity = THREE.MathUtils.lerp(2.25, 1.92, b);
+    const sunsetAdjusted = THREE.MathUtils.lerp(daySunIntensity, 1.62, sunsetFactor * 0.85);
     const nightAdjusted = THREE.MathUtils.lerp(sunsetAdjusted, 0.44, nightFactor);
     this.sunLight.intensity = nightAdjusted * THREE.MathUtils.lerp(canopyDappleLight, 1.0, nightFactor);
 
@@ -918,7 +992,7 @@ export class BroncoSceneEngine {
       .lerp(_sunsetGroundHemi, sunsetFactor * 0.72)
       .lerp(_nightGroundHemi, nightFactor);
     this.hemiLight.intensity = THREE.MathUtils.lerp(
-      THREE.MathUtils.lerp(0.95, 0.98, b),
+      THREE.MathUtils.lerp(0.86, 0.90, b),
       0.34,
       nightFactor,
     );
@@ -929,13 +1003,15 @@ export class BroncoSceneEngine {
       .lerp(_sunsetRimColor, sunsetFactor * 0.82)
       .lerp(_nightRimColor, nightFactor);
     this.rimLight.intensity = THREE.MathUtils.lerp(
-      THREE.MathUtils.lerp(0.92, 0.68, b),
-      0.36,
+      THREE.MathUtils.lerp(0.68, 0.56, b),
+      0.34,
       nightFactor,
     );
 
-    // Dial down studio reflection intensity at night so clearcoat matches moonlit darkness
-    this.scene.environmentIntensity = THREE.MathUtils.lerp(1.0, 0.24, nightFactor);
+    // Calibrated outdoor IBL reflection intensity across Day, Sunset, and Night
+    const dayEnvIntensity = THREE.MathUtils.lerp(0.92, 0.86, b);
+    const sunsetEnvIntensity = THREE.MathUtils.lerp(dayEnvIntensity, 0.78, sunsetFactor * 0.85);
+    this.scene.environmentIntensity = THREE.MathUtils.lerp(sunsetEnvIntensity, 0.22, nightFactor);
 
     // Horizon-matched FogExp2 modulated smoothly for golden hour & deep night
     _tmpSunsetFog.copy(_sunsetDesertFog).lerp(_sunsetForestFog, b);
@@ -953,17 +1029,17 @@ export class BroncoSceneEngine {
       this.scene.background.copy(this.fog.color);
     }
 
-    // Exposure adjusts smoothly across day, golden hour, and night
+    // Exposure adjusts smoothly across day, golden hour, and night without clipping clearcoat paint
     this.renderer.toneMappingExposure =
-      THREE.MathUtils.lerp(1.06, 0.94, nightFactor) +
-      sunsetFactor * 0.05 +
-      sunGlareFactor * 0.16;
+      THREE.MathUtils.lerp(1.01, 0.92, nightFactor) +
+      sunsetFactor * 0.04 +
+      sunGlareFactor * 0.07;
 
     // Tasteful HDR bloom: high threshold in daylight (keeps sand & clearcoat crisp),
     // warmer/richer glow at night for headlights, lightbar, camp lantern & campfire
     if (this.bloomPass) {
-      this.bloomPass.threshold = THREE.MathUtils.lerp(1.28, 0.92, nightFactor);
-      this.bloomPass.strength = THREE.MathUtils.lerp(0.18, 0.48, nightFactor);
+      this.bloomPass.threshold = THREE.MathUtils.lerp(1.35, 0.92, nightFactor);
+      this.bloomPass.strength = THREE.MathUtils.lerp(0.15, 0.48, nightFactor);
     }
 
     // Update sky dome & vehicle headlights / roof LED lightbar
