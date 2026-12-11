@@ -2,6 +2,23 @@ export type CameraPresetId = 'hero' | 'chase' | 'profile' | 'aerial';
 
 export type BiomeTarget = 'desert' | 'forest';
 
+export type PhotoAspect = 'full' | '16:9' | '21:9';
+
+export type TimePresetId = 'dawn' | 'day' | 'sunset' | 'night';
+
+export interface TimePresetConfig {
+  id: TimePresetId;
+  label: string;
+  hour: number;
+}
+
+export const TIME_PRESETS: TimePresetConfig[] = [
+  { id: 'dawn', label: 'Dawn', hour: 6.2 },
+  { id: 'day', label: 'Day', hour: 14.2 },
+  { id: 'sunset', label: 'Sunset', hour: 18.2 },
+  { id: 'night', label: 'Night', hour: 22.5 },
+];
+
 export interface PaintFinish {
   id: string;
   name: string;
@@ -77,4 +94,12 @@ export interface SceneSnapshot {
   paintId: string;
   cameraPreset: CameraPresetId;
   audioEnabled: boolean;
+  /** 24-hour clock in [0, 24), default 14.5 */
+  timeOfDay: number;
+  roofOff: boolean;
+  doorsOff: boolean;
+  licensePlate: string;
+  photoMode: boolean;
+  photoFrozen: boolean;
+  cameraFov: number;
 }

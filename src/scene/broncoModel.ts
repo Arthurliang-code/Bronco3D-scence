@@ -7,7 +7,9 @@ export interface BroncoModelHandle {
   root: THREE.Group;
   bodyGroup: THREE.Group;
   setPaint: (paint: PaintFinish) => void;
-  setLights: (on: boolean, forestFactor: number) => void;
+  setLights: (on: boolean, forestFactor: number, nightFactor?: number, weatherMix?: number) => void;
+  setOpenAir: (roofOff: boolean, doorsOff: boolean) => void;
+  updateOpenAir: (dt: number) => void;
   updateKinematics: (
     dt: number,
     speed: number,
@@ -452,9 +454,10 @@ export function createBroncoModel(
   }
 
   // =========================================================================
-  // 4. SCULPTED LOWER BODY TUB WITH REAL ARCHED WHEEL-WELL CUTOUTS
+  // 4. SCULPTED LOWER BODY TUB WITH REAL ARCHED WHEEL-WELL & OPEN-DOOR CUTOUTS
   // =========================================================================
-  // Side silhouette in (profileX -> worldZ, profileY -> worldY) with arched wheel openings!
+  // Side silhouette in (profileX -> worldZ, profileY -> worldY) with arched wheel openings
+  // and a real recessed front-door sill cutout (-0.68..+0.50) for authentic doors-off open-air mode!
   const wheelArchR = 0.57;
   const archCenterY = 0.52;
   const bodyProfile = new THREE.Shape();
@@ -463,8 +466,12 @@ export function createBroncoModel(
   bodyProfile.lineTo(-2.08, 1.24); // Upright Bronco nose
   bodyProfile.quadraticCurveTo(-2.07, 1.32, -1.97, 1.34); // Crisp top nose bevel
   bodyProfile.lineTo(-0.74, 1.35); // Sculpted horizontal hood shoulder
-  bodyProfile.lineTo(-0.58, 1.31); // Windshield cowl drop
-  bodyProfile.lineTo(1.88, 1.31); // Iconic crisp beltline
+  bodyProfile.lineTo(-0.71, 1.31); // Leading edge of front door opening (bevel-compensated)
+  // Recessed open-door sill cutout (exposes saddle-leather seats & floorwell when doors are off)
+  bodyProfile.lineTo(-0.71, 0.73);
+  bodyProfile.lineTo(0.53, 0.73);
+  bodyProfile.lineTo(0.53, 1.31); // Trailing edge of front door opening (B-pillar jamb)
+  bodyProfile.lineTo(1.88, 1.31); // Iconic crisp rear quarter beltline
   bodyProfile.quadraticCurveTo(1.96, 1.30, 1.97, 1.21); // Tailgate upper corner
   bodyProfile.lineTo(1.97, 0.74); // Upright tailgate
   bodyProfile.lineTo(1.82, 0.67); // Departure taper
@@ -497,6 +504,32 @@ export function createBroncoModel(
   lowerBodyMesh.receiveShadow = true;
   bodyGroup.add(lowerBodyMesh);
 
+  // Dark rubberized interior cabin tub & open-door sill scuff plates (visible when doors are off)
+  const cabinFloorTub = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(1.62, 0.09, 1.24)),
+    interiorMat,
+  );
+  cabinFloorTub.position.set(0, 0.74, -0.09);
+  cabinFloorTub.receiveShadow = true;
+  bodyGroup.add(cabinFloorTub);
+
+  const sillScuffGeo = trackGeo(new THREE.BoxGeometry(0.14, 0.025, 1.14));
+  const doorJambGeo = trackGeo(new THREE.BoxGeometry(0.12, 0.56, 0.04));
+  for (const side of [-1, 1]) {
+    const scuff = new THREE.Mesh(sillScuffGeo, rubberSealMat);
+    scuff.position.set(side * 0.83, 0.785, -0.09);
+    bodyGroup.add(scuff);
+
+    // Front & rear dark doorway weatherstrip jambs
+    const frontJamb = new THREE.Mesh(doorJambGeo, rubberSealMat);
+    frontJamb.position.set(side * 0.81, 1.06, -0.665);
+    bodyGroup.add(frontJamb);
+
+    const rearJamb = new THREE.Mesh(doorJambGeo, rubberSealMat);
+    rearJamb.position.set(side * 0.81, 1.06, 0.485);
+    bodyGroup.add(rearJamb);
+  }
+
   // Dark recessed inner wheel-well liners inside all 4 arches (top semicircular shells)
   const linerGeo = trackGeo(
     new THREE.CylinderGeometry(0.555, 0.555, 0.44, 22, 1, true, 0, Math.PI),
@@ -522,52 +555,135 @@ export function createBroncoModel(
     bodyGroup.add(liner);
   }
 
-  // Sculpted upper side beltline shoulder crease + crisp door panel seams + fuel door
-  const beltCreaseGeo = trackGeo(new THREE.BoxGeometry(0.035, 0.05, 3.82));
-  const doorSeamVertGeo = trackGeo(new THREE.BoxGeometry(0.015, 0.62, 0.014));
-  const doorSeamBotGeo = trackGeo(new THREE.BoxGeometry(0.015, 0.014, 1.18));
+  // Sculpted upper side beltline shoulder creases (front fender & rear quarter stay on body)
+  const frontCreaseGeo = trackGeo(new THREE.BoxGeometry(0.035, 0.05, 1.28));
+  const rearCreaseGeo = trackGeo(new THREE.BoxGeometry(0.035, 0.05, 1.36));
   const badgeGeo = trackGeo(new THREE.BoxGeometry(0.02, 0.065, 0.14));
 
   for (const side of [-1, 1]) {
     const sx = side * 0.918;
-    // Crisp sculpted upper shoulder ridge running headlight to taillight
-    const crease = new THREE.Mesh(beltCreaseGeo, paintMat);
-    crease.position.set(side * 0.905, 1.24, -0.05);
-    bodyGroup.add(crease);
+    const frontCrease = new THREE.Mesh(frontCreaseGeo, paintMat);
+    frontCrease.position.set(side * 0.905, 1.24, -1.32);
+    bodyGroup.add(frontCrease);
 
-    // Front door leading & trailing panel seams
-    const seamFront = new THREE.Mesh(doorSeamVertGeo, rubberSealMat);
-    seamFront.position.set(sx, 0.98, -0.68);
-    bodyGroup.add(seamFront);
-
-    const seamRear = new THREE.Mesh(doorSeamVertGeo, rubberSealMat);
-    seamRear.position.set(sx, 0.98, 0.50);
-    bodyGroup.add(seamRear);
-
-    const seamBot = new THREE.Mesh(doorSeamBotGeo, rubberSealMat);
-    seamBot.position.set(sx, 0.68, -0.09);
-    bodyGroup.add(seamBot);
+    const rearCrease = new THREE.Mesh(rearCreaseGeo, paintMat);
+    rearCrease.position.set(side * 0.905, 1.24, 1.18);
+    bodyGroup.add(rearCrease);
 
     // Chrome/brushed Sasquatch heritage fender badge
     const fenderBadge = new THREE.Mesh(badgeGeo, brushedAluMat);
     fenderBadge.position.set(sx + side * 0.004, 1.13, -0.86);
     bodyGroup.add(fenderBadge);
+  }
+
+  // Removable Left & Right Front Doors (painted outer skin, interior card, belt crease, handle, sill & glass)
+  const doorSkinShape = new THREE.Shape();
+  doorSkinShape.moveTo(-0.56, -0.27);
+  doorSkinShape.lineTo(0.56, -0.27);
+  doorSkinShape.lineTo(0.56, 0.27);
+  doorSkinShape.lineTo(-0.56, 0.27);
+  doorSkinShape.closePath();
+
+  const doorSkinGeo = trackGeo(
+    new THREE.ExtrudeGeometry(doorSkinShape, {
+      depth: 0.07,
+      bevelEnabled: true,
+      bevelThickness: 0.025,
+      bevelSize: 0.02,
+      bevelSegments: 2,
+    }),
+  );
+  doorSkinGeo.translate(0, 0, -0.035);
+  doorSkinGeo.rotateY(-Math.PI / 2);
+  doorSkinGeo.computeVertexNormals();
+
+  const doorInnerCardGeo = trackGeo(new THREE.BoxGeometry(0.035, 0.50, 1.08));
+  const doorArmrestGeo = trackGeo(new THREE.BoxGeometry(0.07, 0.055, 0.44));
+  const doorBeltCreaseGeo = trackGeo(new THREE.BoxGeometry(0.035, 0.05, 1.15));
+  const doorSeamVertGeo = trackGeo(new THREE.BoxGeometry(0.015, 0.58, 0.014));
+  const doorSeamBotGeo = trackGeo(new THREE.BoxGeometry(0.015, 0.014, 1.16));
+  const doorHandlePocketGeo = trackGeo(new THREE.BoxGeometry(0.025, 0.065, 0.22));
+  const doorHandleBarGeo = trackGeo(new THREE.BoxGeometry(0.045, 0.038, 0.19));
+  const doorWindowSillGeo = trackGeo(new THREE.BoxGeometry(0.06, 0.04, 1.16));
+  const frontDoorGlassGeo = trackGeo(new THREE.PlaneGeometry(0.96, 0.56));
+
+  function buildRemovableDoor(side: -1 | 1): THREE.Group {
+    const pivotX = side * 0.855;
+    const pivotY = 1.06;
+    const pivotZ = -0.09;
+
+    const doorGroup = new THREE.Group();
+    doorGroup.name = side < 0 ? 'BroncoDoorLeft' : 'BroncoDoorRight';
+    doorGroup.position.set(pivotX, pivotY, pivotZ);
+
+    const content = new THREE.Group();
+    content.position.set(-pivotX, -pivotY, -pivotZ);
+    doorGroup.add(content);
+
+    const sx = side * 0.918;
+
+    // Outer painted door panel flush with front fenders & rear quarters
+    const skin = new THREE.Mesh(doorSkinGeo, paintMat);
+    skin.position.set(side * 0.855, 1.065, -0.09);
+    skin.castShadow = true;
+    skin.receiveShadow = true;
+    content.add(skin);
+
+    // Interior door trim card & armrest (visible when doors slide off)
+    const innerCard = new THREE.Mesh(doorInnerCardGeo, interiorMat);
+    innerCard.position.set(side * 0.785, 1.06, -0.09);
+    content.add(innerCard);
+
+    const armrest = new THREE.Mesh(doorArmrestGeo, saddleLeatherMat);
+    armrest.position.set(side * 0.745, 1.11, -0.04);
+    content.add(armrest);
+
+    // Door upper beltline crease
+    const crease = new THREE.Mesh(doorBeltCreaseGeo, paintMat);
+    crease.position.set(side * 0.905, 1.24, -0.09);
+    content.add(crease);
+
+    // Crisp door perimeter seams
+    const seamFront = new THREE.Mesh(doorSeamVertGeo, rubberSealMat);
+    seamFront.position.set(sx, 1.06, -0.67);
+    content.add(seamFront);
+
+    const seamRear = new THREE.Mesh(doorSeamVertGeo, rubberSealMat);
+    seamRear.position.set(sx, 1.06, 0.49);
+    content.add(seamRear);
+
+    const seamBot = new THREE.Mesh(doorSeamBotGeo, rubberSealMat);
+    seamBot.position.set(sx, 0.77, -0.09);
+    content.add(seamBot);
 
     // Sculpted door pull handle with recessed handle pocket
-    const handlePocket = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.025, 0.065, 0.22)),
-      rubberSealMat,
-    );
+    const handlePocket = new THREE.Mesh(doorHandlePocketGeo, rubberSealMat);
     handlePocket.position.set(sx, 1.15, 0.26);
-    bodyGroup.add(handlePocket);
+    content.add(handlePocket);
 
-    const handleBar = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.045, 0.038, 0.19)),
-      mattePlasticMat,
-    );
+    const handleBar = new THREE.Mesh(doorHandleBarGeo, mattePlasticMat);
     handleBar.position.set(sx + side * 0.02, 1.15, 0.26);
-    bodyGroup.add(handleBar);
+    content.add(handleBar);
+
+    // Door upper rubber window sill
+    const doorSill = new THREE.Mesh(doorWindowSillGeo, rubberSealMat);
+    doorSill.position.set(side * 0.82, 1.34, -0.09);
+    content.add(doorSill);
+
+    // Frameless front door glass
+    const fdg = new THREE.Mesh(frontDoorGlassGeo, glassMat);
+    fdg.position.set(side * 0.805, 1.63, -0.06);
+    fdg.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2;
+    fdg.renderOrder = 3;
+    content.add(fdg);
+
+    return doorGroup;
   }
+
+  const doorLeftGroup = buildRemovableDoor(-1);
+  const doorRightGroup = buildRemovableDoor(1);
+  bodyGroup.add(doorLeftGroup);
+  bodyGroup.add(doorRightGroup);
 
   // Fuel filler door recess on left rear quarter panel
   const fuelDoor = new THREE.Mesh(
@@ -777,11 +893,23 @@ export function createBroncoModel(
   // =========================================================================
   // 6. MODULAR HARDTOP ROOF, PILLARS & RECESSED WINDOW FRAMES
   // =========================================================================
-  // Structural A, B, and C pillars with rubber window surrounds
+  // Removable Modular Hardtop Assembly (pivoted around roof center for clean open-air lift)
+  const roofPivotY = 1.92;
+  const roofPivotZ = 0.65;
+  const removableRoofGroup = new THREE.Group();
+  removableRoofGroup.name = 'BroncoRemovableRoof';
+  removableRoofGroup.position.set(0, roofPivotY, roofPivotZ);
+  bodyGroup.add(removableRoofGroup);
+
+  const removableRoofContent = new THREE.Group();
+  removableRoofContent.position.set(0, -roofPivotY, -roofPivotZ);
+  removableRoofGroup.add(removableRoofContent);
+
+  // Structural A and B pillars stay intact on bodyGroup; C-pillars lift off with the hardtop!
   const aPillarGeo = trackGeo(new THREE.BoxGeometry(0.095, 0.74, 0.11));
   const bPillarGeo = trackGeo(new THREE.BoxGeometry(0.09, 0.66, 0.18));
   const cPillarGeo = trackGeo(new THREE.BoxGeometry(0.11, 0.66, 0.34));
-  const sillTrimGeo = trackGeo(new THREE.BoxGeometry(0.06, 0.04, 2.28));
+  const rearSillTrimGeo = trackGeo(new THREE.BoxGeometry(0.06, 0.04, 1.28));
 
   for (const side of [-1, 1]) {
     const aPillar = new THREE.Mesh(aPillarGeo, paintMat);
@@ -798,15 +926,15 @@ export function createBroncoModel(
     const cPillar = new THREE.Mesh(cPillarGeo, roofMat);
     cPillar.position.set(side * 0.78, 1.64, 1.72);
     cPillar.castShadow = true;
-    bodyGroup.add(cPillar);
+    removableRoofContent.add(cPillar);
 
-    // Lower rubber window weatherstrip sill
-    const sill = new THREE.Mesh(sillTrimGeo, rubberSealMat);
-    sill.position.set(side * 0.82, 1.34, 0.62);
-    bodyGroup.add(sill);
+    // Lower rubber rear-quarter window weatherstrip sill (front door sill lives on door groups)
+    const rearSill = new THREE.Mesh(rearSillTrimGeo, rubberSealMat);
+    rearSill.position.set(side * 0.82, 1.34, 1.13);
+    bodyGroup.add(rearSill);
   }
 
-  // Windshield upper header bar
+  // Windshield upper header bar (remains intact for open-air driving)
   const wsHeader = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(1.64, 0.10, 0.13)),
     paintMat,
@@ -839,7 +967,7 @@ export function createBroncoModel(
   const roofCap = new THREE.Mesh(roofGeo, roofMat);
   roofCap.castShadow = true;
   roofCap.receiveShadow = true;
-  bodyGroup.add(roofCap);
+  removableRoofContent.add(roofCap);
 
   // Subtle Freedom-panel roof seam line
   const roofSeam = new THREE.Mesh(
@@ -847,9 +975,9 @@ export function createBroncoModel(
     rubberSealMat,
   );
   roofSeam.position.set(0, 2.092, 0.42);
-  bodyGroup.add(roofSeam);
+  removableRoofContent.add(roofSeam);
 
-  // Smoked Clearcoat Glazing (Windshield, Front Doors, Rear Quarter, Rear Tailgate Glass)
+  // Smoked Clearcoat Glazing: Windshield stays on body; Rear Quarter & Rear Glass lift with hardtop
   const windshield = new THREE.Mesh(
     trackGeo(new THREE.PlaneGeometry(1.48, 0.65)),
     glassMat,
@@ -860,20 +988,13 @@ export function createBroncoModel(
   windshield.renderOrder = 3;
   bodyGroup.add(windshield);
 
-  const frontDoorGlassGeo = trackGeo(new THREE.PlaneGeometry(0.96, 0.56));
   const rearQuarterGlassGeo = trackGeo(new THREE.PlaneGeometry(1.06, 0.56));
   for (const side of [-1, 1]) {
-    const fdg = new THREE.Mesh(frontDoorGlassGeo, glassMat);
-    fdg.position.set(side * 0.805, 1.63, -0.06);
-    fdg.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2;
-    fdg.renderOrder = 3;
-    bodyGroup.add(fdg);
-
     const rqg = new THREE.Mesh(rearQuarterGlassGeo, glassMat);
     rqg.position.set(side * 0.805, 1.63, 1.08);
     rqg.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2;
     rqg.renderOrder = 3;
-    bodyGroup.add(rqg);
+    removableRoofContent.add(rqg);
   }
 
   const rearWin = new THREE.Mesh(
@@ -882,7 +1003,7 @@ export function createBroncoModel(
   );
   rearWin.position.set(0, 1.63, 1.88);
   rearWin.renderOrder = 3;
-  bodyGroup.add(rearWin);
+  removableRoofContent.add(rearWin);
 
   // =========================================================================
   // 7. ICONIC BRONCO FRONT GRILLE, MULTI-ELEMENT HALO HEADLIGHTS & WINCH BUMPER
@@ -947,18 +1068,88 @@ export function createBroncoModel(
     bodyGroup.add(cover);
   }
 
-  // Forward headlight ground beam spotlights
-  const headlightSpotL = new THREE.SpotLight(0xfff0cc, 0, 28, Math.PI / 5.4, 0.62, 1.35);
+  // Forward headlight ground beam spotlights (dramatically boosted at dusk/night)
+  const headlightSpotL = new THREE.SpotLight(0xfff1cf, 0, 48, Math.PI / 4.4, 0.58, 1.15);
   headlightSpotL.position.set(-0.67, 1.05, -2.22);
-  headlightSpotL.target.position.set(-0.7, 0.1, -15);
+  headlightSpotL.target.position.set(-0.85, 0.05, -18);
   bodyGroup.add(headlightSpotL);
   bodyGroup.add(headlightSpotL.target);
 
-  const headlightSpotR = new THREE.SpotLight(0xfff0cc, 0, 28, Math.PI / 5.4, 0.62, 1.35);
+  const headlightSpotR = new THREE.SpotLight(0xfff1cf, 0, 48, Math.PI / 4.4, 0.58, 1.15);
   headlightSpotR.position.set(0.67, 1.05, -2.22);
-  headlightSpotR.target.position.set(0.7, 0.1, -15);
+  headlightSpotR.target.position.set(0.85, 0.05, -18);
   bodyGroup.add(headlightSpotR);
   bodyGroup.add(headlightSpotR.target);
+
+  // Wide roof-mounted LED lightbar SpotLight (active when roof is on and lights are enabled)
+  const roofLightbarSpot = new THREE.SpotLight(0xfff7e2, 0, 62, Math.PI / 2.9, 0.68, 1.05);
+  roofLightbarSpot.position.set(0, 2.12, -0.62);
+  roofLightbarSpot.target.position.set(0, 0.25, -24);
+  bodyGroup.add(roofLightbarSpot);
+  bodyGroup.add(roofLightbarSpot.target);
+
+  // Subtle volumetric additive headlight light-cone meshes (visible at dusk/night & forest mist)
+  const beamConeLength = 10.8;
+  const beamConeGeo = trackGeo(new THREE.CylinderGeometry(0.11, 1.38, beamConeLength, 20, 1, true));
+  beamConeGeo.translate(0, -beamConeLength * 0.5, 0);
+  beamConeGeo.rotateX(Math.PI / 2);
+
+  const headlightBeamUniforms = {
+    uOpacity: { value: 0 },
+    uColor: { value: new THREE.Color(0xfff0c8) },
+  };
+  const headlightBeamMat = trackMat(
+    new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      fog: false,
+      uniforms: headlightBeamUniforms,
+      vertexShader: `
+        varying vec2 vUv;
+        varying vec3 vNormalView;
+        varying vec3 vViewDir;
+        void main() {
+          vUv = uv;
+          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+          vNormalView = normalize(normalMatrix * normal);
+          vViewDir = normalize(-mvPos.xyz);
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: `
+        uniform float uOpacity;
+        uniform vec3 uColor;
+        varying vec2 vUv;
+        varying vec3 vNormalView;
+        varying vec3 vViewDir;
+        void main() {
+          // vUv.y = 1 at lamp origin, 0 at far cone end
+          float edgeSoft = pow(abs(dot(vNormalView, vViewDir)), 1.65);
+          float nearSoft = smoothstep(1.0, 0.90, vUv.y);
+          float farFade = pow(clamp(vUv.y, 0.0, 1.0), 1.75);
+          float alpha = edgeSoft * nearSoft * farFade * uOpacity;
+          if (alpha < 0.002) discard;
+          gl_FragColor = vec4(uColor, alpha);
+        }
+      `,
+    }),
+  );
+
+  const beamConeL = new THREE.Mesh(beamConeGeo, headlightBeamMat);
+  beamConeL.position.set(-0.67, 1.06, -2.20);
+  beamConeL.rotation.x = -0.075;
+  beamConeL.rotation.y = 0.025;
+  beamConeL.renderOrder = 7;
+  bodyGroup.add(beamConeL);
+
+  const beamConeR = new THREE.Mesh(beamConeGeo, headlightBeamMat);
+  beamConeR.position.set(0.67, 1.06, -2.20);
+  beamConeR.rotation.x = -0.075;
+  beamConeR.rotation.y = -0.025;
+  beamConeR.renderOrder = 7;
+  bodyGroup.add(beamConeR);
 
   // Heavy-Duty Faceted Modular Steel Front Bumper + Recessed Fog Lamps + Winch
   const bumperCenter = new THREE.Mesh(
@@ -1225,6 +1416,7 @@ export function createBroncoModel(
   }
 
   // Expedition Roof Rack + Recovery Traction Boards + Hard-Shell Overland Cargo Case + Multi-Optic LED Bar
+  // (Grouped into removableRoofContent so everything lifts off cleanly with the hardtop!)
   const rackRailGeo = trackGeo(new THREE.CylinderGeometry(0.022, 0.022, 2.26, 10));
   rackRailGeo.rotateX(Math.PI / 2);
   const rackCrossGeo = trackGeo(new THREE.BoxGeometry(1.40, 0.032, 0.058));
@@ -1234,18 +1426,18 @@ export function createBroncoModel(
     const rail = new THREE.Mesh(rackRailGeo, powdercoatSteelMat);
     rail.position.set(side * 0.69, 2.16, 0.64);
     rail.castShadow = true;
-    bodyGroup.add(rail);
+    removableRoofContent.add(rail);
 
     for (const fz of [-0.30, 0.62, 1.56]) {
       const foot = new THREE.Mesh(rackFootGeo, powdercoatSteelMat);
       foot.position.set(side * 0.69, 2.10, fz);
-      bodyGroup.add(foot);
+      removableRoofContent.add(foot);
     }
   }
   for (const cz of [-0.26, 0.24, 0.74, 1.24, 1.62]) {
     const bar = new THREE.Mesh(rackCrossGeo, powdercoatSteelMat);
     bar.position.set(0, 2.16, cz);
-    bodyGroup.add(bar);
+    removableRoofContent.add(bar);
   }
 
   // Right side: stacked recovery traction boards with tread teeth ridges
@@ -1255,7 +1447,7 @@ export function createBroncoModel(
   );
   boardMesh.position.set(0.38, 2.205, 0.88);
   boardMesh.castShadow = true;
-  bodyGroup.add(boardMesh);
+  removableRoofContent.add(boardMesh);
 
   // Left side: low-profile hard-shell overland Pelican-style gear case with latches
   const gearCase = new THREE.Mesh(
@@ -1264,7 +1456,7 @@ export function createBroncoModel(
   );
   gearCase.position.set(-0.26, 2.25, 0.86);
   gearCase.castShadow = true;
-  bodyGroup.add(gearCase);
+  removableRoofContent.add(gearCase);
 
   for (const lz of [0.46, 1.26]) {
     const latch = new THREE.Mesh(
@@ -1272,7 +1464,7 @@ export function createBroncoModel(
       brushedAluMat,
     );
     latch.position.set(-0.54, 2.25, lz);
-    bodyGroup.add(latch);
+    removableRoofContent.add(latch);
   }
 
   // Multi-Optic Roof-Mounted LED Light Bar with side mounting brackets
@@ -1282,14 +1474,14 @@ export function createBroncoModel(
   );
   lbHousing.position.set(0, 2.12, -0.52);
   lbHousing.castShadow = true;
-  bodyGroup.add(lbHousing);
+  removableRoofContent.add(lbHousing);
 
   const lbLens = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(1.22, 0.052, 0.025)),
     lightbarEmissiveMat,
   );
   lbLens.position.set(0, 2.12, -0.575);
-  bodyGroup.add(lbLens);
+  removableRoofContent.add(lbLens);
 
   // =========================================================================
   // 10. AUTOMOTIVE 35" SASQUATCH WHEELS (3D KNOBBY LUGS + FORGED BEADLOCK + BRAKES)
@@ -1488,12 +1680,58 @@ export function createBroncoModel(
 
   const spinningWheels = [wheelFL, wheelFR, wheelRL, wheelRR];
 
-  // Dynamic suspension state
+  // Dynamic suspension & open-air animation state
   let suspTime = 0;
   let currentSteer = 0;
   let currentRoll = 0;
   let currentPitch = 0;
   let currentHeave = 0;
+
+  let targetRoofOff = false;
+  let targetDoorsOff = false;
+  let roofAnim = 0; // 0 = mounted, 1 = removed
+  let doorsAnim = 0; // 0 = mounted, 1 = removed
+
+  let lastLightsOn = true;
+  let lastForestFactor = 0;
+  let lastNightFactor = 0;
+  let lastWeatherMix = 1;
+
+  const applyLights = () => {
+    const on = lastLightsOn;
+    const forestFactor = lastForestFactor;
+    const nightFactor = lastNightFactor;
+    const weatherMix = lastWeatherMix;
+    const roofPresence = THREE.MathUtils.clamp(1 - roofAnim * 1.6, 0, 1);
+
+    const duskBoost = Math.max(forestFactor * 0.55, nightFactor * 1.45);
+    headlightHaloMat.emissiveIntensity = on ? 2.6 + duskBoost * 1.85 : 0.15;
+    amberDrlMat.emissiveIntensity = on ? 2.1 + nightFactor * 1.15 : 0.12;
+    lightbarEmissiveMat.emissiveIntensity = on ? 2.7 + duskBoost * 2.1 : 0.08;
+    taillightMat.emissiveIntensity = on ? 1.8 + nightFactor * 1.35 : 0.35;
+
+    // Dramatic night off-roading spotlights illuminating dunes, cacti, pines & mist
+    const headSpotVal = on
+      ? (2.8 + forestFactor * 7.5 + nightFactor * 44.0)
+      : 0;
+    headlightSpotL.intensity = headSpotVal;
+    headlightSpotR.intensity = headSpotVal;
+
+    // Wide roof LED lightbar beam (only active when roof is mounted and lights are on)
+    const barSpotVal = on
+      ? (1.5 + forestFactor * 6.0 + nightFactor * 52.0) * roofPresence
+      : 0;
+    roofLightbarSpot.intensity = barSpotVal;
+
+    // Volumetric additive headlight cones visible at dusk/night and in forest mist
+    const mistVis = forestFactor * weatherMix * 0.16;
+    const nightVis = nightFactor * 0.26;
+    const coneOpacity = on ? Math.min(0.32, Math.max(mistVis, nightVis) + mistVis * nightFactor * 0.45) : 0;
+    headlightBeamUniforms.uOpacity.value = coneOpacity;
+    const showCones = coneOpacity > 0.004;
+    beamConeL.visible = showCones;
+    beamConeR.visible = showCones;
+  };
 
   return {
     root,
@@ -1504,15 +1742,48 @@ export function createBroncoModel(
       paintMat.roughness = paint.roughness;
       roofMat.color.set(paint.roofHex);
     },
-    setLights: (on: boolean, forestFactor: number) => {
-      const intensityScale = on ? 1.0 + forestFactor * 0.55 : 0.12;
-      headlightHaloMat.emissiveIntensity = on ? 2.6 + forestFactor * 0.9 : 0.15;
-      amberDrlMat.emissiveIntensity = on ? 2.1 : 0.12;
-      lightbarEmissiveMat.emissiveIntensity = on ? 2.7 + forestFactor * 1.1 : 0.08;
-      taillightMat.emissiveIntensity = on ? 1.8 : 0.35;
-      const spotVal = on ? 5.8 * intensityScale * (0.45 + forestFactor * 0.95) : 0;
-      headlightSpotL.intensity = spotVal;
-      headlightSpotR.intensity = spotVal;
+    setLights: (on: boolean, forestFactor: number, nightFactor = 0, weatherMix = 1) => {
+      lastLightsOn = on;
+      lastForestFactor = forestFactor;
+      lastNightFactor = nightFactor;
+      lastWeatherMix = weatherMix;
+      applyLights();
+    },
+    setOpenAir: (roofOff: boolean, doorsOff: boolean) => {
+      targetRoofOff = roofOff;
+      targetDoorsOff = doorsOff;
+    },
+    updateOpenAir: (dt: number) => {
+      const prevRoof = roofAnim;
+      roofAnim = THREE.MathUtils.damp(roofAnim, targetRoofOff ? 1 : 0, 6.2, dt);
+      doorsAnim = THREE.MathUtils.damp(doorsAnim, targetDoorsOff ? 1 : 0, 6.8, dt);
+
+      // Animate hardtop roof lifting upward and scaling away cleanly
+      const rSmooth = roofAnim * roofAnim * (3 - 2 * roofAnim);
+      removableRoofGroup.position.set(0, roofPivotY + rSmooth * 2.4, roofPivotZ + rSmooth * 0.25);
+      removableRoofGroup.rotation.x = rSmooth * 0.06;
+      const rScale = 1 - THREE.MathUtils.smoothstep(roofAnim, 0.28, 0.98) * 0.98;
+      removableRoofGroup.scale.setScalar(Math.max(0.01, rScale));
+      removableRoofGroup.visible = roofAnim < 0.985;
+
+      // Animate left & right doors sliding outward, lifting slightly, and scaling away
+      const dSmooth = doorsAnim * doorsAnim * (3 - 2 * doorsAnim);
+      const dScale = Math.max(0.01, 1 - THREE.MathUtils.smoothstep(doorsAnim, 0.30, 0.98) * 0.98);
+      const doorsVis = doorsAnim < 0.985;
+
+      doorLeftGroup.position.set(-0.855 - dSmooth * 1.35, 1.06 + dSmooth * 0.68, -0.09);
+      doorLeftGroup.rotation.y = dSmooth * 0.24;
+      doorLeftGroup.scale.setScalar(dScale);
+      doorLeftGroup.visible = doorsVis;
+
+      doorRightGroup.position.set(0.855 + dSmooth * 1.35, 1.06 + dSmooth * 0.68, -0.09);
+      doorRightGroup.rotation.y = -dSmooth * 0.24;
+      doorRightGroup.scale.setScalar(dScale);
+      doorRightGroup.visible = doorsVis;
+
+      if (Math.abs(roofAnim - prevRoof) > 0.0005) {
+        applyLights();
+      }
     },
     updateKinematics: (
       dt: number,

@@ -16,6 +16,7 @@ export interface SceneParticlesSystem {
     rearLeftPos: THREE.Vector3,
     rearRightPos: THREE.Vector3,
     broncoGroundY: number,
+    nightFactor: number,
   ) => void;
   dispose: () => void;
 }
@@ -23,10 +24,14 @@ export interface SceneParticlesSystem {
 const _desertMoteColor = new THREE.Color(0xf2c58a);
 const _forestMoteColor = new THREE.Color(0xb6f0a8);
 const _frontierMoteColor = new THREE.Color(0xfff1b8);
+const _fireflyWarmColor = new THREE.Color(0xffe066);
+const _fireflyForestColor = new THREE.Color(0xd2ff6e);
+const _fireflyTarget = new THREE.Color();
 const _tmpColor = new THREE.Color();
 
 const _dustDesertColor = new THREE.Color(0xd29c68);
 const _dustForestColor = new THREE.Color(0x7d8f7e);
+const _dustNightTint = new THREE.Color(0x2d3748);
 
 export function createSceneParticles(textures: ProceduralTexturePack): SceneParticlesSystem {
   const group = new THREE.Group();
@@ -177,8 +182,12 @@ export function createSceneParticles(textures: ProceduralTexturePack): ScenePart
       rearLeftPos: THREE.Vector3,
       rearRightPos: THREE.Vector3,
       broncoGroundY: number,
+      nightFactor: number,
     ) => {
-      // 1. Update floating atmospheric motes
+      // 1. Update floating atmospheric motes (morph into warm pulsing fireflies at night!)
+      moteMat.size = THREE.MathUtils.lerp(0.36, 0.52, nightFactor);
+      moteMat.opacity = THREE.MathUtils.lerp(0.72, 0.96, nightFactor);
+
       for (let i = 0; i < moteCount; i++) {
         const i3 = i * 3;
         let x = motePositions[i3];
@@ -197,9 +206,14 @@ export function createSceneParticles(textures: ProceduralTexturePack): ScenePart
           waveDirection,
         );
 
-        // Desert wind blows briskly sideways; forest pollen & fireflies bob gently upward
-        const windX = THREE.MathUtils.lerp(2.4, 0.45, localMorph) * drift;
-        const bobY = Math.sin(time * (1.1 + localMorph) + phase) * 0.35 + localMorph * 0.35;
+        // Desert wind blows briskly sideways; forest pollen & night fireflies meander gently
+        const baseWindX = THREE.MathUtils.lerp(2.4, 0.45, localMorph) * drift;
+        const fireflyWanderX = Math.cos(time * (0.9 + drift * 0.6) + phase) * 0.65;
+        const windX = THREE.MathUtils.lerp(baseWindX, fireflyWanderX, nightFactor * 0.85);
+        const bobY =
+          Math.sin(time * (1.1 + localMorph + nightFactor * 0.7) + phase) *
+            (0.35 + nightFactor * 0.25) +
+          localMorph * (1 - nightFactor * 0.6) * 0.35;
         x += windX * dt;
         y += bobY * dt;
         z += speed * 0.72 * dt;
@@ -216,11 +230,18 @@ export function createSceneParticles(textures: ProceduralTexturePack): ScenePart
         motePositions[i3 + 1] = y;
         motePositions[i3 + 2] = z;
 
-        // Color shift + gentle brightening when crossing the active wave frontier
+        // Color shift + gentle brightening when crossing the active wave frontier + warm night fireflies
         const distToWave = Math.abs(Math.hypot(x - broncoX, z) - waveRadius);
         const onWave = Math.exp(-distToWave * distToWave * 0.06) * waveIntensity;
 
         _tmpColor.copy(_desertMoteColor).lerp(_forestMoteColor, localMorph);
+        if (nightFactor > 0.01) {
+          const pulseWave = 0.5 + 0.5 * Math.sin(time * (2.0 + drift * 2.4) + phase * 3.1);
+          const fireflyBlink = 0.18 + 1.25 * pulseWave * pulseWave;
+          _fireflyTarget.copy(_fireflyWarmColor).lerp(_fireflyForestColor, localMorph);
+          _fireflyTarget.multiplyScalar(fireflyBlink);
+          _tmpColor.lerp(_fireflyTarget, nightFactor);
+        }
         if (onWave > 0.05) {
           _tmpColor.lerp(_frontierMoteColor, Math.min(1, onWave * 0.85));
         }
@@ -232,7 +253,10 @@ export function createSceneParticles(textures: ProceduralTexturePack): ScenePart
       moteColAttr.needsUpdate = true;
 
       // 2. Update rear tire dust/mist kickup
-      dustMat.color.copy(_dustDesertColor).lerp(_dustForestColor, biomeProgress);
+      dustMat.color
+        .copy(_dustDesertColor)
+        .lerp(_dustForestColor, biomeProgress)
+        .lerp(_dustNightTint, nightFactor * 0.72);
       dustMat.opacity = speed > 0.25 ? THREE.MathUtils.lerp(0.46, 0.3, biomeProgress) : 0.0;
 
       if (speed > 0.25) {

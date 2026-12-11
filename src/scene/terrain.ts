@@ -111,6 +111,8 @@ export interface TerrainUniforms {
   uTime: { value: number };
   uDesertMap: { value: THREE.Texture };
   uForestMap: { value: THREE.Texture };
+  uDesertBump: { value: THREE.Texture };
+  uForestBump: { value: THREE.Texture };
 }
 
 export interface MorphTerrainSystem {
@@ -136,14 +138,14 @@ export function createMorphTerrain(textures: ProceduralTexturePack): MorphTerrai
     uTime: { value: 0 },
     uDesertMap: { value: textures.desertColor },
     uForestMap: { value: textures.forestColor },
+    uDesertBump: { value: textures.desertBump },
+    uForestBump: { value: textures.forestBump },
   };
 
   const material = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     roughness: 0.9,
     metalness: 0.04,
-    bumpMap: textures.desertBump,
-    bumpScale: 0.08,
   });
 
   material.onBeforeCompile = (shader) => {
@@ -157,6 +159,8 @@ export function createMorphTerrain(textures: ProceduralTexturePack): MorphTerrai
     shader.uniforms.uTime = uniforms.uTime;
     shader.uniforms.uDesertMap = uniforms.uDesertMap;
     shader.uniforms.uForestMap = uniforms.uForestMap;
+    shader.uniforms.uDesertBump = uniforms.uDesertBump;
+    shader.uniforms.uForestBump = uniforms.uForestBump;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -261,6 +265,8 @@ export function createMorphTerrain(textures: ProceduralTexturePack): MorphTerrai
         `#include <common>
         uniform sampler2D uDesertMap;
         uniform sampler2D uForestMap;
+        uniform sampler2D uDesertBump;
+        uniform sampler2D uForestBump;
         uniform float uWaveIntensity;
         uniform float uWeatherIntensity;
         uniform float uTime;
@@ -270,6 +276,12 @@ export function createMorphTerrain(textures: ProceduralTexturePack): MorphTerrai
         varying float vWaveRibbon;
         varying float vTrackFactor;
         varying vec2 vWorldTexUv;
+
+        float sampleBlendedTerrainBump(vec2 uv) {
+          float dH = texture2D(uDesertBump, uv).r;
+          float fH = texture2D(uForestBump, uv * 1.15).r;
+          return mix(dH, fH, vLocalMorph);
+        }
         `,
       )
       .replace(
@@ -309,12 +321,47 @@ export function createMorphTerrain(textures: ProceduralTexturePack): MorphTerrai
 
         vec3 blended = mix(desertCol, forestCol, vLocalMorph);
 
+        // Subtle world-scrolled micro-contrast from blended sand-ripple / mossy-loam bump maps
+        float bumpVal = sampleBlendedTerrainBump(vWorldTexUv);
+        float microContrast = mix(0.91, 1.09, bumpVal);
+        blended *= mix(1.0, microContrast, mix(0.62, 0.84, vLocalMorph));
+
         // Elegant warm-gold to sage shimmer right on the radial biome frontier
         vec3 frontierGlow = mix(vec3(1.0, 0.78, 0.42), vec3(0.45, 0.92, 0.68), vLocalMorph);
         float shimmer = 0.75 + 0.25 * sin(vWorldTexUv.x * 6.0 + vWorldTexUv.y * 6.0 - uTime * 3.0);
         blended += frontierGlow * vWaveRibbon * uWaveIntensity * 0.55 * shimmer;
 
         diffuseColor.rgb = blended;
+        `,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        {
+          // World-scrolled blended bump micro-normal perturbation (sand ripples <-> mossy pine loam)
+          vec2 dUvDx = dFdx(vWorldTexUv);
+          vec2 dUvDy = dFdy(vWorldTexUv);
+          float bumpScaleBlended = mix(0.14, 0.19, vLocalMorph) * (1.0 - vTrackFactor * 0.35);
+          float hC = sampleBlendedTerrainBump(vWorldTexUv);
+          float hDx = sampleBlendedTerrainBump(vWorldTexUv + dUvDx);
+          float hDy = sampleBlendedTerrainBump(vWorldTexUv + dUvDy);
+          vec2 dHdxy = vec2(hDx - hC, hDy - hC) * bumpScaleBlended;
+
+          vec3 surfPos = -vViewPosition;
+          vec3 vSigmaX = dFdx(surfPos);
+          vec3 vSigmaY = dFdy(surfPos);
+          float lenX = length(vSigmaX);
+          float lenY = length(vSigmaY);
+          if (lenX > 1e-6 && lenY > 1e-6) {
+            vSigmaX /= lenX;
+            vSigmaY /= lenY;
+            vec3 R1 = cross(vSigmaY, normal);
+            vec3 R2 = cross(normal, vSigmaX);
+            float fDet = dot(vSigmaX, R1) * faceDirection;
+            vec3 vGrad = sign(fDet) * (dHdxy.x * R1 + dHdxy.y * R2);
+            normal = normalize(abs(fDet) * normal - vGrad);
+          }
+        }
         `,
       )
       .replace(
@@ -342,7 +389,14 @@ export function createMorphTerrain(textures: ProceduralTexturePack): MorphTerrai
 
 export interface SkyDomeSystem {
   mesh: THREE.Mesh;
-  update: (biomeProgress: number, sunDirection: THREE.Vector3, weatherIntensity: number) => void;
+  update: (
+    biomeProgress: number,
+    sunDirection: THREE.Vector3,
+    weatherIntensity: number,
+    nightFactor: number,
+    sunsetFactor: number,
+    time: number,
+  ) => void;
   dispose: () => void;
 }
 
@@ -352,6 +406,9 @@ export function createSkyDome(): SkyDomeSystem {
   const uniforms = {
     uBiome: { value: 0 },
     uWeather: { value: 1 },
+    uNight: { value: 0 },
+    uSunset: { value: 0 },
+    uTime: { value: 0 },
     uSunDir: { value: new THREE.Vector3(0.55, 0.42, -0.72).normalize() },
   };
 
@@ -371,19 +428,41 @@ export function createSkyDome(): SkyDomeSystem {
     fragmentShader: `
       uniform float uBiome;
       uniform float uWeather;
+      uniform float uNight;
+      uniform float uSunset;
+      uniform float uTime;
       uniform vec3 uSunDir;
       varying vec3 vWorldDir;
+
+      vec3 hash33(vec3 p) {
+        p = fract(p * vec3(443.897, 441.423, 437.195));
+        p += dot(p, p.yxz + 19.19);
+        return fract((p.xxy + p.yxx) * p.zyx);
+      }
+
+      float starLayer(vec3 dir, float scale, float threshold, float time) {
+        vec3 p = dir * scale;
+        vec3 id = floor(p);
+        vec3 f = fract(p) - 0.5;
+        vec3 rnd = hash33(id);
+        if (rnd.x < threshold) return 0.0;
+        vec3 offset = (rnd - 0.5) * 0.54;
+        float d = length(f - offset);
+        float core = smoothstep(0.15, 0.015, d);
+        float twinkle = 0.58 + 0.42 * sin(time * (1.7 + rnd.y * 3.6) + rnd.z * 62.8318);
+        return core * twinkle * (0.45 + 0.55 * rnd.z);
+      }
 
       void main() {
         vec3 dir = normalize(vWorldDir);
         float h = clamp(dir.y, 0.0, 1.0);
 
-        // Desert Palette: crisp cobalt-cerulean zenith -> warm apricot/sand horizon
+        // Day Desert Palette: crisp cobalt-cerulean zenith -> warm apricot/sand horizon
         vec3 desertZenith = vec3(0.18, 0.44, 0.72);
         vec3 desertMid = vec3(0.64, 0.72, 0.78);
         vec3 desertHorizon = vec3(0.95, 0.78, 0.56);
 
-        // Forest Palette: cool misty alpine slate zenith -> pale sage-mist horizon
+        // Day Forest Palette: cool misty alpine slate zenith -> pale sage-mist horizon
         vec3 forestZenith = vec3(0.15, 0.26, 0.32);
         vec3 forestMid = vec3(0.42, 0.55, 0.55);
         vec3 forestHorizon = vec3(0.70, 0.79, 0.75);
@@ -392,26 +471,74 @@ export function createSkyDome(): SkyDomeSystem {
         vec3 mid = mix(desertMid, forestMid, uBiome);
         vec3 horizon = mix(desertHorizon, forestHorizon, uBiome);
 
+        // Golden-hour Dawn/Sunset tangerine-coral-violet sky gradient
+        vec3 sunsetZenith = mix(vec3(0.14, 0.12, 0.30), vec3(0.12, 0.14, 0.26), uBiome);
+        vec3 sunsetMid = mix(vec3(0.76, 0.35, 0.34), vec3(0.56, 0.34, 0.38), uBiome);
+        vec3 sunsetHorizon = mix(vec3(0.99, 0.54, 0.23), vec3(0.86, 0.52, 0.32), uBiome);
+
+        zenith = mix(zenith, sunsetZenith, uSunset);
+        mid = mix(mid, sunsetMid, uSunset);
+        horizon = mix(horizon, sunsetHorizon, uSunset);
+
+        // Deep starry night sky palette
+        vec3 nightZenith = vec3(0.012, 0.020, 0.052);
+        vec3 nightMid = mix(vec3(0.028, 0.044, 0.095), vec3(0.022, 0.048, 0.072), uBiome);
+        vec3 nightHorizon = mix(vec3(0.058, 0.082, 0.135), vec3(0.045, 0.082, 0.098), uBiome);
+
+        zenith = mix(zenith, nightZenith, uNight);
+        mid = mix(mid, nightMid, uNight);
+        horizon = mix(horizon, nightHorizon, uNight);
+
         vec3 col = mix(horizon, mid, smoothstep(0.0, 0.28, h));
         col = mix(col, zenith, smoothstep(0.22, 0.85, h));
 
-        // Harsh desert solar glare & wide Mie scattering vs softer misty forest sun
-        float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
+        // Solar glare & scattering (fades cleanly below horizon & into night)
+        vec3 sunDirN = normalize(uSunDir);
+        float sunVis = clamp(1.0 - uNight * 1.35, 0.0, 1.0) * smoothstep(-0.12, 0.08, sunDirN.y);
+        float sunDot = max(dot(dir, sunDirN), 0.0);
         float glareBoost = mix(1.0 + uWeather * 0.75, 1.0, uBiome);
         float sunWide = pow(sunDot, mix(3.2, 4.5, uBiome)) * mix(0.32, 0.16, uBiome) * glareBoost;
         float sunHalo = pow(sunDot, mix(11.0, 6.0, uBiome)) * mix(0.55, 0.26, uBiome) * glareBoost;
         float sunCore = smoothstep(0.9955, 0.9990, sunDot) * mix(1.45, 0.55, uBiome) * glareBoost;
-        vec3 sunTint = mix(vec3(1.0, 0.88, 0.64), vec3(0.92, 0.98, 0.88), uBiome);
-        col += sunTint * (sunWide + sunHalo + sunCore);
+        vec3 daySunTint = mix(vec3(1.0, 0.88, 0.64), vec3(0.92, 0.98, 0.88), uBiome);
+        vec3 sunTint = mix(daySunTint, vec3(1.0, 0.56, 0.24), uSunset);
+        col += sunTint * (sunWide + sunHalo + sunCore) * sunVis;
 
-        // Low dusty desert horizon haze or dense forest horizon mist band
+        // Soft glowing moon disc + lunar halo at night
+        if (uNight > 0.02) {
+          vec3 moonDir = normalize(vec3(0.42, 0.52, -0.74));
+          float moonDot = max(dot(dir, moonDir), 0.0);
+          float moonDisc = smoothstep(0.9983, 0.9990, moonDot);
+          float moonMaria = 0.88 + 0.12 * sin(dir.x * 210.0 + dir.y * 170.0) * cos(dir.z * 190.0);
+          float moonInnerHalo = pow(moonDot, 96.0) * 0.42;
+          float moonOuterHalo = pow(moonDot, 14.0) * 0.16;
+          vec3 moonCol = vec3(0.86, 0.92, 1.0);
+          col += moonCol * (moonDisc * 1.25 * moonMaria + moonInnerHalo + moonOuterHalo) * uNight;
+
+          // Procedural twinkling starfield in the upper hemisphere
+          float starMask = smoothstep(0.03, 0.26, h) * smoothstep(0.18, 0.82, uNight) * (1.0 - moonDisc * 0.95);
+          if (starMask > 0.005) {
+            float s1 = starLayer(dir, 95.0, 0.935, uTime);
+            float s2 = starLayer(dir + vec3(0.37, 0.19, 0.53), 165.0, 0.945, uTime * 1.15);
+            vec3 starHue = mix(vec3(0.82, 0.90, 1.0), vec3(1.0, 0.93, 0.80), hash33(floor(dir * 95.0)).y);
+            col += starHue * (s1 * 1.05 + s2 * 0.62) * starMask;
+          }
+        }
+
+        // Low horizon haze / mist band modulated for sunset & night
         float horizonBand = exp(-h * mix(7.5, 4.8, uBiome)) * uWeather * mix(0.22, 0.32, uBiome);
-        vec3 hazeCol = mix(vec3(0.94, 0.74, 0.52), vec3(0.74, 0.84, 0.80), uBiome);
+        vec3 dayHaze = mix(vec3(0.94, 0.74, 0.52), vec3(0.74, 0.84, 0.80), uBiome);
+        vec3 sunsetHaze = mix(vec3(0.95, 0.48, 0.25), vec3(0.78, 0.46, 0.36), uBiome);
+        vec3 nightHaze = mix(vec3(0.055, 0.082, 0.135), vec3(0.045, 0.085, 0.105), uBiome);
+        vec3 hazeCol = mix(mix(dayHaze, sunsetHaze, uSunset), nightHaze, uNight);
         col = mix(col, hazeCol, horizonBand);
 
         // Ground bounce below horizon
         float below = smoothstep(0.0, -0.18, dir.y);
-        vec3 belowCol = mix(vec3(0.76, 0.56, 0.38), vec3(0.22, 0.31, 0.24), uBiome);
+        vec3 dayBelow = mix(vec3(0.76, 0.56, 0.38), vec3(0.22, 0.31, 0.24), uBiome);
+        vec3 sunsetBelow = mix(vec3(0.48, 0.24, 0.16), vec3(0.16, 0.18, 0.16), uBiome);
+        vec3 nightBelow = vec3(0.022, 0.032, 0.048);
+        vec3 belowCol = mix(mix(dayBelow, sunsetBelow, uSunset), nightBelow, uNight);
         col = mix(col, belowCol, below);
 
         gl_FragColor = vec4(col, 1.0);
@@ -424,9 +551,19 @@ export function createSkyDome(): SkyDomeSystem {
 
   return {
     mesh,
-    update: (biomeProgress: number, sunDirection: THREE.Vector3, weatherIntensity: number) => {
+    update: (
+      biomeProgress: number,
+      sunDirection: THREE.Vector3,
+      weatherIntensity: number,
+      nightFactor: number,
+      sunsetFactor: number,
+      time: number,
+    ) => {
       uniforms.uBiome.value = biomeProgress;
       uniforms.uWeather.value = weatherIntensity;
+      uniforms.uNight.value = nightFactor;
+      uniforms.uSunset.value = sunsetFactor;
+      uniforms.uTime.value = time;
       uniforms.uSunDir.value.copy(sunDirection).normalize();
     },
     dispose: () => {

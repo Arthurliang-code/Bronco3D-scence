@@ -1,10 +1,15 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import {
   BRONCO_PAINTS,
   type BiomeTarget,
   type CameraPresetId,
+  type PhotoAspect,
   type SceneSnapshot,
 } from '../types/scene';
 import { createAtmosphericEffects, type AtmosphericEffectsSystem } from './atmosphere';
@@ -50,16 +55,36 @@ const PRESET_TRANSFORMS: Record<CameraPresetId, CameraPresetTransform> = {
 // Pre-allocated scratch colors & vectors for zero GC inside render loop
 const _desertSunColor = new THREE.Color(0xffe1b5);
 const _forestSunColor = new THREE.Color(0xe6f2dc);
+const _sunsetSunColor = new THREE.Color(0xff8e47);
+const _nightMoonColor = new THREE.Color(0x7096cc);
+
 const _desertSkyHemi = new THREE.Color(0x88c2eb);
 const _forestSkyHemi = new THREE.Color(0x88b0aa);
+const _sunsetSkyHemi = new THREE.Color(0xc46b5c);
+const _nightSkyHemi = new THREE.Color(0x1c2e4f);
+
 const _desertGroundHemi = new THREE.Color(0xc48248);
 const _forestGroundHemi = new THREE.Color(0x2c422c);
+const _sunsetGroundHemi = new THREE.Color(0x5a3524);
+const _nightGroundHemi = new THREE.Color(0x0d151e);
+
 const _desertFogColor = new THREE.Color(0xe2bf98);
 const _forestFogColor = new THREE.Color(0x9fb5ad);
+const _sunsetDesertFog = new THREE.Color(0xc97450);
+const _sunsetForestFog = new THREE.Color(0x7c5a5c);
+const _nightDesertFog = new THREE.Color(0x0c1422);
+const _nightForestFog = new THREE.Color(0x0a161c);
+const _tmpSunsetFog = new THREE.Color();
+const _tmpNightFog = new THREE.Color();
+
 const _desertRimColor = new THREE.Color(0xffcfa0);
 const _forestRimColor = new THREE.Color(0xbce0d2);
+const _sunsetRimColor = new THREE.Color(0xff8a54);
+const _nightRimColor = new THREE.Color(0x4b74a8);
 
 const _sunDir = new THREE.Vector3();
+const _moonLightDir = new THREE.Vector3(14, 24, -20);
+const _keyLightDir = new THREE.Vector3();
 const _targetCamPos = new THREE.Vector3();
 const _targetLookAt = new THREE.Vector3();
 const _rearLeftPos = new THREE.Vector3();
@@ -102,6 +127,9 @@ export class BroncoSceneEngine {
   private rimLight: THREE.DirectionalLight;
   private fog: THREE.FogExp2;
   private envRT: THREE.WebGLRenderTarget;
+  private composer: EffectComposer | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
+  private outputPass: OutputPass | null = null;
 
   private onSnapshot: (snap: SceneSnapshot) => void;
   private snapshotThrottleTimer = 0;
@@ -131,6 +159,15 @@ export class BroncoSceneEngine {
   private cameraPreset: CameraPresetId = 'hero';
   private audioEnabled = false;
   private cameraTransitionActive = false;
+
+  // Quick Wins state: 24h Day/Night, Open-Air, Custom License Plate & Photo Mode
+  private timeOfDay = 14.5;
+  private roofOff = false;
+  private doorsOff = false;
+  private licensePlate = 'BRN 066';
+  private photoMode = false;
+  private photoFrozen = false;
+  private cameraFov = 44;
 
   // Bound event listeners for clean teardown
   private handleResizeBound: () => void;
@@ -259,8 +296,23 @@ export class BroncoSceneEngine {
       0,
     );
 
-    // Pre-warm shaders on GPU
+    // Pre-warm shaders & configure post-processing Bloom on hardware WebGL
     if (!this.isSoftwareGl) {
+      this.composer = new EffectComposer(this.renderer);
+      this.composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      this.composer.setSize(width, height);
+      const renderPass = new RenderPass(this.scene, this.camera);
+      this.bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(width, height),
+        0.30,
+        0.42,
+        0.86,
+      );
+      this.outputPass = new OutputPass();
+      this.composer.addPass(renderPass);
+      this.composer.addPass(this.bloomPass);
+      this.composer.addPass(this.outputPass);
+
       this.renderer.compile(this.scene, this.camera);
     }
 
@@ -332,7 +384,8 @@ export class BroncoSceneEngine {
 
   public setLights(on: boolean): void {
     this.lightsOn = on;
-    this.bronco.setLights(on, this.biomeProgress);
+    const { nightFactor } = this.computeTimeFactors();
+    this.bronco.setLights(on, this.biomeProgress, nightFactor, this.weatherMix);
     this.emitSnapshot();
   }
 
@@ -347,6 +400,115 @@ export class BroncoSceneEngine {
     this.emitSnapshot();
   }
 
+  public setTimeOfDay(hour: number): void {
+    const wrapped = ((hour % 24) + 24) % 24;
+    this.timeOfDay = wrapped;
+    this.emitSnapshot();
+  }
+
+  public setRoofOff(off: boolean): void {
+    this.roofOff = off;
+    this.bronco.setOpenAir(this.roofOff, this.doorsOff);
+    this.emitSnapshot();
+  }
+
+  public setDoorsOff(off: boolean): void {
+    this.doorsOff = off;
+    this.bronco.setOpenAir(this.roofOff, this.doorsOff);
+    this.emitSnapshot();
+  }
+
+  public setLicensePlate(text: string): void {
+    const sanitized = text.toUpperCase().slice(0, 8);
+    this.licensePlate = sanitized;
+    this.textures.updateLicensePlate(sanitized);
+    this.emitSnapshot();
+  }
+
+  public setPhotoMode(active: boolean): void {
+    this.photoMode = active;
+    if (!active) {
+      this.photoFrozen = false;
+    }
+    this.emitSnapshot();
+  }
+
+  public setPhotoFrozen(frozen: boolean): void {
+    this.photoFrozen = this.photoMode ? frozen : false;
+    this.emitSnapshot();
+  }
+
+  public setCameraFov(fov: number): void {
+    const clamped = THREE.MathUtils.clamp(fov, 24, 72);
+    this.cameraFov = clamped;
+    this.camera.fov = clamped;
+    this.camera.updateProjectionMatrix();
+    this.emitSnapshot();
+  }
+
+  public captureScreenshot(aspect: PhotoAspect = 'full'): void {
+    if (this.disposed) return;
+
+    // Render a fresh frame synchronously before reading the WebGL drawing buffer
+    this.renderFrame();
+
+    const src = this.renderer.domElement;
+    const srcW = src.width;
+    const srcH = src.height;
+    if (srcW <= 0 || srcH <= 0) return;
+
+    let cropW = srcW;
+    let cropH = srcH;
+    let sx = 0;
+    let sy = 0;
+
+    if (aspect !== 'full') {
+      const targetRatio = aspect === '21:9' ? 21 / 9 : 16 / 9;
+      const currentRatio = srcW / srcH;
+      if (currentRatio > targetRatio) {
+        cropH = srcH;
+        cropW = Math.round(srcH * targetRatio);
+      } else {
+        cropW = srcW;
+        cropH = Math.round(srcW / targetRatio);
+      }
+      sx = Math.round((srcW - cropW) / 2);
+      sy = Math.round((srcH - cropH) / 2);
+    }
+
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = cropW;
+    outCanvas.height = cropH;
+    const ctx = outCanvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(src, sx, sy, cropW, cropH, 0, 0, cropW, cropH);
+
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const aspectSlug = aspect === 'full' ? 'full' : aspect.replace(':', 'x');
+    const filename = `bronco-overland-${aspectSlug}-${stamp}.png`;
+
+    const triggerDownload = (url: string, revoke: boolean) => {
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      if (revoke) {
+        window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      }
+    };
+
+    if (typeof outCanvas.toBlob === 'function') {
+      outCanvas.toBlob((blob) => {
+        if (!blob) return;
+        triggerDownload(URL.createObjectURL(blob), true);
+      }, 'image/png');
+    } else {
+      triggerDownload(outCanvas.toDataURL('image/png'), false);
+    }
+  }
+
   private emitSnapshot(): void {
     this.onSnapshot({
       biomeProgress: this.biomeProgress,
@@ -358,6 +520,13 @@ export class BroncoSceneEngine {
       paintId: this.paintId,
       cameraPreset: this.cameraPreset,
       audioEnabled: this.audioEnabled,
+      timeOfDay: this.timeOfDay,
+      roofOff: this.roofOff,
+      doorsOff: this.doorsOff,
+      licensePlate: this.licensePlate,
+      photoMode: this.photoMode,
+      photoFrozen: this.photoFrozen,
+      cameraFov: this.cameraFov,
     });
   }
 
@@ -368,6 +537,9 @@ export class BroncoSceneEngine {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
+    if (this.composer) {
+      this.composer.setSize(width, height);
+    }
   }
 
   private positionBroncoOnTrail(dt: number, waveBump: number): void {
@@ -406,56 +578,139 @@ export class BroncoSceneEngine {
     );
   }
 
-  private updateAtmosphere(sunGlareFactor: number, canopyDappleLight: number): void {
+  private computeTimeFactors(): {
+    sunElevation: number;
+    sunAzimuthCos: number;
+    nightFactor: number;
+    sunsetFactor: number;
+  } {
+    const hourAngle = ((this.timeOfDay - 6) / 24) * Math.PI * 2;
+    const sunElevation = Math.sin(hourAngle); // +1 noon, 0 dawn/dusk, -1 midnight
+    const sunAzimuthCos = Math.cos(hourAngle); // +1 dawn, 0 noon, -1 sunset
+    const nightFactor = THREE.MathUtils.smoothstep(-sunElevation, 0.02, 0.34);
+    const horizonBell = Math.exp(-Math.pow((sunElevation - 0.03) / 0.25, 2));
+    const sunsetFactor = THREE.MathUtils.clamp(horizonBell * (1 - nightFactor * 0.72), 0, 1);
+    return { sunElevation, sunAzimuthCos, nightFactor, sunsetFactor };
+  }
+
+  private updateSunDirection(
+    b: number,
+    sunElevation: number,
+    sunAzimuthCos: number,
+    nightFactor: number,
+  ): void {
+    // Arc smoothly across the sky from dawn (+X) -> overhead -> sunset (-X) while
+    // landing in a dramatic desert/forest composition at default afternoon (14.5h)
+    const arcRadius = 32;
+    const xPos = sunAzimuthCos * arcRadius * 0.88 - 2.0;
+    const yPos =
+      sunElevation * arcRadius * 0.82 +
+      THREE.MathUtils.lerp(1.5, 5.5, b) * (1 - nightFactor);
+    const zPos =
+      THREE.MathUtils.lerp(24, 18, b) * (0.55 + 0.45 * Math.abs(sunAzimuthCos));
+    _sunDir.set(xPos, yPos, zPos);
+  }
+
+  private updateAtmosphere(
+    sunGlareFactor: number,
+    canopyDappleLight: number,
+    nightFactor: number,
+    sunsetFactor: number,
+  ): void {
     const b = this.biomeProgress;
 
-    // Desert sun sits dramatically above the far horizon for harsh glare & rim drama;
-    // Forest sun shifts higher/angled to slice diagonally through pine canopy in god-rays
-    _sunDir.set(
-      THREE.MathUtils.lerp(-22, -16, b),
-      THREE.MathUtils.lerp(13.5, 22, b),
-      THREE.MathUtils.lerp(24, 18, b),
-    );
-    this.sunLight.position.copy(this.bronco.root.position).add(_sunDir);
+    // Smoothly transition key directional light from sun arc to high silver-blue moonlight at night
+    _keyLightDir.copy(_sunDir);
+    _keyLightDir.y = Math.max(_keyLightDir.y, 4.5);
+    _keyLightDir.lerp(_moonLightDir, nightFactor);
+
+    this.sunLight.position.copy(this.bronco.root.position).add(_keyLightDir);
     this.sunLight.target.position.copy(this.bronco.root.position);
-    this.sunLight.color.copy(_desertSunColor).lerp(_forestSunColor, b);
-    const baseSunIntensity = THREE.MathUtils.lerp(2.65, 2.1, b);
-    this.sunLight.intensity = baseSunIntensity * canopyDappleLight;
+    this.sunLight.color
+      .copy(_desertSunColor)
+      .lerp(_forestSunColor, b)
+      .lerp(_sunsetSunColor, sunsetFactor * 0.85)
+      .lerp(_nightMoonColor, nightFactor);
 
-    this.hemiLight.color.copy(_desertSkyHemi).lerp(_forestSkyHemi, b);
-    this.hemiLight.groundColor.copy(_desertGroundHemi).lerp(_forestGroundHemi, b);
-    this.hemiLight.intensity = THREE.MathUtils.lerp(0.95, 0.98, b);
+    const daySunIntensity = THREE.MathUtils.lerp(2.65, 2.1, b);
+    const sunsetAdjusted = THREE.MathUtils.lerp(daySunIntensity, 1.72, sunsetFactor * 0.85);
+    const nightAdjusted = THREE.MathUtils.lerp(sunsetAdjusted, 0.44, nightFactor);
+    this.sunLight.intensity = nightAdjusted * THREE.MathUtils.lerp(canopyDappleLight, 1.0, nightFactor);
 
-    this.rimLight.color.copy(_desertRimColor).lerp(_forestRimColor, b);
-    this.rimLight.intensity = THREE.MathUtils.lerp(0.92, 0.68, b);
+    this.hemiLight.color
+      .copy(_desertSkyHemi)
+      .lerp(_forestSkyHemi, b)
+      .lerp(_sunsetSkyHemi, sunsetFactor * 0.78)
+      .lerp(_nightSkyHemi, nightFactor);
+    this.hemiLight.groundColor
+      .copy(_desertGroundHemi)
+      .lerp(_forestGroundHemi, b)
+      .lerp(_sunsetGroundHemi, sunsetFactor * 0.72)
+      .lerp(_nightGroundHemi, nightFactor);
+    this.hemiLight.intensity = THREE.MathUtils.lerp(
+      THREE.MathUtils.lerp(0.95, 0.98, b),
+      0.34,
+      nightFactor,
+    );
 
-    // Horizon-matched FogExp2 — deepens into lush volumetric woodland mist in forest
-    this.fog.color.copy(_desertFogColor).lerp(_forestFogColor, b);
+    this.rimLight.color
+      .copy(_desertRimColor)
+      .lerp(_forestRimColor, b)
+      .lerp(_sunsetRimColor, sunsetFactor * 0.82)
+      .lerp(_nightRimColor, nightFactor);
+    this.rimLight.intensity = THREE.MathUtils.lerp(
+      THREE.MathUtils.lerp(0.92, 0.68, b),
+      0.36,
+      nightFactor,
+    );
+
+    // Dial down studio reflection intensity at night so clearcoat matches moonlit darkness
+    this.scene.environmentIntensity = THREE.MathUtils.lerp(1.0, 0.24, nightFactor);
+
+    // Horizon-matched FogExp2 modulated smoothly for golden hour & deep night
+    _tmpSunsetFog.copy(_sunsetDesertFog).lerp(_sunsetForestFog, b);
+    _tmpNightFog.copy(_nightDesertFog).lerp(_nightForestFog, b);
+    this.fog.color
+      .copy(_desertFogColor)
+      .lerp(_forestFogColor, b)
+      .lerp(_tmpSunsetFog, sunsetFactor * 0.88)
+      .lerp(_tmpNightFog, nightFactor);
+
     const baseFog = THREE.MathUtils.lerp(0.0112, 0.014, b);
     const weatherFogBoost = THREE.MathUtils.lerp(0.0022, 0.0062, b) * this.weatherMix;
-    this.fog.density = baseFog + weatherFogBoost;
+    this.fog.density = baseFog + weatherFogBoost + nightFactor * 0.0022;
     if (this.scene.background instanceof THREE.Color) {
       this.scene.background.copy(this.fog.color);
     }
 
-    // Subtle exposure lift during harsh desert sun glare for bright sunlit feel
-    this.renderer.toneMappingExposure = 1.06 + sunGlareFactor * 0.16;
+    // Exposure adjusts smoothly across day, golden hour, and night
+    this.renderer.toneMappingExposure =
+      THREE.MathUtils.lerp(1.06, 0.94, nightFactor) +
+      sunsetFactor * 0.05 +
+      sunGlareFactor * 0.16;
 
-    // Update sky dome & headlights
-    this.skyDome.update(b, _sunDir, this.weatherMix);
-    this.bronco.setLights(this.lightsOn, b);
+    // Tasteful bloom strength: subtle 0.30 in daylight, ramping to 0.58 at night
+    if (this.bloomPass) {
+      this.bloomPass.strength = THREE.MathUtils.lerp(0.30, 0.58, nightFactor);
+    }
+
+    // Update sky dome & vehicle headlights / roof LED lightbar
+    this.skyDome.update(b, _sunDir, this.weatherMix, nightFactor, sunsetFactor, this.elapsed);
+    this.bronco.setLights(this.lightsOn, b, nightFactor, this.weatherMix);
   }
 
   private step(dt: number): void {
-    this.elapsed += dt;
+    const isFrozen = this.photoMode && this.photoFrozen;
+    const simDt = isFrozen ? 0 : dt;
+    this.elapsed += simDt;
 
     // 1. Advance biome transfer if active (smooth cinematic 3.4s radial wave sweep)
-    if (this.isTransferring) {
+    if (this.isTransferring && simDt > 0) {
       const targetVal = this.targetBiome === 'forest' ? 1 : 0;
       const rate = 0.30; // ~3.3 seconds for full landscape wave sweep
       const dir = targetVal > this.biomeProgress ? 1 : -1;
       this.biomeProgress = THREE.MathUtils.clamp(
-        this.biomeProgress + dir * rate * dt,
+        this.biomeProgress + dir * rate * simDt,
         0,
         1,
       );
@@ -465,7 +720,7 @@ export class BroncoSceneEngine {
         this.isTransferring = false;
         this.emitSnapshot();
       } else {
-        this.snapshotThrottleTimer += dt;
+        this.snapshotThrottleTimer += simDt;
         if (this.snapshotThrottleTimer > 0.06) {
           this.snapshotThrottleTimer = 0;
           this.emitSnapshot();
@@ -483,7 +738,7 @@ export class BroncoSceneEngine {
     // Bell-shaped wave intensity peaks mid-transfer and vanishes cleanly at endpoints
     const endpointBell = Math.sin(this.biomeProgress * Math.PI);
     const targetWaveIntensity = endpointBell * (this.isTransferring ? 1.0 : 0.72);
-    this.waveIntensity = THREE.MathUtils.damp(this.waveIntensity, targetWaveIntensity, 8, dt);
+    this.waveIntensity = THREE.MathUtils.damp(this.waveIntensity, targetWaveIntensity, 8, simDt);
 
     // Subtle seismic heave as the wave first launches outward past the Bronco
     const waveBump =
@@ -492,13 +747,17 @@ export class BroncoSceneEngine {
         : 0;
 
     // 2. Smooth cruise/park velocity
-    const targetSpeed = this.isCruising ? 6.4 : 0;
-    this.currentSpeed = THREE.MathUtils.damp(this.currentSpeed, targetSpeed, 3.6, dt);
-    this.travelZ += this.currentSpeed * dt;
+    if (simDt > 0) {
+      const targetSpeed = this.isCruising ? 6.4 : 0;
+      this.currentSpeed = THREE.MathUtils.damp(this.currentSpeed, targetSpeed, 3.6, simDt);
+      this.travelZ += this.currentSpeed * simDt;
+    }
 
     // 3. Position Bronco & track lateral delta so camera follows smoothly along curving trail
     _prevBroncoPos.copy(this.bronco.root.position);
-    this.positionBroncoOnTrail(dt, waveBump);
+    this.positionBroncoOnTrail(simDt, waveBump);
+    // Keep open-air roof/door transitions responsive even while frozen in Photo Mode
+    this.bronco.updateOpenAir(dt);
 
     const dx = this.bronco.root.position.x - _prevBroncoPos.x;
     const dy = this.bronco.root.position.y - _prevBroncoPos.y;
@@ -508,7 +767,7 @@ export class BroncoSceneEngine {
     this.controls.target.x += dx;
     this.controls.target.y += dy;
 
-    // 4. Smoothly damp scripted camera preset transitions
+    // 4. Smoothly damp scripted camera preset transitions (stays live in Photo Mode!)
     if (this.cameraTransitionActive) {
       const cfg = PRESET_TRANSFORMS[this.cameraPreset];
       _targetCamPos.copy(this.bronco.root.position).add(cfg.offset);
@@ -551,15 +810,12 @@ export class BroncoSceneEngine {
     this.terrain.uniforms.uWeatherIntensity.value = this.weatherMix;
     this.terrain.uniforms.uTime.value = this.elapsed;
 
-    // Compute live sun vector before updating sun glare & god-rays
-    _sunDir.set(
-      THREE.MathUtils.lerp(-22, -16, this.biomeProgress),
-      THREE.MathUtils.lerp(13.5, 22, this.biomeProgress),
-      THREE.MathUtils.lerp(24, 18, this.biomeProgress),
-    );
+    // Compute 24h solar arc & twilight/night factors before updating atmosphere & sky
+    const { sunElevation, sunAzimuthCos, nightFactor, sunsetFactor } = this.computeTimeFactors();
+    this.updateSunDirection(this.biomeProgress, sunElevation, sunAzimuthCos, nightFactor);
 
     const { sunGlareFactor, canopyDappleLight } = this.atmosphere.update(
-      dt,
+      simDt,
       this.elapsed,
       this.travelZ,
       this.currentSpeed,
@@ -571,9 +827,11 @@ export class BroncoSceneEngine {
       _sunDir,
       this.camera,
       this.weatherEnabled,
+      nightFactor,
+      sunsetFactor,
     );
 
-    this.updateAtmosphere(sunGlareFactor, canopyDappleLight);
+    this.updateAtmosphere(sunGlareFactor, canopyDappleLight, nightFactor, sunsetFactor);
 
     this.biomeProps.update(
       this.travelZ,
@@ -586,7 +844,7 @@ export class BroncoSceneEngine {
 
     this.bronco.getRearWheelWorldPositions(_rearLeftPos, _rearRightPos);
     this.particles.update(
-      dt,
+      simDt,
       this.elapsed,
       this.currentSpeed,
       broncoX,
@@ -597,9 +855,18 @@ export class BroncoSceneEngine {
       _rearLeftPos,
       _rearRightPos,
       this.bronco.root.position.y,
+      nightFactor,
     );
 
-    this.audio.update(this.biomeProgress, this.isCruising);
+    this.audio.update(this.biomeProgress, this.isCruising && !isFrozen);
+  }
+
+  private renderFrame(): void {
+    if (this.composer) {
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   private afterDraw(cb: () => void): void {
@@ -636,7 +903,7 @@ export class BroncoSceneEngine {
       const dt = Math.min(Math.max(rawDt, 0.001), 0.1);
 
       this.step(dt);
-      this.renderer.render(this.scene, this.camera);
+      this.renderFrame();
 
       if (this.isSoftwareGl) {
         this.afterDraw(tick);
@@ -678,6 +945,18 @@ export class BroncoSceneEngine {
     this.textures.dispose();
     this.audio.dispose();
     this.envRT.dispose();
+    if (this.bloomPass) {
+      this.bloomPass.dispose();
+      this.bloomPass = null;
+    }
+    if (this.outputPass) {
+      this.outputPass.dispose();
+      this.outputPass = null;
+    }
+    if (this.composer) {
+      this.composer.dispose();
+      this.composer = null;
+    }
 
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {
