@@ -43,7 +43,7 @@ npm run preview
 显示项目标题 **`BRONCO OVERLAND`**，下方一行实时同步：
 - **当前生态与气候状态**：如 `Mojave Desert · Day`、`Evergreen Forest · Sunset`、切换过程中的 `Desert 45% · Forest 55%`，或关闭天气后的 `Calm`。
 - **24 小时时钟**：当前场景时间（默认 `14:30`）。
-- **交互提示**：根据当前模式自动切换为 `Drag to orbit`（自由旋转镜头）、`WASD / Arrows to drive`（手动驾驶）或 `Driver POV`（第一人称驾驶舱）。
+- **交互提示**：根据当前模式自动切换为 `Drag to orbit`（自由旋转镜头）、`WASD / Arrows to drive`（键盘手动驾驶）、`Virtual stick to drive`（虚拟摇杆手动驾驶）或 `Driver POV`（第一人称驾驶舱）。
 
 ### 2.2 右上遥测仪表（Vehicle Telemetry）
 实时展示车辆动态物理数据（约 10 Hz 刷新）：
@@ -60,7 +60,7 @@ npm run preview
 | 行位 | 区域 | 包含控件 |
 | :--- | :--- | :--- |
 | **第一行** | 生态切换 + 快捷入口 | `Transfer to Forest` / `Transfer to Desert` 主按钮、`Desert` ↔ `Forest` 实时进度滑块（`0%–100%`）、`Photo` 摄影模式按钮、`Guide` 指南按钮 |
-| **第二行** | 3 分类标签页 | **`Drive`**（`Autopilot` / `Manual`、`G.O.A.T.` 四模式、`Horn` 喇叭）<br>**`World`**（24 小时时钟与时间滑块、`Dawn` / `Day` / `Sunset` / `Night` 四时段预设）<br>**`Garage`**（5 款官方车漆、`Roof` / `Roof Off`、`Doors` / `Doors Off`、`Plate` 8 位自定义车牌） |
+| **第二行** | 3 分类标签页 | **`Drive`**（`Autopilot` / `Manual`、`Keys` / `Pad` 驾驶输入切换、`G.O.A.T.` 四模式、`Horn` 喇叭）<br>**`World`**（24 小时时钟与时间滑块、`Dawn` / `Day` / `Sunset` / `Night` 四时段预设）<br>**`Garage`**（5 款官方车漆、`Roof` / `Roof Off`、`Doors` / `Doors Off`、`Plate` 8 位自定义车牌） |
 | **第三行** | 6 机位 + 常驻开关 | **`Hero 3/4`** / **`Chase`** / **`Profile`** / **`Aerial`** / **`Cockpit`** / **`Wheel`**<br>**`Cruise`/`Parked`**、**`Camp`**、**`Weather`**、**`Lights`**、**`Sound`** |
 
 ---
@@ -96,6 +96,19 @@ npm run preview
   - **`B` 键或 `Horn` 按钮**：鸣响北美福特经典双音喇叭（`398 Hz + 498 Hz`），即使环境 `Sound` 静音也能直接触发。
 
 > **小技巧**：手动驾驶时推荐切换至 **`Chase`**（车尾自动随动追踪航向）或 **`Cockpit`**（第一人称座舱）机位，手感最直观！
+
+**iPad / 平板虚拟摇杆驾驶（`Pad`）**
+
+在 iPad、Android 平板等触屏设备上打开时，应用会**自动检测并默认启用虚拟摇杆模式**（桌面设备默认使用键盘）：
+
+- **左下虚拟摇杆**：左右推动控制转向幅度；上推模拟油门加速，下拉刹车，停稳后继续下拉为倒车；推动幅度越大，油门或转向输入越深。
+- **右侧按钮组**：按住 **`GAS`** 加速、**`BRAKE`** 刹车与倒车（二者优先于摇杆纵向轴）；按住 **`DRIFT`** 并转向即可甩尾漂移；点击 **`HORN`** 鸣响双音喇叭。
+- **多指同时操作**：可一手按住 `GAS`、一手推动摇杆转向，再以第三根手指按住 `DRIFT`。
+- **自动切入 `Manual`**：在 `Autopilot`、`Parked` 或露营状态下，只要触摸摇杆或 `GAS` / `BRAKE`，车辆立即交由你手动控制。
+- **切换输入方式**：按 **`V`**，或在 **`Drive`** 标签页的 **`Keys` / `Pad`** 分段开关中切换。摇杆模式下键盘依然可用，按键按下时优先于摇杆。
+- **输入防粘连**：切换应用、隐藏标签页或离开摇杆界面时，摇杆输入会自动归零，车辆不会持续加速。
+
+> 触控摇杆与按钮会自动避让底部控制栏；按 `H` 收起控制栏后，它们会随之下移贴近屏幕底部。
 
 ### 3.4 6 大镜头视角与鼠标控制
 除 `Cockpit` 视角外，其余视角均支持**鼠标左键拖拽自由环绕**与**滚轮缩放**（普通视角缩放范围 `4.2 m–34 m`，`Wheel` 特写可近至 `1.4 m`）：
@@ -163,6 +176,7 @@ npm run preview
 | **`Space`** | 触发沙漠 ↔ 森林径向生态切换波 | 自动判定方向（`<50%` 切森林，`≥50%` 切沙漠） |
 | **`W` / `A` / `S` / `D`**<br>**`↑` / `←` / `↓` / `→`** | 手动驾驶油门 / 转向 / 刹车与倒车 | 仅在 **`Manual`** 模式下控制车辆；**注意：`W` 在 `Autopilot` 模式下会切换 `Weather`，在 `Manual` 模式下为前进油门** |
 | **`Shift`** | 手刹漂移 / 油门冲刺 | 仅在 **`Manual`** 模式下生效；配合 `W + A/D` 触发高速漂移，单按为手刹制动 |
+| **`V`** | 切换 `Keys` 键盘 / `Pad` 虚拟摇杆驾驶输入 | iPad 与平板默认启用 `Pad`；也可在 **`Drive`** 标签页的 `Keys` / `Pad` 分段开关中切换 |
 | **`E`** | 开关 `Weather` 天气特效 | 在 `Autopilot` 与 `Manual` 下均可用（推荐记忆） |
 | **`P`** | 切换 `Cruise` 巡航 / `Parked` 驻车 | 在 **`Photo Mode`** 下切换 **`Freeze` 冻结 / `Resume` 恢复** |
 | **`H`** | 收起 / 展开底部 Control Dock | 在 **`Photo Mode`** 下隐藏 / 显示摄影工具栏 |

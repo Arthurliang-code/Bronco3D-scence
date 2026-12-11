@@ -272,6 +272,9 @@ export class BroncoSceneEngine {
     shift: false,
   };
 
+  // Virtual (touch joystick / pedal) driving input — zero-GC plain fields
+  private virtualInput = { throttle: 0, steer: 0, drift: false };
+
   // Biome transfer state
   private biomeProgress = 0; // 0 = Desert, 1 = Forest
   private targetBiome: BiomeTarget = 'desert';
@@ -510,6 +513,9 @@ export class BroncoSceneEngine {
     this.keys.left = false;
     this.keys.right = false;
     this.keys.shift = false;
+    this.virtualInput.throttle = 0;
+    this.virtualInput.steer = 0;
+    this.virtualInput.drift = false;
   }
 
   private handleKeyDown(e: KeyboardEvent): void {
@@ -627,6 +633,16 @@ export class BroncoSceneEngine {
       this.clearDrivingKeys();
     }
     this.emitSnapshot();
+  }
+
+  /**
+   * Analog driving input from the Pad / Tablet virtual joystick & pedals
+   * (throttle: -1 reverse … +1 forward, steer: -1 right … +1 left).
+   */
+  public setVirtualDriveInput(throttle: number, steer: number, drift: boolean): void {
+    this.virtualInput.throttle = THREE.MathUtils.clamp(throttle, -1, 1);
+    this.virtualInput.steer = THREE.MathUtils.clamp(steer, -1, 1);
+    this.virtualInput.drift = drift;
   }
 
   public setGoatMode(mode: GoatModeId): void {
@@ -1219,30 +1235,43 @@ export class BroncoSceneEngine {
 
     if (simDt > 0) {
       if (this.driveMode === 'manual') {
-        const { forward, backward, left, right, shift } = this.keys;
-        const steerInput = (left ? 1 : 0) - (right ? 1 : 0);
-        const maxSpeed = goat.maxManualSpeed * (shift && forward ? 1.08 : 1.0);
+        const { forward, backward, left, right } = this.keys;
+        // Keyboard wins while pressed; otherwise the virtual stick / pedals drive the analog input
+        const keyThrottle = (forward ? 1 : 0) - (backward ? 1 : 0);
+        const keySteer = (left ? 1 : 0) - (right ? 1 : 0);
+        const throttleInput = keyThrottle !== 0 ? keyThrottle : this.virtualInput.throttle;
+        const steerInput = keySteer !== 0 ? keySteer : this.virtualInput.steer;
+        const shift = this.keys.shift || this.virtualInput.drift;
+        // Partial stick / pedal tilt gives progressive off-road throttle and braking
+        const throttleMag = Math.abs(throttleInput);
+        const maxSpeed = goat.maxManualSpeed * (shift && throttleInput > 0 ? 1.08 : 1.0);
         const maxReverse = this.goatMode === 'rock' ? -3.4 : this.goatMode === 'baja' ? -6.5 : -5.0;
 
-        if (forward && !backward) {
+        if (throttleInput > 0) {
           if (this.currentSpeed < -0.1) {
-            this.currentSpeed = Math.min(0, this.currentSpeed + 18.0 * simDt);
+            this.currentSpeed = Math.min(0, this.currentSpeed + 18.0 * throttleMag * simDt);
             isBraking = true;
             accelPitchOffset = -0.04;
           } else {
             const boost = shift ? 1.18 : 1.0;
             const prevSpd = this.currentSpeed;
-            this.currentSpeed = Math.min(maxSpeed, this.currentSpeed + goat.accelRate * boost * simDt);
+            this.currentSpeed = Math.min(
+              maxSpeed,
+              this.currentSpeed + goat.accelRate * boost * throttleMag * simDt,
+            );
             const actualAccel = (this.currentSpeed - prevSpd) / Math.max(0.001, simDt);
             accelPitchOffset = THREE.MathUtils.clamp(actualAccel * 0.0046, 0, 0.048);
           }
-        } else if (backward && !forward) {
+        } else if (throttleInput < 0) {
           if (this.currentSpeed > 0.35) {
-            this.currentSpeed = Math.max(0, this.currentSpeed - 17.5 * simDt);
+            this.currentSpeed = Math.max(0, this.currentSpeed - 17.5 * throttleMag * simDt);
             isBraking = true;
             accelPitchOffset = -0.062;
           } else {
-            this.currentSpeed = Math.max(maxReverse, this.currentSpeed - goat.accelRate * 0.85 * simDt);
+            this.currentSpeed = Math.max(
+              maxReverse,
+              this.currentSpeed - goat.accelRate * 0.85 * throttleMag * simDt,
+            );
             isReversing = this.currentSpeed < -0.15;
             accelPitchOffset = -0.024;
           }
@@ -1298,7 +1327,7 @@ export class BroncoSceneEngine {
         this.manualOffsetX = THREE.MathUtils.clamp(nextWorldX - nextTrailX, -22, 22);
 
         // Handbrake drift slip angle & dust boost
-        const drifting = shift && absSpeed > 2.0 && (Math.abs(steerInput) > 0.05 || forward);
+        const drifting = shift && absSpeed > 2.0 && (Math.abs(steerInput) > 0.05 || throttleInput > 0);
         this.driftIntensity = THREE.MathUtils.damp(
           this.driftIntensity,
           drifting ? 1.0 : 0.0,

@@ -1,0 +1,317 @@
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
+import { Megaphone } from 'lucide-react';
+import type { DriveMode } from '../types/scene';
+
+interface TouchDriveControlsProps {
+  driveMode: DriveMode;
+  /** Bottom Control Dock collapsed state — the rig drops just above its floating handle */
+  dockCollapsed: boolean;
+  onDriveInput: (throttle: number, steer: number, drift: boolean) => void;
+  onSelectDriveMode: (mode: DriveMode) => void;
+  onTriggerHorn: () => void;
+}
+
+type HeldKey = 'gas' | 'brake' | 'drift';
+type Held = Record<HeldKey | 'stick', boolean>;
+
+// Pad is 128px wide and the knob 48px, so a 40px travel keeps the knob fully inside the ring
+const MAX_RADIUS = 40;
+const DEADZONE = 0.12;
+/** Gap between the top edge of the bottom Control Dock and the touch rig */
+const DOCK_GAP = 20;
+/** Dock is `bottom-4`, so 16px of viewport sit below it */
+const DOCK_VIEWPORT_OFFSET = 16;
+/** Fallback before the dock has been measured (≈ a 3-row dock on tablet landscape) */
+const DEFAULT_DOCK_HEIGHT = 176;
+/** Collapsed dock only shows its floating "Show Controls" handle */
+const COLLAPSED_BOTTOM = 64;
+
+const NO_POINTER = -1;
+
+const IDLE_HELD: Held = { stick: false, gas: false, brake: false, drift: false };
+
+const PAD_BASE =
+  'touch-none select-none [-webkit-touch-callout:none] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e88a3a]';
+
+const BUTTON_BASE = `${PAD_BASE} inline-flex flex-col items-center justify-center rounded-2xl border border-white/15 bg-[#1d2227] font-display font-bold tracking-[0.08em] text-[#ece8df] transition-colors cursor-pointer`;
+
+export function TouchDriveControls({
+  driveMode,
+  dockCollapsed,
+  onDriveInput,
+  onSelectDriveMode,
+  onTriggerHorn,
+}: TouchDriveControlsProps) {
+  const padRef = useRef<HTMLDivElement>(null);
+  const knobRef = useRef<HTMLDivElement>(null);
+  const centerRef = useRef({ x: 0, y: 0 });
+  const inputRef = useRef({ stickX: 0, stickY: 0, gas: false, brake: false, drift: false });
+  const pointerRef = useRef({
+    stick: NO_POINTER,
+    gas: NO_POINTER,
+    brake: NO_POINTER,
+    drift: NO_POINTER,
+  });
+  const driveModeRef = useRef(driveMode);
+  const [held, setHeld] = useState<Held>(IDLE_HELD);
+  const [dockBottom, setDockBottom] = useState(DOCK_VIEWPORT_OFFSET + DEFAULT_DOCK_HEIGHT + DOCK_GAP);
+
+  useEffect(() => {
+    driveModeRef.current = driveMode;
+  }, [driveMode]);
+
+  // Anchor just above the bottom Control Dock, which wraps to different heights per viewport
+  useEffect(() => {
+    if (dockCollapsed) return;
+    const dock = document.querySelector<HTMLElement>('[data-bronco-control-dock]');
+    if (!dock) return;
+    const measure = () => {
+      const next = Math.round(dock.getBoundingClientRect().height) + DOCK_VIEWPORT_OFFSET + DOCK_GAP;
+      setDockBottom((prev) => (prev === next ? prev : next));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(dock);
+    return () => observer.disconnect();
+  }, [dockCollapsed]);
+
+  const commit = useCallback(() => {
+    const input = inputRef.current;
+    // Pedals give full throttle; otherwise the stick's vertical axis drives analog throttle
+    const pedal = (input.gas ? 1 : 0) - (input.brake ? 1 : 0);
+    // Stick right / down are +X / +Y, but the engine steers left with +1 and accelerates with +1
+    onDriveInput(pedal !== 0 ? pedal : -input.stickY, -input.stickX, input.drift);
+  }, [onDriveInput]);
+
+  const resetAll = useCallback(() => {
+    inputRef.current = { stickX: 0, stickY: 0, gas: false, brake: false, drift: false };
+    pointerRef.current = { stick: NO_POINTER, gas: NO_POINTER, brake: NO_POINTER, drift: NO_POINTER };
+    if (knobRef.current) knobRef.current.style.transform = 'translate3d(0, 0, 0)';
+    setHeld(IDLE_HELD);
+    onDriveInput(0, 0, false);
+  }, [onDriveInput]);
+
+  // Never leave virtual input stuck: reset on window blur / tab hide and on unmount
+  // (Photo Mode, Quick Guide, or switching back to keyboard)
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.hidden) resetAll();
+    };
+    window.addEventListener('blur', resetAll);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('blur', resetAll);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      onDriveInput(0, 0, false);
+    };
+  }, [resetAll, onDriveInput]);
+
+  // The engine zeroes virtual input on Autopilot / Camp transitions — re-assert what is still held
+  useEffect(() => {
+    commit();
+  }, [driveMode, commit]);
+
+  const engageManual = () => {
+    // Grabbing the stick or a pedal hands over control immediately, even from Autopilot / Parked / Camp
+    if (driveModeRef.current !== 'manual') onSelectDriveMode('manual');
+  };
+
+  const applyStick = (clientX: number, clientY: number) => {
+    const dx = clientX - centerRef.current.x;
+    const dy = clientY - centerRef.current.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    const travel = Math.min(dist, MAX_RADIUS);
+    const px = (dx / dist) * travel;
+    const py = (dy / dist) * travel;
+
+    let sx = px / MAX_RADIUS;
+    let sy = py / MAX_RADIUS;
+    const mag = Math.hypot(sx, sy);
+    if (mag < DEADZONE) {
+      sx = 0;
+      sy = 0;
+    } else {
+      // Rescale above the deadzone so a full tilt still reaches ±1
+      const gain = Math.min(1, (mag - DEADZONE) / (1 - DEADZONE)) / mag;
+      sx *= gain;
+      sy *= gain;
+    }
+
+    inputRef.current.stickX = sx;
+    inputRef.current.stickY = sy;
+    if (knobRef.current) knobRef.current.style.transform = `translate3d(${px}px, ${py}px, 0)`;
+    commit();
+  };
+
+  const handleStickDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (pointerRef.current.stick !== NO_POINTER) return;
+    e.preventDefault();
+    e.stopPropagation();
+    pointerRef.current.stick = e.pointerId;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const rect = e.currentTarget.getBoundingClientRect();
+    centerRef.current = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    // No easing while dragging — the knob must track the thumb 1:1
+    if (knobRef.current) knobRef.current.style.transition = 'none';
+    engageManual();
+    setHeld((prev) => ({ ...prev, stick: true }));
+    applyStick(e.clientX, e.clientY);
+  };
+
+  const handleStickMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.pointerId !== pointerRef.current.stick) return;
+    e.stopPropagation();
+    applyStick(e.clientX, e.clientY);
+  };
+
+  const handleStickEnd = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.pointerId !== pointerRef.current.stick) return;
+    e.stopPropagation();
+    pointerRef.current.stick = NO_POINTER;
+    inputRef.current.stickX = 0;
+    inputRef.current.stickY = 0;
+    const knob = knobRef.current;
+    if (knob) {
+      // Re-enable the CSS transition before the knob eases back to center
+      knob.style.transition = '';
+      void knob.offsetWidth;
+      knob.style.transform = 'translate3d(0, 0, 0)';
+    }
+    setHeld((prev) => ({ ...prev, stick: false }));
+    commit();
+  };
+
+  const pressPedal =
+    (key: HeldKey) =>
+    (e: ReactPointerEvent<HTMLButtonElement>): void => {
+      e.preventDefault();
+      e.stopPropagation();
+      pointerRef.current[key] = e.pointerId;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      inputRef.current[key] = true;
+      if (key !== 'drift') engageManual();
+      setHeld((prev) => ({ ...prev, [key]: true }));
+      commit();
+    };
+
+  const releasePedal =
+    (key: HeldKey) =>
+    (e: ReactPointerEvent<HTMLButtonElement>): void => {
+      if (e.pointerId !== pointerRef.current[key]) return;
+      e.stopPropagation();
+      pointerRef.current[key] = NO_POINTER;
+      inputRef.current[key] = false;
+      setHeld((prev) => ({ ...prev, [key]: false }));
+      commit();
+    };
+
+  return (
+    <div
+      className="pointer-events-none fixed inset-x-0 z-20 flex items-end justify-between gap-4 px-4 transition-[bottom] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] sm:px-8"
+      style={{ bottom: dockCollapsed ? COLLAPSED_BOTTOM : dockBottom }}
+    >
+      {/* Left analog virtual joystick — steer (X) + optional analog throttle (Y) */}
+      <div className="pointer-events-auto flex flex-col items-center gap-2">
+        {driveMode !== 'manual' && (
+          <span className="rounded-md border border-white/12 bg-[#14171a]/[0.88] px-2 py-1 text-[11px] font-medium text-[#c8ccd1] whitespace-nowrap">
+            Touch stick to drive
+          </span>
+        )}
+        <div
+          ref={padRef}
+          onPointerDown={handleStickDown}
+          onPointerMove={handleStickMove}
+          onPointerUp={handleStickEnd}
+          onPointerCancel={handleStickEnd}
+          aria-label="Virtual joystick — drag left or right to steer, up to accelerate, down to brake or reverse"
+          className={`${PAD_BASE} relative h-32 w-32 rounded-full border bg-[#14171a]/[0.88] cursor-grab active:cursor-grabbing ${
+            held.stick ? 'border-[#e88a3a]/70' : 'border-white/15'
+          }`}
+        >
+          <span
+            aria-hidden="true"
+            className="absolute left-1/2 top-1/2 h-14 w-px -translate-x-1/2 -translate-y-1/2 bg-white/10"
+          />
+          <span
+            aria-hidden="true"
+            className="absolute left-1/2 top-1/2 h-px w-14 -translate-x-1/2 -translate-y-1/2 bg-white/10"
+          />
+          <div
+            ref={knobRef}
+            className={`absolute left-1/2 top-1/2 -ml-6 -mt-6 flex h-12 w-12 items-center justify-center rounded-full border-2 border-[#e88a3a] bg-[#1d2227] transition-transform duration-200 ease-out ${
+              held.stick
+                ? 'shadow-[0_0_18px_rgba(232,138,58,0.6),0_0_0_5px_rgba(232,138,58,0.18)]'
+                : 'shadow-[0_0_12px_rgba(232,138,58,0.3)]'
+            }`}
+          >
+            <span className="h-3.5 w-3.5 rounded-full bg-[#e88a3a] shadow-[0_0_8px_rgba(232,138,58,0.7)]" />
+          </div>
+        </div>
+      </div>
+
+      {/* Right tactile off-road buttons — hold GAS while steering and holding DRIFT */}
+      <div className="pointer-events-auto grid grid-cols-2 gap-2.5">
+        <button
+          type="button"
+          aria-label="Handbrake drift (hold)"
+          onPointerDown={pressPedal('drift')}
+          onPointerUp={releasePedal('drift')}
+          onPointerCancel={releasePedal('drift')}
+          className={`${BUTTON_BASE} h-12 text-sm ${
+            held.drift
+              ? 'border-[#e88a3a] bg-[#8a5a1e] text-[#ffe3bd] shadow-[0_0_22px_rgba(232,138,58,0.55)]'
+              : 'hover:bg-[#272d34]'
+          }`}
+        >
+          DRIFT
+        </button>
+
+        <button
+          type="button"
+          onClick={onTriggerHorn}
+          aria-label="Sound Bronco horn"
+          className={`${BUTTON_BASE} h-12 gap-1.5 text-sm hover:bg-[#272d34] active:bg-[#2d3339]`}
+        >
+          <Megaphone className="w-4 h-4" aria-hidden="true" />
+          HORN
+        </button>
+
+        <button
+          type="button"
+          aria-label="Brake, then reverse (hold)"
+          onPointerDown={pressPedal('brake')}
+          onPointerUp={releasePedal('brake')}
+          onPointerCancel={releasePedal('brake')}
+          className={`${BUTTON_BASE} h-[68px] w-[68px] text-base sm:h-20 sm:w-20 ${
+            held.brake
+              ? 'border-[#e0646c] bg-[#a3272f] text-[#faf7f2] shadow-[0_0_22px_rgba(190,40,48,0.55)]'
+              : 'hover:bg-[#272d34]'
+          }`}
+        >
+          BRAKE
+        </button>
+
+        <button
+          type="button"
+          aria-label="Gas (hold to accelerate)"
+          onPointerDown={pressPedal('gas')}
+          onPointerUp={releasePedal('gas')}
+          onPointerCancel={releasePedal('gas')}
+          className={`${BUTTON_BASE} h-[68px] w-[68px] text-base sm:h-20 sm:w-20 ${
+            held.gas
+              ? 'border-[#f09652] bg-[#c96223] text-[#faf7f2] shadow-[0_0_22px_rgba(201,98,35,0.55)]'
+              : 'hover:bg-[#272d34]'
+          }`}
+        >
+          GAS
+        </button>
+      </div>
+    </div>
+  );
+}

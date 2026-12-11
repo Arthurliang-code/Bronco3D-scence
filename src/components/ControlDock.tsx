@@ -9,6 +9,8 @@ import {
   DoorOpen,
   Eye,
   EyeOff,
+  Gamepad2,
+  Keyboard,
   Lightbulb,
   Megaphone,
   Moon,
@@ -37,11 +39,13 @@ import {
   type SceneSnapshot,
   type TimePresetId,
 } from '../types/scene';
+import type { InputControlMode } from '../utils/deviceInput';
 
 interface ControlDockProps {
   snapshot: SceneSnapshot;
   collapsed: boolean;
   photoUiHidden: boolean;
+  inputControlMode: InputControlMode;
   onToggleCollapse: () => void;
   onTogglePhotoUiHidden: () => void;
   onTriggerTransfer: () => void;
@@ -49,6 +53,7 @@ interface ControlDockProps {
   onSelectPaint: (paintId: string) => void;
   onSelectCamera: (preset: CameraPresetId) => void;
   onSelectDriveMode: (mode: DriveMode) => void;
+  onSelectInputControlMode: (mode: InputControlMode) => void;
   onSelectGoatMode: (mode: GoatModeId) => void;
   onToggleCruise: () => void;
   onToggleCamp: () => void;
@@ -113,6 +118,7 @@ export function ControlDock({
   snapshot,
   collapsed,
   photoUiHidden,
+  inputControlMode,
   onToggleCollapse,
   onTogglePhotoUiHidden,
   onTriggerTransfer,
@@ -120,6 +126,7 @@ export function ControlDock({
   onSelectPaint,
   onSelectCamera,
   onSelectDriveMode,
+  onSelectInputControlMode,
   onSelectGoatMode,
   onToggleCruise,
   onToggleCamp,
@@ -173,7 +180,9 @@ export function ControlDock({
 
   const interactionHint =
     snapshot.driveMode === 'manual'
-      ? 'WASD / Arrows to drive'
+      ? inputControlMode === 'virtual'
+        ? 'Virtual stick to drive'
+        : 'WASD / Arrows to drive'
       : snapshot.cameraPreset === 'cockpit'
         ? 'Driver POV'
         : 'Drag to orbit';
@@ -451,6 +460,7 @@ export function ControlDock({
 
       {/* Unified Collapsible Bottom Control Dock (Solid/RGBA — Zero backdrop-filter over WebGL) */}
       <div
+        data-bronco-control-dock
         className={`fixed bottom-4 left-1/2 z-20 w-[min(980px,95vw)] -translate-x-1/2 transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
           collapsed ? 'translate-y-[calc(100%+18px)]' : 'translate-y-0'
         }`}
@@ -618,6 +628,42 @@ export function ControlDock({
                       </button>
                     );
                   })}
+                </div>
+
+                {/* Keyboard / Virtual Pad Input Switch (V) */}
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-[11px] font-mono-nums uppercase tracking-[0.06em] text-[#9ea4ab] hidden lg:inline">
+                    Input
+                  </span>
+                  <div
+                    className="flex items-center gap-0.5 p-0.5 rounded-lg bg-[#0d0f12] border border-white/8 shrink-0"
+                    role="group"
+                    aria-label="Driving input"
+                  >
+                    {([
+                      { id: 'keyboard', label: 'Keys', Icon: Keyboard },
+                      { id: 'virtual', label: 'Pad', Icon: Gamepad2 },
+                    ] as const).map((mode) => {
+                      const active = inputControlMode === mode.id;
+                      return (
+                        <button
+                          key={mode.id}
+                          type="button"
+                          onClick={() => onSelectInputControlMode(mode.id)}
+                          aria-pressed={active}
+                          title="Toggle Keys / Pad (V)"
+                          className={`inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e88a3a] ${
+                            active
+                              ? 'bg-[#2a3036] text-[#f7f4ee]'
+                              : 'text-[#a3a7ad] hover:text-[#f0ede6]'
+                          }`}
+                        >
+                          <mode.Icon className="w-3 h-3" aria-hidden="true" />
+                          {mode.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 {/* G.O.A.T. Modes Segmented Dial */}
