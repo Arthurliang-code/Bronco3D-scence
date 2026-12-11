@@ -106,6 +106,12 @@ const _rotatedLook = new THREE.Vector3();
 const _cockpitUp = new THREE.Vector3(0, 1, 0);
 const _yAxis = new THREE.Vector3(0, 1, 0);
 const _zAxis = new THREE.Vector3(0, 0, 1);
+const _timeFactors = {
+  sunElevation: 0,
+  sunAzimuthCos: 0,
+  nightFactor: 0,
+  sunsetFactor: 0,
+};
 
 function detectSoftwareGl(): boolean {
   try {
@@ -151,6 +157,14 @@ export class BroncoSceneEngine {
   private onSnapshot: (snap: SceneSnapshot) => void;
   private snapshotThrottleTimer = 0;
   private dashUpdateTimer = 0;
+  private dashDirty = false;
+  private lastDashTravelZ = 0;
+  private lastDashOffset = 0;
+  private lastDashPitch = 0;
+  private lastDashRoll = 0;
+  private lastDashBiome = 0;
+  private lastDashGoat = 'NORM';
+  private lastDashSpeed = 23;
   private telemetryTimer = 0;
   private lastEmittedSpeed = -1;
   private lastEmittedPitch = 999;
@@ -215,6 +229,7 @@ export class BroncoSceneEngine {
 
   // Bound event listeners for clean teardown
   private handleResizeBound: () => void;
+  private handleVisibilityChangeBound: () => void;
   private handleContextLostBound: (e: Event) => void;
   private handleContextRestoredBound: () => void;
   private handleKeyDownBound: (e: KeyboardEvent) => void;
@@ -349,14 +364,16 @@ export class BroncoSceneEngine {
       0,
     );
 
-    // Pre-warm shaders & configure post-processing Bloom on hardware WebGL
+    // Pre-warm shaders & configure half-resolution post-processing Bloom on hardware WebGL
     if (!this.isSoftwareGl) {
       this.composer = new EffectComposer(this.renderer);
       this.composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       this.composer.setSize(width, height);
       const renderPass = new RenderPass(this.scene, this.camera);
+      const bloomW = Math.max(1, Math.floor(width * 0.5));
+      const bloomH = Math.max(1, Math.floor(height * 0.5));
       this.bloomPass = new UnrealBloomPass(
-        new THREE.Vector2(width, height),
+        new THREE.Vector2(bloomW, bloomH),
         0.18,
         0.36,
         1.28,
@@ -365,18 +382,30 @@ export class BroncoSceneEngine {
       this.composer.addPass(renderPass);
       this.composer.addPass(this.bloomPass);
       this.composer.addPass(this.outputPass);
+      // EffectComposer.addPass() resizes passes to full viewport; enforce half-res (~75% less fill-rate)
+      this.bloomPass.setSize(bloomW, bloomH);
 
       this.renderer.compile(this.scene, this.camera);
     }
 
-    // Bind resize, driving keyboard & context recovery listeners
+    // Bind resize, visibility, driving keyboard & context recovery listeners
     this.handleResizeBound = this.handleResize.bind(this);
+    this.handleVisibilityChangeBound = () => {
+      if (this.disposed) return;
+      if (document.hidden) {
+        this.clearDrivingKeys();
+        this.stopLoop();
+      } else {
+        this.lastTimestamp = performance.now();
+        this.startLoop();
+      }
+    };
     this.handleContextLostBound = (e: Event) => {
       e.preventDefault();
       this.stopLoop();
     };
     this.handleContextRestoredBound = () => {
-      if (!this.disposed) {
+      if (!this.disposed && !document.hidden) {
         this.lastTimestamp = performance.now();
         this.startLoop();
       }
@@ -386,6 +415,7 @@ export class BroncoSceneEngine {
     this.handleWindowBlurBound = this.clearDrivingKeys.bind(this);
 
     window.addEventListener('resize', this.handleResizeBound);
+    document.addEventListener('visibilitychange', this.handleVisibilityChangeBound);
     window.addEventListener('keydown', this.handleKeyDownBound);
     window.addEventListener('keyup', this.handleKeyUpBound);
     window.addEventListener('blur', this.handleWindowBlurBound);
@@ -495,6 +525,9 @@ export class BroncoSceneEngine {
       this.controls.enabled = true;
       this.controls.minDistance = preset === 'wheel' ? 1.4 : 4.2;
       this.cameraTransitionActive = true;
+    }
+    if (preset !== 'aerial' && preset !== 'wheel') {
+      this.dashDirty = true;
     }
     this.emitSnapshot();
   }
@@ -721,6 +754,12 @@ export class BroncoSceneEngine {
     if (this.composer) {
       this.composer.setSize(width, height);
     }
+    if (this.bloomPass) {
+      this.bloomPass.setSize(
+        Math.max(1, Math.floor(width * 0.5)),
+        Math.max(1, Math.floor(height * 0.5)),
+      );
+    }
   }
 
   private sampleHeightAtLocal(localX: number, localZ: number, centerX: number): number {
@@ -817,7 +856,11 @@ export class BroncoSceneEngine {
     const nightFactor = THREE.MathUtils.smoothstep(-sunElevation, 0.02, 0.34);
     const horizonBell = Math.exp(-Math.pow((sunElevation - 0.03) / 0.25, 2));
     const sunsetFactor = THREE.MathUtils.clamp(horizonBell * (1 - nightFactor * 0.72), 0, 1);
-    return { sunElevation, sunAzimuthCos, nightFactor, sunsetFactor };
+    _timeFactors.sunElevation = sunElevation;
+    _timeFactors.sunAzimuthCos = sunAzimuthCos;
+    _timeFactors.nightFactor = nightFactor;
+    _timeFactors.sunsetFactor = sunsetFactor;
+    return _timeFactors;
   }
 
   private updateSunDirection(
@@ -942,10 +985,9 @@ export class BroncoSceneEngine {
       this.camera.updateProjectionMatrix();
     }
 
-    // Ensure world matrices of Bronco & sprung cabin are fresh before computing camera mount
-    this.bronco.root.updateMatrixWorld(true);
-
     if (this.cameraPreset === 'cockpit') {
+      // Only Cockpit POV needs fresh sprung cabin matrixWorld before computing camera mount
+      this.bronco.bodyGroup.updateWorldMatrix(true, false);
       _targetCamPos.copy(COCKPIT_EYE_LOCAL).applyMatrix4(this.bronco.bodyGroup.matrixWorld);
       _targetLookAt.copy(COCKPIT_LOOK_LOCAL).applyMatrix4(this.bronco.bodyGroup.matrixWorld);
 
@@ -1263,19 +1305,40 @@ export class BroncoSceneEngine {
       this.waveDirection,
     );
 
-    // 6. Update live 12" Cabin Infotainment Screen at ~15 Hz
-    this.dashUpdateTimer += simDt;
-    if (this.dashUpdateTimer >= 1 / 15) {
-      this.dashUpdateTimer = 0;
-      this.textures.updateDashScreen(
-        this.travelZ,
-        this.manualOffsetX,
-        this.pitchDeg,
-        this.rollDeg,
-        this.biomeProgress,
-        goat.shortLabel,
-        this.speedKmh,
-      );
+    // 6. Smartly throttled live 12" Cabin Infotainment Screen redraws by camera visibility & value delta
+    if (this.cameraPreset !== 'aerial' && this.cameraPreset !== 'wheel') {
+      const dashInterval = this.cameraPreset === 'cockpit' ? 1 / 15 : 0.25;
+      this.dashUpdateTimer += dt;
+      if (this.dashDirty || this.dashUpdateTimer >= dashInterval) {
+        this.dashUpdateTimer = 0;
+        this.dashDirty = false;
+        const dashChanged =
+          Math.abs(this.travelZ - this.lastDashTravelZ) > 0.02 ||
+          Math.abs(this.manualOffsetX - this.lastDashOffset) > 0.01 ||
+          this.pitchDeg !== this.lastDashPitch ||
+          this.rollDeg !== this.lastDashRoll ||
+          Math.abs(this.biomeProgress - this.lastDashBiome) > 0.005 ||
+          goat.shortLabel !== this.lastDashGoat ||
+          this.speedKmh !== this.lastDashSpeed;
+        if (dashChanged) {
+          this.lastDashTravelZ = this.travelZ;
+          this.lastDashOffset = this.manualOffsetX;
+          this.lastDashPitch = this.pitchDeg;
+          this.lastDashRoll = this.rollDeg;
+          this.lastDashBiome = this.biomeProgress;
+          this.lastDashGoat = goat.shortLabel;
+          this.lastDashSpeed = this.speedKmh;
+          this.textures.updateDashScreen(
+            this.travelZ,
+            this.manualOffsetX,
+            this.pitchDeg,
+            this.rollDeg,
+            this.biomeProgress,
+            goat.shortLabel,
+            this.speedKmh,
+          );
+        }
+      }
     }
 
     // 7. Throttled HUD Telemetry updates (~10 Hz when values change)
@@ -1401,8 +1464,10 @@ export class BroncoSceneEngine {
   }
 
   private startLoop(): void {
+    this.stopLoop();
+    if (this.disposed || document.hidden) return;
     const tick = () => {
-      if (this.disposed) return;
+      if (this.disposed || document.hidden) return;
       const now = performance.now();
       const rawDt = (now - this.lastTimestamp) / 1000;
       this.lastTimestamp = now;
@@ -1424,6 +1489,7 @@ export class BroncoSceneEngine {
   private stopLoop(): void {
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
+    this.frameId = 0;
   }
 
   public dispose(): void {
@@ -1431,6 +1497,7 @@ export class BroncoSceneEngine {
     this.stopLoop();
 
     window.removeEventListener('resize', this.handleResizeBound);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChangeBound);
     window.removeEventListener('keydown', this.handleKeyDownBound);
     window.removeEventListener('keyup', this.handleKeyUpBound);
     window.removeEventListener('blur', this.handleWindowBlurBound);

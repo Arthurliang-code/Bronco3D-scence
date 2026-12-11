@@ -45,56 +45,125 @@ function seededRand(seed: number): () => number {
 export function createProceduralTextures(maxAnisotropy: number): ProceduralTexturePack {
   const aniso = Math.max(1, Math.min(maxAnisotropy, 16));
 
-  // 1. Desert rippled sand albedo + bump (512x512 seamless)
+  // 1. Desert rippled sand albedo + bump (512x512 seamless) via direct ImageData writes
   const [dcCanvas, dcCtx] = makeCanvas(512, 512);
   const [dbCanvas, dbCtx] = makeCanvas(512, 512);
   {
     const rand = seededRand(1042);
-    dcCtx.fillStyle = '#cc8e56';
-    dcCtx.fillRect(0, 0, 512, 512);
-    dbCtx.fillStyle = '#808080';
-    dbCtx.fillRect(0, 0, 512, 512);
+    const dcImg = dcCtx.createImageData(512, 512);
+    const dbImg = dbCtx.createImageData(512, 512);
+    const dcData = dcImg.data;
+    const dbData = dbImg.data;
+
+    // Precompute X-axis periodic lookup terms once (256 pairs instead of 131,072 trig evals)
+    const twoPiOver512 = (Math.PI * 2) / 512;
+    const sinNx2 = new Float32Array(256);
+    const cosNx3 = new Float32Array(256);
+    const nx6 = new Float32Array(256);
+    for (let xi = 0; xi < 256; xi++) {
+      const nx = (xi * 2) * twoPiOver512;
+      sinNx2[xi] = Math.sin(nx * 2) * 1.4;
+      cosNx3[xi] = Math.cos(nx * 3) * 0.8;
+      nx6[xi] = nx * 6;
+    }
 
     // Wind-carved sand ripples (periodic in Y and X for seamless tiling)
     for (let y = 0; y < 512; y++) {
-      const ny = (y / 512) * Math.PI * 2;
-      for (let x = 0; x < 512; x += 2) {
-        const nx = (x / 512) * Math.PI * 2;
+      const ny = y * twoPiOver512;
+      const ny14 = ny * 14;
+      const ny28 = ny * 28;
+      const ny4 = ny * 4;
+      let idx = y * 512 * 4;
+
+      for (let xi = 0; xi < 256; xi++) {
         const ripple =
-          Math.sin(ny * 14 + Math.sin(nx * 2) * 1.4) * 0.55 +
-          Math.sin(ny * 28 - Math.cos(nx * 3) * 0.8) * 0.25 +
-          Math.sin(nx * 6 + ny * 4) * 0.2;
+          Math.sin(ny14 + sinNx2[xi]) * 0.55 +
+          Math.sin(ny28 - cosNx3[xi]) * 0.25 +
+          Math.sin(nx6[xi] + ny4) * 0.2;
         const grain = (rand() - 0.5) * 0.18;
         const v = ripple * 0.5 + 0.5 + grain;
 
-        const r = Math.min(255, Math.max(0, Math.round(184 + v * 46)));
-        const g = Math.min(255, Math.max(0, Math.round(122 + v * 38)));
-        const b = Math.min(255, Math.max(0, Math.round(74 + v * 26)));
-        dcCtx.fillStyle = `rgb(${r},${g},${b})`;
-        dcCtx.fillRect(x, y, 2, 1);
+        // Uint8ClampedArray clamps to [0, 255] automatically
+        const r = Math.round(184 + v * 46);
+        const g = Math.round(122 + v * 38);
+        const b = Math.round(74 + v * 26);
+        const bump = Math.round(80 + v * 125);
 
-        const bump = Math.min(255, Math.max(0, Math.round(80 + v * 125)));
-        dbCtx.fillStyle = `rgb(${bump},${bump},${bump})`;
-        dbCtx.fillRect(x, y, 2, 1);
+        // Write 2x1 horizontal pixel pair (matches original fillRect(x, y, 2, 1))
+        dcData[idx] = r;
+        dcData[idx + 1] = g;
+        dcData[idx + 2] = b;
+        dcData[idx + 3] = 255;
+        dcData[idx + 4] = r;
+        dcData[idx + 5] = g;
+        dcData[idx + 6] = b;
+        dcData[idx + 7] = 255;
+
+        dbData[idx] = bump;
+        dbData[idx + 1] = bump;
+        dbData[idx + 2] = bump;
+        dbData[idx + 3] = 255;
+        dbData[idx + 4] = bump;
+        dbData[idx + 5] = bump;
+        dbData[idx + 6] = bump;
+        dbData[idx + 7] = 255;
+
+        idx += 8;
       }
     }
 
-    // Fine mineral pebbles
-    for (let i = 0; i < 650; i++) {
-      const px = rand() * 512;
-      const py = rand() * 512;
-      const pr = 0.8 + rand() * 2.2;
-      const warm = rand() > 0.4;
-      dcCtx.fillStyle = warm ? 'rgba(148, 86, 48, 0.42)' : 'rgba(232, 198, 152, 0.35)';
-      dcCtx.beginPath();
-      dcCtx.arc(px, py, pr, 0, Math.PI * 2);
-      dcCtx.fill();
+    dcCtx.putImageData(dcImg, 0, 0);
+    dbCtx.putImageData(dbImg, 0, 0);
 
-      dbCtx.fillStyle = 'rgba(235, 235, 235, 0.5)';
-      dbCtx.beginPath();
-      dbCtx.arc(px, py, pr, 0, Math.PI * 2);
-      dbCtx.fill();
+    // Fine mineral pebbles (batched into 3 single fill calls instead of 1,300)
+    const pebbleCount = 650;
+    const pebbleCoords = new Float32Array(pebbleCount * 3);
+    const pebbleWarm = new Uint8Array(pebbleCount);
+    for (let i = 0; i < pebbleCount; i++) {
+      const i3 = i * 3;
+      pebbleCoords[i3] = rand() * 512;
+      pebbleCoords[i3 + 1] = rand() * 512;
+      pebbleCoords[i3 + 2] = 0.8 + rand() * 2.2;
+      pebbleWarm[i] = rand() > 0.4 ? 1 : 0;
     }
+
+    dcCtx.fillStyle = 'rgba(148, 86, 48, 0.42)';
+    dcCtx.beginPath();
+    for (let i = 0; i < pebbleCount; i++) {
+      if (pebbleWarm[i] === 0) continue;
+      const i3 = i * 3;
+      const px = pebbleCoords[i3];
+      const py = pebbleCoords[i3 + 1];
+      const pr = pebbleCoords[i3 + 2];
+      dcCtx.moveTo(px + pr, py);
+      dcCtx.arc(px, py, pr, 0, Math.PI * 2);
+    }
+    dcCtx.fill();
+
+    dcCtx.fillStyle = 'rgba(232, 198, 152, 0.35)';
+    dcCtx.beginPath();
+    for (let i = 0; i < pebbleCount; i++) {
+      if (pebbleWarm[i] === 1) continue;
+      const i3 = i * 3;
+      const px = pebbleCoords[i3];
+      const py = pebbleCoords[i3 + 1];
+      const pr = pebbleCoords[i3 + 2];
+      dcCtx.moveTo(px + pr, py);
+      dcCtx.arc(px, py, pr, 0, Math.PI * 2);
+    }
+    dcCtx.fill();
+
+    dbCtx.fillStyle = 'rgba(235, 235, 235, 0.5)';
+    dbCtx.beginPath();
+    for (let i = 0; i < pebbleCount; i++) {
+      const i3 = i * 3;
+      const px = pebbleCoords[i3];
+      const py = pebbleCoords[i3 + 1];
+      const pr = pebbleCoords[i3 + 2];
+      dbCtx.moveTo(px + pr, py);
+      dbCtx.arc(px, py, pr, 0, Math.PI * 2);
+    }
+    dbCtx.fill();
   }
 
   const desertColor = new THREE.CanvasTexture(dcCanvas);
@@ -116,59 +185,88 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     fbCtx.fillStyle = '#767676';
     fbCtx.fillRect(0, 0, 512, 512);
 
+    // Pre-rendered radial gradient stamps eliminate 570+ per-patch gradient allocations
+    const makeRadialStamp = (inner: string, outer: string): HTMLCanvasElement => {
+      const [sc, sctx] = makeCanvas(64, 64);
+      const g = sctx.createRadialGradient(32, 32, 2, 32, 32, 32);
+      g.addColorStop(0, inner);
+      g.addColorStop(1, outer);
+      sctx.fillStyle = g;
+      sctx.fillRect(0, 0, 64, 64);
+      return sc;
+    };
+    const soilColorStamp = makeRadialStamp('rgba(72, 54, 38, 0.45)', 'rgba(72, 54, 38, 0)');
+    const mossBumpStamp = makeRadialStamp('rgba(170,170,170,0.35)', 'rgba(128,128,128,0)');
+    const soilBumpStamp = makeRadialStamp('rgba(95,95,95,0.35)', 'rgba(128,128,128,0)');
+
     // Moss & rich soil patches
     for (let i = 0; i < 420; i++) {
       const x = rand() * 512;
       const y = rand() * 512;
       const rad = 14 + rand() * 44;
+      const dia = rad * 2;
       const isMoss = rand() > 0.36;
-      const grad = fcCtx.createRadialGradient(x, y, 2, x, y, rad);
       if (isMoss) {
         const gVal = 78 + Math.floor(rand() * 38);
+        const grad = fcCtx.createRadialGradient(x, y, 2, x, y, rad);
         grad.addColorStop(0, `rgba(${46 + Math.floor(rand() * 18)}, ${gVal}, ${40 + Math.floor(rand() * 16)}, 0.42)`);
         grad.addColorStop(1, 'rgba(46, 80, 42, 0)');
+        fcCtx.fillStyle = grad;
+        fcCtx.fillRect(x - rad, y - rad, dia, dia);
       } else {
-        grad.addColorStop(0, 'rgba(72, 54, 38, 0.45)');
-        grad.addColorStop(1, 'rgba(72, 54, 38, 0)');
+        fcCtx.drawImage(soilColorStamp, x - rad, y - rad, dia, dia);
       }
-      fcCtx.fillStyle = grad;
-      fcCtx.beginPath();
-      fcCtx.arc(x, y, rad, 0, Math.PI * 2);
-      fcCtx.fill();
 
-      const bGrad = fbCtx.createRadialGradient(x, y, 2, x, y, rad);
-      const bVal = isMoss ? 170 : 95;
-      bGrad.addColorStop(0, `rgba(${bVal},${bVal},${bVal},0.35)`);
-      bGrad.addColorStop(1, 'rgba(128,128,128,0)');
-      fbCtx.fillStyle = bGrad;
-      fbCtx.beginPath();
-      fbCtx.arc(x, y, rad, 0, Math.PI * 2);
-      fbCtx.fill();
+      fbCtx.drawImage(isMoss ? mossBumpStamp : soilBumpStamp, x - rad, y - rad, dia, dia);
     }
 
-    // Scattered pine needles & clover flecks
-    for (let i = 0; i < 1600; i++) {
+    // Scattered pine needles & clover flecks (batched into 3 stroke calls instead of 3,200)
+    const needleCount = 1600;
+    const needleSegs = new Float32Array(needleCount * 4);
+    const needleBrown = new Uint8Array(needleCount);
+    for (let i = 0; i < needleCount; i++) {
       const x = rand() * 512;
       const y = rand() * 512;
       const len = 4 + rand() * 10;
       const ang = rand() * Math.PI * 2;
-      const isBrown = rand() > 0.55;
-      fcCtx.strokeStyle = isBrown
-        ? 'rgba(105, 76, 46, 0.48)'
-        : 'rgba(92, 134, 68, 0.42)';
-      fcCtx.lineWidth = 1.2;
-      fcCtx.beginPath();
-      fcCtx.moveTo(x, y);
-      fcCtx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
-      fcCtx.stroke();
-
-      fbCtx.strokeStyle = 'rgba(215, 215, 215, 0.35)';
-      fbCtx.lineWidth = 1.1;
-      fbCtx.beginPath();
-      fbCtx.moveTo(x, y);
-      fbCtx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
-      fbCtx.stroke();
+      const i4 = i * 4;
+      needleSegs[i4] = x;
+      needleSegs[i4 + 1] = y;
+      needleSegs[i4 + 2] = x + Math.cos(ang) * len;
+      needleSegs[i4 + 3] = y + Math.sin(ang) * len;
+      needleBrown[i] = rand() > 0.55 ? 1 : 0;
     }
+
+    fcCtx.lineWidth = 1.2;
+    fcCtx.strokeStyle = 'rgba(105, 76, 46, 0.48)';
+    fcCtx.beginPath();
+    for (let i = 0; i < needleCount; i++) {
+      if (needleBrown[i] === 0) continue;
+      const i4 = i * 4;
+      fcCtx.moveTo(needleSegs[i4], needleSegs[i4 + 1]);
+      fcCtx.lineTo(needleSegs[i4 + 2], needleSegs[i4 + 3]);
+    }
+    fcCtx.stroke();
+
+    fcCtx.strokeStyle = 'rgba(92, 134, 68, 0.42)';
+    fcCtx.beginPath();
+    for (let i = 0; i < needleCount; i++) {
+      if (needleBrown[i] === 1) continue;
+      const i4 = i * 4;
+      fcCtx.moveTo(needleSegs[i4], needleSegs[i4 + 1]);
+      fcCtx.lineTo(needleSegs[i4 + 2], needleSegs[i4 + 3]);
+    }
+    fcCtx.stroke();
+
+    fbCtx.strokeStyle = 'rgba(215, 215, 215, 0.35)';
+    fbCtx.lineWidth = 1.1;
+    fbCtx.beginPath();
+    for (let i = 0; i < needleCount; i++) {
+      const i4 = i * 4;
+      fbCtx.moveTo(needleSegs[i4], needleSegs[i4 + 1]);
+      fbCtx.lineTo(needleSegs[i4 + 2], needleSegs[i4 + 3]);
+    }
+    fbCtx.stroke();
   }
 
   const forestColor = new THREE.CanvasTexture(fcCanvas);
@@ -284,13 +382,18 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     gbCtx.fillStyle = '#141619';
     gbCtx.fillRect(0, 0, 512, 128);
 
-    // Sculpted perforated dark metallic grille cells with top-edge highlight
+    // Sculpted perforated dark metallic grille cells with top-edge highlight (2 batched style passes)
+    gbCtx.fillStyle = '#25292e';
     for (let gy = 8; gy < 120; gy += 12) {
+      const ox = ((gy / 12) % 2) * 8;
       for (let gx = 6; gx < 506; gx += 16) {
-        const ox = ((gy / 12) % 2) * 8;
-        gbCtx.fillStyle = '#25292e';
         gbCtx.fillRect(gx + ox, gy, 11, 8);
-        gbCtx.fillStyle = '#090a0c';
+      }
+    }
+    gbCtx.fillStyle = '#090a0c';
+    for (let gy = 8; gy < 120; gy += 12) {
+      const ox = ((gy / 12) % 2) * 8;
+      for (let gx = 6; gx < 506; gx += 16) {
         gbCtx.fillRect(gx + ox + 1, gy + 1, 9, 6);
       }
     }
@@ -367,18 +470,16 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     dsCtx.strokeStyle =
       biomeProgress < 0.5 ? 'rgba(218, 162, 98, 0.10)' : 'rgba(110, 206, 162, 0.11)';
     dsCtx.lineWidth = 1;
+    dsCtx.beginPath();
     for (let gx = mapX + 24; gx < mapX + mapW; gx += gridStepPx) {
-      dsCtx.beginPath();
       dsCtx.moveTo(gx, mapY);
       dsCtx.lineTo(gx, mapY + mapH);
-      dsCtx.stroke();
     }
     for (let gy = mapY - gridStepPx + scrollOffsetPx; gy < mapY + mapH + gridStepPx; gy += gridStepPx) {
-      dsCtx.beginPath();
       dsCtx.moveTo(mapX, gy);
       dsCtx.lineTo(mapX + mapW, gy);
-      dsCtx.stroke();
     }
+    dsCtx.stroke();
 
     // Scrolling topographic contour bands anchored to worldZ
     const contourColor =
@@ -390,9 +491,9 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     const baseWz = -travelZ;
     const baseTrailX = getTrailCenterX(baseWz);
 
+    dsCtx.beginPath();
     for (let band = -2; band <= 2; band++) {
       if (band === 0) continue;
-      dsCtx.beginPath();
       for (let sy = mapY - 6; sy <= mapY + mapH + 6; sy += 10) {
         const dzMeters = (sy - vehicleScreenY) / pxPerMeter;
         const wzSample = baseWz + dzMeters;
@@ -404,8 +505,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
         if (sy === mapY - 6) dsCtx.moveTo(sx, sy);
         else dsCtx.lineTo(sx, sy);
       }
-      dsCtx.stroke();
     }
+    dsCtx.stroke();
 
     // Curving overland trail centerline (plotted relative to Bronco current X)
     dsCtx.strokeStyle = 'rgba(244, 162, 68, 0.24)';
@@ -536,16 +637,16 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     dsCtx.lineTo(rad * 1.4, pitchPx);
     dsCtx.stroke();
 
-    // Pitch ladder ticks
+    // Pitch ladder ticks (batched into single stroke)
     dsCtx.strokeStyle = 'rgba(248, 227, 184, 0.45)';
     dsCtx.lineWidth = 1.2;
+    dsCtx.beginPath();
     for (const tick of [-20, -10, 10, 20]) {
       const ty = pitchPx + tick * 1.3;
-      dsCtx.beginPath();
       dsCtx.moveTo(-14, ty);
       dsCtx.lineTo(14, ty);
-      dsCtx.stroke();
     }
+    dsCtx.stroke();
     dsCtx.restore();
 
     // Inclinometer bezel & fixed center vehicle crosshair
