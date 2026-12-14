@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { getLocalBiomeFactor, getTerrainHeight, getTrailCenterX } from './terrain';
+import {
+  getLocalBiomeFactor,
+  getLocalBiomeWeights,
+  getTerrainHeight,
+  getTrailCenterX,
+} from './terrain';
 
 const SPAN_Z = 144;
 const HALF_SPAN_Z = SPAN_Z * 0.5;
@@ -11,6 +16,23 @@ const _quat = new THREE.Quaternion();
 const _scale = new THREE.Vector3();
 const _euler = new THREE.Euler();
 const _mat4 = new THREE.Matrix4();
+const _localWeights = new THREE.Vector3(1, 0, 0);
+
+// Frost-dusted alpine blue-spruce target RGB (linear-ish tint applied to instanceColor in Snow)
+const _ALPINE_FROST_R = 0.42;
+const _ALPINE_FROST_G = 0.54;
+const _ALPINE_FROST_B = 0.62;
+
+export type PropColliderKind = 'rock' | 'tree' | 'cactus' | 'mesa' | 'brush';
+
+export interface PropCollider {
+  x: number;
+  z: number;
+  radius: number;
+  kind: PropColliderKind;
+}
+
+type BiomePresenceMode = 'desert' | 'forest' | 'snow' | 'forestOrSnow';
 
 interface PropSlot {
   side: number; // -1 left, +1 right
@@ -19,6 +41,15 @@ interface PropSlot {
   scaleBase: number;
   rotY: number;
   swayPhase: number;
+}
+
+interface LayerColliderSlice {
+  kind: PropColliderKind;
+  radiusFactor: number;
+  xs: Float32Array;
+  zs: Float32Array;
+  rs: Float32Array;
+  count: number;
 }
 
 function seededRand(seed: number): () => number {
@@ -169,11 +200,15 @@ function buildAgaveGeometry(): THREE.BufferGeometry {
 }
 
 /**
- * Composite Evergreen Pine Tree — split into Trunk Geometry & 4-Tiered Foliage Crown Geometry
- * so bark (warm dark brown, roughness 0.92) and pine boughs (rich cedar/spruce, roughness 0.82)
- * have authentic distinct materials! Both pivoted at bottom-center (Y = 0).
+ * Composite Evergreen Pine Tree — split into Trunk Geometry, 4-Tiered Foliage Crown Geometry,
+ * and Sculpted Alpine Snow-Cap Mantle Geometry so bark, pine boughs, and winter snow caps
+ * each have authentic distinct PBR materials. All pivoted at bottom-center (Y = 0).
  */
-function buildPineGeometries(): { trunkGeo: THREE.BufferGeometry; foliageGeo: THREE.BufferGeometry } {
+function buildPineGeometries(): {
+  trunkGeo: THREE.BufferGeometry;
+  foliageGeo: THREE.BufferGeometry;
+  snowCapGeo: THREE.BufferGeometry;
+} {
   // Trunk with flared base roots
   const trunkParts: THREE.BufferGeometry[] = [];
   const mainTrunk = new THREE.CylinderGeometry(0.14, 0.34, 4.6, 8, 1);
@@ -187,8 +222,9 @@ function buildPineGeometries(): { trunkGeo: THREE.BufferGeometry; foliageGeo: TH
   const trunkGeo = mergeGeometries(trunkParts, false);
   for (const p of trunkParts) p.dispose();
 
-  // 4-tiered sculpted overlapping pine bough cones
+  // 4-tiered sculpted overlapping pine bough cones + matching perched snow-cap mantles
   const foliageParts: THREE.BufferGeometry[] = [];
+  const snowCapParts: THREE.BufferGeometry[] = [];
   const tiers: [number, number, number, number][] = [
     // [radius, height, yCenter, rotOffset]
     [2.35, 3.0, 3.3, 0.0],
@@ -201,12 +237,24 @@ function buildPineGeometries(): { trunkGeo: THREE.BufferGeometry; foliageGeo: TH
     tier.rotateY(rot);
     tier.translate(0, yc, 0);
     foliageParts.push(prepForMerge(tier));
+
+    // Upper snow blanket resting cleanly atop each bough tier without z-fighting
+    const capH = h * 0.56;
+    const capRad = rad * 0.62;
+    const capY = yc + h * 0.25 + 0.05;
+    const cap = new THREE.ConeGeometry(capRad, capH, 8, 1);
+    cap.rotateY(rot + 0.14);
+    cap.translate(0, capY, 0);
+    snowCapParts.push(prepForMerge(cap));
   }
 
   const foliageGeo = mergeGeometries(foliageParts, false);
   for (const p of foliageParts) p.dispose();
 
-  return { trunkGeo, foliageGeo };
+  const snowCapGeo = mergeGeometries(snowCapParts, false);
+  for (const p of snowCapParts) p.dispose();
+
+  return { trunkGeo, foliageGeo, snowCapGeo };
 }
 
 /**
@@ -258,6 +306,35 @@ function buildRockClusterGeometry(): THREE.BufferGeometry {
   return merged;
 }
 
+/**
+ * Wind-sculpted Alpine Snowdrift / Powder Bank (3 overlapping low crescent mounds)
+ * Pivoted at bottom-center (Y = 0).
+ */
+function buildSnowdriftGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+
+  const mainBank = new THREE.IcosahedronGeometry(1.15, 1);
+  mainBank.scale(1.48, 0.42, 0.88);
+  mainBank.translate(0, 0.24, 0);
+  parts.push(prepForMerge(mainBank));
+
+  const tailBank = new THREE.IcosahedronGeometry(0.82, 1);
+  tailBank.scale(1.35, 0.34, 0.75);
+  tailBank.rotateY(0.32);
+  tailBank.translate(0.98, 0.16, 0.28);
+  parts.push(prepForMerge(tailBank));
+
+  const crestBank = new THREE.IcosahedronGeometry(0.68, 1);
+  crestBank.scale(1.22, 0.36, 0.72);
+  crestBank.rotateY(-0.28);
+  crestBank.translate(-0.76, 0.18, -0.22);
+  parts.push(prepForMerge(crestBank));
+
+  const merged = mergeGeometries(parts, false);
+  for (const p of parts) p.dispose();
+  return merged;
+}
+
 function generateSlots(
   count: number,
   seed: number,
@@ -286,6 +363,21 @@ function generateSlots(
   return slots;
 }
 
+function createColliderSlice(
+  capacity: number,
+  kind: PropColliderKind,
+  radiusFactor: number,
+): LayerColliderSlice {
+  return {
+    kind,
+    radiusFactor,
+    xs: new Float32Array(capacity),
+    zs: new Float32Array(capacity),
+    rs: new Float32Array(capacity),
+    count: 0,
+  };
+}
+
 export interface BiomePropsSystem {
   group: THREE.Group;
   update: (
@@ -295,7 +387,17 @@ export interface BiomePropsSystem {
     waveRadius: number,
     waveDirection: number,
     time: number,
+    fromBiome?: THREE.Vector3,
+    toBiome?: THREE.Vector3,
+    waveProgress?: number,
   ) => void;
+  /** Zero-alloc spatial query returning active wrapped obstacles near (localX, localZ). */
+  queryNearbyColliders: (
+    localX: number,
+    localZ: number,
+    maxRadius: number,
+    out: PropCollider[],
+  ) => number;
   dispose: () => void;
 }
 
@@ -311,11 +413,26 @@ export function createBiomePropsSystem(): BiomePropsSystem {
   const saguaroGeo = buildSaguaroGeometry();
   const mesaGeo = buildSandstoneMesaGeometry();
   const agaveGeo = buildAgaveGeometry();
-  const { trunkGeo: pineTrunkGeo, foliageGeo: pineFoliageGeo } = buildPineGeometries();
+  const {
+    trunkGeo: pineTrunkGeo,
+    foliageGeo: pineFoliageGeo,
+    snowCapGeo: pineSnowCapGeo,
+  } = buildPineGeometries();
   const fernGeo = buildFernGeometry();
   const rockGeo = buildRockClusterGeometry();
+  const snowdriftGeo = buildSnowdriftGeometry();
 
-  geometries.push(saguaroGeo, mesaGeo, agaveGeo, pineTrunkGeo, pineFoliageGeo, fernGeo, rockGeo);
+  geometries.push(
+    saguaroGeo,
+    mesaGeo,
+    agaveGeo,
+    pineTrunkGeo,
+    pineFoliageGeo,
+    pineSnowCapGeo,
+    fernGeo,
+    rockGeo,
+    snowdriftGeo,
+  );
 
   // --- Materials (PBR with distinct roughness and color palettes) ---
   const saguaroMat = new THREE.MeshStandardMaterial({
@@ -357,6 +474,13 @@ export function createBiomePropsSystem(): BiomePropsSystem {
     flatShading: true,
   });
 
+  const pineSnowCapMat = new THREE.MeshStandardMaterial({
+    color: 0xf0f7ff,
+    roughness: 0.72,
+    metalness: 0.02,
+    flatShading: true,
+  });
+
   const fernMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     roughness: 0.72,
@@ -370,6 +494,19 @@ export function createBiomePropsSystem(): BiomePropsSystem {
     flatShading: true,
   });
 
+  const glacialRockMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.64,
+    metalness: 0.08,
+    flatShading: true,
+  });
+
+  const snowdriftMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.78,
+    metalness: 0.02,
+  });
+
   materials.push(
     saguaroMat,
     mesaMat,
@@ -377,8 +514,11 @@ export function createBiomePropsSystem(): BiomePropsSystem {
     desertRockMat,
     pineTrunkMat,
     pineFoliageMat,
+    pineSnowCapMat,
     fernMat,
     forestRockMat,
+    glacialRockMat,
+    snowdriftMat,
   );
 
   // --- InstancedMeshes & Slots ---
@@ -390,6 +530,32 @@ export function createBiomePropsSystem(): BiomePropsSystem {
   const pineSlots = generateSlots(88, 631, 6.4, 44, 0.82, 1.48);
   const fernSlots = generateSlots(72, 743, 4.2, 24, 0.78, 1.4);
   const forestRockSlots = generateSlots(34, 857, 5.4, 28, 0.7, 1.55);
+
+  const glacialRockSlots = generateSlots(34, 967, 5.2, 30, 0.72, 1.65);
+  const snowdriftSlots = generateSlots(42, 1087, 4.5, 28, 0.78, 1.55);
+
+  // Pre-allocated zero-GC collider slices (one per prop family)
+  const saguaroColliders = createColliderSlice(saguaroSlots.length, 'cactus', 0.56);
+  const mesaColliders = createColliderSlice(mesaSlots.length, 'mesa', 4.1);
+  const agaveColliders = createColliderSlice(agaveSlots.length, 'brush', 0.85);
+  const desertRockColliders = createColliderSlice(desertRockSlots.length, 'rock', 1.15);
+  const pineColliders = createColliderSlice(pineSlots.length, 'tree', 0.66);
+  const fernColliders = createColliderSlice(fernSlots.length, 'brush', 0.85);
+  const forestRockColliders = createColliderSlice(forestRockSlots.length, 'rock', 1.12);
+  const glacialRockColliders = createColliderSlice(glacialRockSlots.length, 'rock', 1.16);
+  const snowdriftColliders = createColliderSlice(snowdriftSlots.length, 'brush', 1.32);
+
+  const allColliderSlices: LayerColliderSlice[] = [
+    saguaroColliders,
+    mesaColliders,
+    agaveColliders,
+    desertRockColliders,
+    pineColliders,
+    fernColliders,
+    forestRockColliders,
+    glacialRockColliders,
+    snowdriftColliders,
+  ];
 
   interface ColoredInstanced {
     mesh: THREE.InstancedMesh;
@@ -438,7 +604,7 @@ export function createBiomePropsSystem(): BiomePropsSystem {
     return { mesh: im, slotColors };
   };
 
-  // Shadow-frustum radius around Bronco (sun shadow camera is ±14m; 22m keeps long sunset shadows seamless)
+  // Shadow-frustum radius around vehicle (sun shadow camera is ±14m; 22m keeps long sunset shadows seamless)
   const SHADOW_FRUSTUM_HALF = 22;
 
   const saguaroColors = buildSlotColors(
@@ -475,7 +641,7 @@ export function createBiomePropsSystem(): BiomePropsSystem {
     false,
     buildSlotColors(agaveSlots.length, [0x678861, 0x7b9869, 0x5d7a58, 0x899a62], 1003),
   );
-  // Small ground rocks stay shadow-receivers only (skipping 70+ small boulders from shadow pass)
+  // Small ground rocks stay shadow-receivers only (skipping small boulders from shadow pass)
   const desertRockLayer = makeInstanced(
     rockGeo,
     desertRockMat,
@@ -493,6 +659,16 @@ export function createBiomePropsSystem(): BiomePropsSystem {
   pineTrunkMesh.visible = false;
   group.add(pineTrunkMesh);
   instancedMeshes.push(pineTrunkMesh);
+
+  // Alpine pine snow caps (compacted to count = 0 outside Snow biome)
+  const pineSnowCapMesh = new THREE.InstancedMesh(pineSnowCapGeo, pineSnowCapMat, pineSlots.length);
+  pineSnowCapMesh.castShadow = false;
+  pineSnowCapMesh.receiveShadow = true;
+  pineSnowCapMesh.frustumCulled = false;
+  pineSnowCapMesh.count = 0;
+  pineSnowCapMesh.visible = false;
+  group.add(pineSnowCapMesh);
+  instancedMeshes.push(pineSnowCapMesh);
 
   const pineFoliageColors = buildSlotColors(
     pineSlots.length,
@@ -529,6 +705,22 @@ export function createBiomePropsSystem(): BiomePropsSystem {
     buildSlotColors(forestRockSlots.length, [0x56635b, 0x4c5851, 0x646f65, 0x465249], 1007),
   );
 
+  // Snow-biome Glacial Boulders & Sculpted Snowdrifts
+  const glacialRockLayer = makeInstanced(
+    rockGeo,
+    glacialRockMat,
+    glacialRockSlots.length,
+    false,
+    buildSlotColors(glacialRockSlots.length, [0x8fa4b8, 0xa2b6c8, 0x7b8fa3, 0xc2d4e2], 1008),
+  );
+  const snowdriftLayer = makeInstanced(
+    snowdriftGeo,
+    snowdriftMat,
+    snowdriftSlots.length,
+    false,
+    buildSlotColors(snowdriftSlots.length, [0xeaf4fc, 0xdfeef9, 0xf4faff, 0xd4e6f5], 1009),
+  );
+
   function wrapLocalZ(baseZ: number, travelZ: number): number {
     // Seamless wrap into [-HALF_SPAN_Z, +HALF_SPAN_Z)
     const shifted = (((baseZ + travelZ) % SPAN_Z) + SPAN_Z) % SPAN_Z;
@@ -551,7 +743,7 @@ export function createBiomePropsSystem(): BiomePropsSystem {
     pop: number,
   ): void {
     if (!hasSway) {
-      // Fast direct yaw-only transform for static mesas & boulders (no Euler/Quaternion overhead)
+      // Fast direct yaw-only transform for static mesas, boulders & snowdrifts (no Euler/Quaternion overhead)
       const cy = Math.cos(yaw);
       const sy = Math.sin(yaw);
       arr[o] = cy * finalScale;
@@ -582,20 +774,59 @@ export function createBiomePropsSystem(): BiomePropsSystem {
     }
   }
 
+  function evalLocalWeights(
+    localX: number,
+    localZ: number,
+    broncoX: number,
+    biomeProgress: number,
+    waveRadius: number,
+    waveDirection: number,
+    fromBiome?: THREE.Vector3,
+    toBiome?: THREE.Vector3,
+    waveProgress?: number,
+  ): THREE.Vector3 {
+    if (fromBiome && toBiome) {
+      return getLocalBiomeWeights(
+        localX,
+        localZ,
+        broncoX,
+        fromBiome,
+        toBiome,
+        waveProgress ?? biomeProgress,
+        waveRadius,
+        _localWeights,
+      );
+    }
+    const f = getLocalBiomeFactor(
+      localX,
+      localZ,
+      broncoX,
+      biomeProgress,
+      waveRadius,
+      waveDirection,
+    );
+    return _localWeights.set(1 - f, f, 0);
+  }
+
   function updateLayer(
     layer: ColoredInstanced,
     slots: PropSlot[],
+    colliderSlice: LayerColliderSlice,
     travelZ: number,
     broncoX: number,
     biomeProgress: number,
     waveRadius: number,
     waveDirection: number,
-    isForestProp: boolean,
+    presenceMode: BiomePresenceMode,
     time: number,
     windSwayAmp: number,
     sinkOffset: number,
+    fromBiome?: THREE.Vector3,
+    toBiome?: THREE.Vector3,
+    waveProgress?: number,
     farLayer?: ColoredInstanced,
     coupledMesh?: THREE.InstancedMesh,
+    snowCapMesh?: THREE.InstancedMesh,
   ) {
     const primaryMesh = layer.mesh;
     const primaryArr = primaryMesh.instanceMatrix.array as Float32Array;
@@ -608,15 +839,23 @@ export function createBiomePropsSystem(): BiomePropsSystem {
       ? (farMesh.instanceColor.array as Float32Array)
       : null;
     const coupledArr = coupledMesh ? (coupledMesh.instanceMatrix.array as Float32Array) : null;
+    const snowCapArr = snowCapMesh ? (snowCapMesh.instanceMatrix.array as Float32Array) : null;
     const slotColors = layer.slotColors;
 
-    const twistDir = isForestProp ? -0.45 : 0.45;
+    const twistDir = presenceMode === 'desert' ? 0.45 : -0.45;
     const hasSway = windSwayAmp > 0;
     const timeFreq = time * 1.45;
 
     let primaryCount = 0;
     let farCount = 0;
     let coupledCount = 0;
+    let snowCapCount = 0;
+    let colCount = 0;
+
+    const colXs = colliderSlice.xs;
+    const colZs = colliderSlice.zs;
+    const colRs = colliderSlice.rs;
+    const radiusFactor = colliderSlice.radiusFactor;
 
     for (let i = 0; i < slots.length; i++) {
       const s = slots[i];
@@ -625,21 +864,35 @@ export function createBiomePropsSystem(): BiomePropsSystem {
       const trailX = getTrailCenterX(wz);
       const localX = trailX + s.side * s.trailOffset;
 
-      const localMorph = getLocalBiomeFactor(
+      const w = evalLocalWeights(
         localX,
         localZ,
         broncoX,
         biomeProgress,
         waveRadius,
         waveDirection,
+        fromBiome,
+        toBiome,
+        waveProgress,
       );
-      const rawPresence = isForestProp ? localMorph : 1 - localMorph;
+
+      let rawPresence: number;
+      if (presenceMode === 'desert') {
+        rawPresence = w.x;
+      } else if (presenceMode === 'forest') {
+        rawPresence = w.y;
+      } else if (presenceMode === 'snow') {
+        rawPresence = w.z;
+      } else {
+        rawPresence = Math.min(1, w.y + w.z);
+      }
+
       const pop = springEmerge(rawPresence);
 
       // Compact out hidden instances instead of submitting degenerate zero-scale matrices
       if (pop <= 0.002) continue;
 
-      const groundY = getTerrainHeight(localX, localZ, travelZ, localMorph);
+      const groundY = getTerrainHeight(localX, localZ, travelZ, w.y, w);
       const clampedPop = pop < 1 ? pop : 1;
       const invPop = 1 - clampedPop;
       // Graceful rise from earth as the biome wave passes over this prop
@@ -650,17 +903,36 @@ export function createBiomePropsSystem(): BiomePropsSystem {
       const yScale = finalScale * (0.85 + 0.15 * clampedPop);
       const posY = groundY - 0.14 + emergeLift;
 
+      // Record active collider when prop is meaningfully emerged
+      if (pop > 0.18) {
+        colXs[colCount] = localX;
+        colZs[colCount] = localZ;
+        colRs[colCount] = finalScale * radiusFactor;
+        colCount++;
+      }
+
+      // Snow-dusted alpine pine color frost tint when pine sits inside snow weight
+      const snowRatio =
+        presenceMode === 'forestOrSnow' && rawPresence > 0.001
+          ? Math.min(1, w.z / rawPresence)
+          : 0;
+      const frostMix = snowRatio * 0.56;
+
       const isNearShadow =
         !farArr ||
         (Math.abs(localX - broncoX) <= SHADOW_FRUSTUM_HALF &&
           Math.abs(localZ) <= SHADOW_FRUSTUM_HALF);
 
       const ci = i * 3;
+      let srcArr: Float32Array;
+      let srcOffset: number;
+
       if (isNearShadow) {
-        const o = primaryCount * 16;
+        srcOffset = primaryCount * 16;
+        srcArr = primaryArr;
         writeTransform(
           primaryArr,
-          o,
+          srcOffset,
           localX,
           posY,
           localZ,
@@ -675,21 +947,25 @@ export function createBiomePropsSystem(): BiomePropsSystem {
         );
         if (primaryCol) {
           const dstC = primaryCount * 3;
-          primaryCol[dstC] = slotColors[ci];
-          primaryCol[dstC + 1] = slotColors[ci + 1];
-          primaryCol[dstC + 2] = slotColors[ci + 2];
-        }
-        if (coupledArr) {
-          const co = coupledCount * 16;
-          for (let k = 0; k < 16; k++) coupledArr[co + k] = primaryArr[o + k];
-          coupledCount++;
+          if (frostMix > 0.004) {
+            primaryCol[dstC] = slotColors[ci] + (_ALPINE_FROST_R - slotColors[ci]) * frostMix;
+            primaryCol[dstC + 1] =
+              slotColors[ci + 1] + (_ALPINE_FROST_G - slotColors[ci + 1]) * frostMix;
+            primaryCol[dstC + 2] =
+              slotColors[ci + 2] + (_ALPINE_FROST_B - slotColors[ci + 2]) * frostMix;
+          } else {
+            primaryCol[dstC] = slotColors[ci];
+            primaryCol[dstC + 1] = slotColors[ci + 1];
+            primaryCol[dstC + 2] = slotColors[ci + 2];
+          }
         }
         primaryCount++;
       } else {
-        const o = farCount * 16;
+        srcOffset = farCount * 16;
+        srcArr = farArr;
         writeTransform(
           farArr,
-          o,
+          srcOffset,
           localX,
           posY,
           localZ,
@@ -704,18 +980,55 @@ export function createBiomePropsSystem(): BiomePropsSystem {
         );
         if (farCol) {
           const dstC = farCount * 3;
-          farCol[dstC] = slotColors[ci];
-          farCol[dstC + 1] = slotColors[ci + 1];
-          farCol[dstC + 2] = slotColors[ci + 2];
-        }
-        if (coupledArr) {
-          const co = coupledCount * 16;
-          for (let k = 0; k < 16; k++) coupledArr[co + k] = farArr[o + k];
-          coupledCount++;
+          if (frostMix > 0.004) {
+            farCol[dstC] = slotColors[ci] + (_ALPINE_FROST_R - slotColors[ci]) * frostMix;
+            farCol[dstC + 1] =
+              slotColors[ci + 1] + (_ALPINE_FROST_G - slotColors[ci + 1]) * frostMix;
+            farCol[dstC + 2] =
+              slotColors[ci + 2] + (_ALPINE_FROST_B - slotColors[ci + 2]) * frostMix;
+          } else {
+            farCol[dstC] = slotColors[ci];
+            farCol[dstC + 1] = slotColors[ci + 1];
+            farCol[dstC + 2] = slotColors[ci + 2];
+          }
         }
         farCount++;
       }
+
+      if (coupledArr) {
+        const co = coupledCount * 16;
+        for (let k = 0; k < 16; k++) coupledArr[co + k] = srcArr[srcOffset + k];
+        coupledCount++;
+      }
+
+      // Compacted snow-cap instances on pines inside Snow biome
+      if (snowCapArr && w.z > 0.015) {
+        const capPop = springEmerge(w.z);
+        if (capPop > 0.02) {
+          const capScaleXZ = finalScale * (0.72 + 0.30 * capPop);
+          const capScaleY = yScale * (0.76 + 0.26 * capPop);
+          const so = snowCapCount * 16;
+          writeTransform(
+            snowCapArr,
+            so,
+            localX,
+            posY,
+            localZ,
+            yaw,
+            capScaleXZ,
+            capScaleY,
+            hasSway,
+            timeFreq,
+            s.swayPhase,
+            windSwayAmp,
+            pop,
+          );
+          snowCapCount++;
+        }
+      }
     }
+
+    colliderSlice.count = colCount;
 
     primaryMesh.count = primaryCount;
     primaryMesh.visible = primaryCount > 0;
@@ -740,6 +1053,14 @@ export function createBiomePropsSystem(): BiomePropsSystem {
         coupledMesh.instanceMatrix.needsUpdate = true;
       }
     }
+
+    if (snowCapMesh) {
+      snowCapMesh.count = snowCapCount;
+      snowCapMesh.visible = snowCapCount > 0;
+      if (snowCapCount > 0) {
+        snowCapMesh.instanceMatrix.needsUpdate = true;
+      }
+    }
   }
 
   let prevTravelZ = Number.NaN;
@@ -747,9 +1068,14 @@ export function createBiomePropsSystem(): BiomePropsSystem {
   let prevBiomeProgress = Number.NaN;
   let prevWaveRadius = Number.NaN;
   let prevWaveDirection = 0;
+  let prevWaveProgress = Number.NaN;
+  const prevFromBiome = new THREE.Vector3(-1, -1, -1);
+  const prevToBiome = new THREE.Vector3(-1, -1, -1);
   let prevTime = Number.NaN;
   let prevDesertVisible = false;
   let prevForestVisible = false;
+  let prevPineVisible = false;
+  let prevSnowVisible = false;
 
   return {
     group,
@@ -760,9 +1086,35 @@ export function createBiomePropsSystem(): BiomePropsSystem {
       waveRadius: number,
       waveDirection: number,
       time: number,
+      fromBiome?: THREE.Vector3,
+      toBiome?: THREE.Vector3,
+      waveProgress?: number,
     ) => {
-      const desertVisible = biomeProgress < 0.9995;
-      const forestVisible = biomeProgress > 0.0005;
+      let desertVisible: boolean;
+      let forestVisible: boolean;
+      let snowVisible: boolean;
+
+      if (fromBiome && toBiome) {
+        const wp = waveProgress ?? biomeProgress;
+        if (wp <= 0.0005) {
+          desertVisible = fromBiome.x > 0.0005;
+          forestVisible = fromBiome.y > 0.0005;
+          snowVisible = fromBiome.z > 0.0005;
+        } else if (wp >= 0.9995) {
+          desertVisible = toBiome.x > 0.0005;
+          forestVisible = toBiome.y > 0.0005;
+          snowVisible = toBiome.z > 0.0005;
+        } else {
+          desertVisible = fromBiome.x > 0.0005 || toBiome.x > 0.0005;
+          forestVisible = fromBiome.y > 0.0005 || toBiome.y > 0.0005;
+          snowVisible = fromBiome.z > 0.0005 || toBiome.z > 0.0005;
+        }
+      } else {
+        desertVisible = biomeProgress < 0.9995;
+        forestVisible = biomeProgress > 0.0005;
+        snowVisible = false;
+      }
+      const pineVisible = forestVisible || snowVisible;
 
       if (!desertVisible) {
         saguaroShadow.mesh.visible = false;
@@ -775,20 +1127,55 @@ export function createBiomePropsSystem(): BiomePropsSystem {
         agaveLayer.mesh.count = 0;
         desertRockLayer.mesh.visible = false;
         desertRockLayer.mesh.count = 0;
+        saguaroColliders.count = 0;
+        mesaColliders.count = 0;
+        agaveColliders.count = 0;
+        desertRockColliders.count = 0;
       }
 
-      if (!forestVisible) {
+      if (!pineVisible) {
         pineTrunkMesh.visible = false;
         pineTrunkMesh.count = 0;
         pineFoliageShadow.mesh.visible = false;
         pineFoliageShadow.mesh.count = 0;
         pineFoliageFar.mesh.visible = false;
         pineFoliageFar.mesh.count = 0;
+        pineSnowCapMesh.visible = false;
+        pineSnowCapMesh.count = 0;
+        pineColliders.count = 0;
+      } else if (!snowVisible) {
+        pineSnowCapMesh.visible = false;
+        pineSnowCapMesh.count = 0;
+      }
+
+      if (!forestVisible) {
         fernLayer.mesh.visible = false;
         fernLayer.mesh.count = 0;
         forestRockLayer.mesh.visible = false;
         forestRockLayer.mesh.count = 0;
+        fernColliders.count = 0;
+        forestRockColliders.count = 0;
       }
+
+      if (!snowVisible) {
+        glacialRockLayer.mesh.visible = false;
+        glacialRockLayer.mesh.count = 0;
+        snowdriftLayer.mesh.visible = false;
+        snowdriftLayer.mesh.count = 0;
+        glacialRockColliders.count = 0;
+        snowdriftColliders.count = 0;
+      }
+
+      const wpVal = waveProgress ?? biomeProgress;
+      const weightsChanged = fromBiome && toBiome
+        ? Math.abs(fromBiome.x - prevFromBiome.x) > 1e-5 ||
+          Math.abs(fromBiome.y - prevFromBiome.y) > 1e-5 ||
+          Math.abs(fromBiome.z - prevFromBiome.z) > 1e-5 ||
+          Math.abs(toBiome.x - prevToBiome.x) > 1e-5 ||
+          Math.abs(toBiome.y - prevToBiome.y) > 1e-5 ||
+          Math.abs(toBiome.z - prevToBiome.z) > 1e-5 ||
+          Math.abs(wpVal - prevWaveProgress) > 1e-5
+        : prevFromBiome.x >= 0;
 
       const spatialChanged =
         Number.isNaN(prevTravelZ) ||
@@ -796,117 +1183,195 @@ export function createBiomePropsSystem(): BiomePropsSystem {
         Math.abs(broncoX - prevBroncoX) > 1e-5 ||
         Math.abs(biomeProgress - prevBiomeProgress) > 1e-5 ||
         Math.abs(waveRadius - prevWaveRadius) > 1e-4 ||
-        waveDirection !== prevWaveDirection;
+        waveDirection !== prevWaveDirection ||
+        weightsChanged;
       const timeChanged = Number.isNaN(prevTime) || Math.abs(time - prevTime) > 1e-6;
 
-      // Desert layers (skipped completely in pure forest; static layers skipped when stationary)
+      // Desert layers (skipped completely outside Desert; static layers skipped when stationary)
       if (desertVisible) {
         const forceDesert = !prevDesertVisible;
         if (forceDesert || spatialChanged || timeChanged) {
           updateLayer(
             saguaroShadow,
             saguaroSlots,
+            saguaroColliders,
             travelZ,
             broncoX,
             biomeProgress,
             waveRadius,
             waveDirection,
-            false,
+            'desert',
             time,
             0.006,
             1.8,
+            fromBiome,
+            toBiome,
+            waveProgress,
             saguaroFar,
           );
           updateLayer(
             agaveLayer,
             agaveSlots,
+            agaveColliders,
             travelZ,
             broncoX,
             biomeProgress,
             waveRadius,
             waveDirection,
-            false,
+            'desert',
             time,
             0.025,
             0.55,
+            fromBiome,
+            toBiome,
+            waveProgress,
           );
         }
         if (forceDesert || spatialChanged) {
           updateLayer(
             mesaLayer,
             mesaSlots,
+            mesaColliders,
             travelZ,
             broncoX,
             biomeProgress,
             waveRadius,
             waveDirection,
-            false,
+            'desert',
             time,
             0,
             4.2,
+            fromBiome,
+            toBiome,
+            waveProgress,
           );
           updateLayer(
             desertRockLayer,
             desertRockSlots,
+            desertRockColliders,
             travelZ,
             broncoX,
             biomeProgress,
             waveRadius,
             waveDirection,
-            false,
+            'desert',
             time,
             0,
             0.95,
+            fromBiome,
+            toBiome,
+            waveProgress,
           );
         }
       }
 
-      // Forest layers (skipped completely in pure desert; static rocks skipped when stationary)
+      // Evergreen Pine layers (shared by Forest + Snow; frost tint + snow caps activate in Snow)
+      if (pineVisible) {
+        const forcePine = !prevPineVisible || snowVisible !== prevSnowVisible;
+        if (forcePine || spatialChanged || timeChanged) {
+          updateLayer(
+            pineFoliageShadow,
+            pineSlots,
+            pineColliders,
+            travelZ,
+            broncoX,
+            biomeProgress,
+            waveRadius,
+            waveDirection,
+            'forestOrSnow',
+            time,
+            0.022,
+            2.8,
+            fromBiome,
+            toBiome,
+            waveProgress,
+            pineFoliageFar,
+            pineTrunkMesh,
+            snowVisible ? pineSnowCapMesh : undefined,
+          );
+        }
+      }
+
+      // Forest-only undergrowth & mossy rocks
       if (forestVisible) {
         const forceForest = !prevForestVisible;
         if (forceForest || spatialChanged || timeChanged) {
           updateLayer(
-            pineFoliageShadow,
-            pineSlots,
-            travelZ,
-            broncoX,
-            biomeProgress,
-            waveRadius,
-            waveDirection,
-            true,
-            time,
-            0.022,
-            2.8,
-            pineFoliageFar,
-            pineTrunkMesh,
-          );
-          updateLayer(
             fernLayer,
             fernSlots,
+            fernColliders,
             travelZ,
             broncoX,
             biomeProgress,
             waveRadius,
             waveDirection,
-            true,
+            'forest',
             time,
             0.045,
             0.45,
+            fromBiome,
+            toBiome,
+            waveProgress,
           );
         }
         if (forceForest || spatialChanged) {
           updateLayer(
             forestRockLayer,
             forestRockSlots,
+            forestRockColliders,
             travelZ,
             broncoX,
             biomeProgress,
             waveRadius,
             waveDirection,
-            true,
+            'forest',
             time,
             0,
             0.9,
+            fromBiome,
+            toBiome,
+            waveProgress,
+          );
+        }
+      }
+
+      // Snow-only glacial boulders & wind-carved snowdrifts
+      if (snowVisible) {
+        const forceSnow = !prevSnowVisible;
+        if (forceSnow || spatialChanged) {
+          updateLayer(
+            glacialRockLayer,
+            glacialRockSlots,
+            glacialRockColliders,
+            travelZ,
+            broncoX,
+            biomeProgress,
+            waveRadius,
+            waveDirection,
+            'snow',
+            time,
+            0,
+            0.92,
+            fromBiome,
+            toBiome,
+            waveProgress,
+          );
+          updateLayer(
+            snowdriftLayer,
+            snowdriftSlots,
+            snowdriftColliders,
+            travelZ,
+            broncoX,
+            biomeProgress,
+            waveRadius,
+            waveDirection,
+            'snow',
+            time,
+            0,
+            0.52,
+            fromBiome,
+            toBiome,
+            waveProgress,
           );
         }
       }
@@ -916,9 +1381,58 @@ export function createBiomePropsSystem(): BiomePropsSystem {
       prevBiomeProgress = biomeProgress;
       prevWaveRadius = waveRadius;
       prevWaveDirection = waveDirection;
+      prevWaveProgress = wpVal;
+      if (fromBiome && toBiome) {
+        prevFromBiome.copy(fromBiome);
+        prevToBiome.copy(toBiome);
+      } else {
+        prevFromBiome.set(-1, -1, -1);
+        prevToBiome.set(-1, -1, -1);
+      }
       prevTime = time;
       prevDesertVisible = desertVisible;
       prevForestVisible = forestVisible;
+      prevPineVisible = pineVisible;
+      prevSnowVisible = snowVisible;
+    },
+    queryNearbyColliders: (
+      localX: number,
+      localZ: number,
+      maxRadius: number,
+      out: PropCollider[],
+    ): number => {
+      let written = 0;
+      for (let s = 0; s < allColliderSlices.length; s++) {
+        const slice = allColliderSlices[s];
+        const count = slice.count;
+        if (count === 0) continue;
+        const xs = slice.xs;
+        const zs = slice.zs;
+        const rs = slice.rs;
+        const kind = slice.kind;
+
+        for (let i = 0; i < count; i++) {
+          const cx = xs[i];
+          const cz = zs[i];
+          const cr = rs[i];
+          const reach = maxRadius + cr;
+          const dx = cx - localX;
+          const dz = cz - localZ;
+          if (dx * dx + dz * dz <= reach * reach) {
+            if (written < out.length) {
+              const slot = out[written];
+              slot.x = cx;
+              slot.z = cz;
+              slot.radius = cr;
+              slot.kind = kind;
+            } else {
+              out.push({ x: cx, z: cz, radius: cr, kind });
+            }
+            written++;
+          }
+        }
+      }
+      return written;
     },
     dispose: () => {
       for (const im of instancedMeshes) im.dispose();

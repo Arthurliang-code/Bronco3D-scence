@@ -1,15 +1,22 @@
-import { GOAT_MODE_MAP, type GoatModeId } from '../types/scene';
+import {
+  GOAT_MODE_MAP,
+  type BiomeTarget,
+  type GoatModeId,
+} from '../types/scene';
+import type { PropColliderKind } from './biomeProps';
+import type { VehicleRigId } from './vehicleRig';
 
 export class OverlandAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private sharedNoiseBuffer: AudioBuffer | null = null;
 
   // Ambient wind
   private windSrc: AudioBufferSourceNode | null = null;
   private windFilter: BiquadFilterNode | null = null;
   private windGain: GainNode | null = null;
 
-  // Bronco twin-turbo V6 engine oscillators & harmonics
+  // Vehicle engine oscillators & harmonics
   private engineOsc: OscillatorNode | null = null;
   private engineSub: OscillatorNode | null = null;
   private engineHarm: OscillatorNode | null = null;
@@ -28,7 +35,14 @@ export class OverlandAudioEngine {
   private enabled = false;
   private paused = false;
   private ambientInitialized = false;
+  private vehicleProfile: VehicleRigId = 'bronco';
   private lastHornTime = 0;
+  private lastSolidCollisionTime = 0;
+  private lastBrushCollisionTime = 0;
+
+  public setVehicleProfile(id: VehicleRigId): void {
+    this.vehicleProfile = id;
+  }
 
   public setEnabled(on: boolean): void {
     this.enabled = on;
@@ -74,13 +88,8 @@ export class OverlandAudioEngine {
     this.masterGain = master;
   }
 
-  private ensureAmbientLoops(): void {
-    if (this.ambientInitialized || !this.ctx || !this.masterGain) return;
-    this.ambientInitialized = true;
-    const ctx = this.ctx;
-    const master = this.masterGain;
-
-    // 1. Procedural pink-ish noise buffer shared by ambient wind & road tire rumble
+  private ensureNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    if (this.sharedNoiseBuffer) return this.sharedNoiseBuffer;
     const bufferLen = ctx.sampleRate * 3;
     const noiseBuffer = ctx.createBuffer(1, bufferLen, ctx.sampleRate);
     const data = noiseBuffer.getChannelData(0);
@@ -94,6 +103,18 @@ export class OverlandAudioEngine {
       b2 = 0.95 * b2 + white * 0.048;
       data[i] = (b0 + b1 + b2 + white * 0.02) * 0.5;
     }
+    this.sharedNoiseBuffer = noiseBuffer;
+    return noiseBuffer;
+  }
+
+  private ensureAmbientLoops(): void {
+    if (this.ambientInitialized || !this.ctx || !this.masterGain) return;
+    this.ambientInitialized = true;
+    const ctx = this.ctx;
+    const master = this.masterGain;
+
+    // 1. Procedural pink-ish noise buffer shared by ambient wind, tire rumble & collision scrape
+    const noiseBuffer = this.ensureNoiseBuffer(ctx);
 
     // Wind channel
     const windSrc = ctx.createBufferSource();
@@ -116,7 +137,7 @@ export class OverlandAudioEngine {
     windSrc.start();
     this.windSrc = windSrc;
 
-    // 2. Road surface tire / sand / mud / drift slide noise channel
+    // 2. Road surface tire / sand / mud / snow / drift slide noise channel
     const tireSrc = ctx.createBufferSource();
     tireSrc.buffer = noiseBuffer;
     tireSrc.loop = true;
@@ -137,7 +158,7 @@ export class OverlandAudioEngine {
     tireSrc.start();
     this.tireSrc = tireSrc;
 
-    // 3. Bronco V6 engine synth (fundamental + sub torque + throaty 5th harmonic)
+    // 3. Vehicle engine synth (fundamental + sub torque + throaty 5th harmonic)
     const engGain = ctx.createGain();
     engGain.gain.value = 0.06;
 
@@ -225,23 +246,30 @@ export class OverlandAudioEngine {
     goatMode: GoatModeId,
     driftIntensity: number,
     campDeploy: number,
+    snowFactor = 0,
   ): void {
     if (!this.enabled || !this.ctx) return;
     const t = this.ctx.currentTime;
     const goat = GOAT_MODE_MAP[goatMode];
     const absSpeed = Math.abs(speed);
     const speedNorm = Math.min(1.2, absSpeed / Math.max(1, goat.maxManualSpeed));
+    const snow = Math.max(0, Math.min(1, snowFactor));
 
-    // Desert wind is drier & mid-band (310Hz); forest breeze is airier (630Hz)
+    // Desert wind is drier & mid-band (310Hz); forest breeze is airier (630Hz); alpine snow wind is crisp (780Hz)
     if (this.windFilter) {
-      const targetFreq = 310 + biomeProgress * 320 + absSpeed * 9;
+      const baseWindHz = (310 + biomeProgress * 320) * (1 - snow) + 780 * snow;
+      const targetFreq = baseWindHz + absSpeed * 9;
       this.windFilter.frequency.setTargetAtTime(targetFreq, t, 0.2);
     }
     if (this.windGain) {
-      this.windGain.gain.setTargetAtTime(0.16 + Math.min(0.14, absSpeed * 0.009), t, 0.25);
+      this.windGain.gain.setTargetAtTime(
+        0.16 + snow * 0.04 + Math.min(0.14, absSpeed * 0.009),
+        t,
+        0.25,
+      );
     }
 
-    // V6 engine pitch, lowpass throatiness & camp idle shut-off
+    // Engine pitch, lowpass throatiness & camp idle shut-off (tuned per Bronco V6 vs Dadao 2.3T)
     if (
       this.engineOsc &&
       this.engineSub &&
@@ -249,14 +277,18 @@ export class OverlandAudioEngine {
       this.engineFilter &&
       this.engineGain
     ) {
-      const baseIdleHz = 42 * (goatMode === 'rock' ? 0.86 : 1.0);
-      const revHz = baseIdleHz + (absSpeed * 3.8 + speedNorm * 24) * goat.enginePitchScale;
+      const profilePitch = this.vehicleProfile === 'dadao' ? 0.91 : 1.0;
+      const baseIdleHz = 42 * profilePitch * (goatMode === 'rock' ? 0.86 : 1.0);
+      const revHz =
+        baseIdleHz + (absSpeed * 3.8 + speedNorm * 24) * goat.enginePitchScale * profilePitch;
       this.engineOsc.frequency.setTargetAtTime(revHz, t, 0.12);
       this.engineSub.frequency.setTargetAtTime(revHz * 0.5, t, 0.12);
       this.engineHarm.frequency.setTargetAtTime(revHz * 1.5, t, 0.12);
 
+      const profileFilter = this.vehicleProfile === 'dadao' ? 0.92 : 1.0;
       const cutoff =
-        goat.engineFilterHz + speedNorm * (goatMode === 'baja' ? 240 : 120) + driftIntensity * 90;
+        (goat.engineFilterHz + speedNorm * (goatMode === 'baja' ? 240 : 120) + driftIntensity * 90) *
+        profileFilter;
       this.engineFilter.frequency.setTargetAtTime(cutoff, t, 0.14);
 
       const campSilence = campDeploy > 0.25 && absSpeed < 0.2 ? Math.max(0, 1 - campDeploy * 1.4) : 1;
@@ -266,12 +298,11 @@ export class OverlandAudioEngine {
       this.engineGain.gain.setTargetAtTime(targetEngGain, t, 0.18);
     }
 
-    // Road surface tire noise (desert gravel/sand vs forest damp loam + Shift drift slide)
+    // Road surface tire noise (desert gravel vs forest loam vs packed snow crunch + drift slide)
     if (this.tireFilter && this.tireGain) {
+      const nonSnowFreq = goatMode === 'mud' ? 420 : 740 - biomeProgress * 220;
       const surfaceFreq =
-        (goatMode === 'mud' ? 420 : 740 - biomeProgress * 220) +
-        absSpeed * 22 +
-        driftIntensity * 460;
+        nonSnowFreq * (1 - snow) + 920 * snow + absSpeed * 22 + driftIntensity * 460;
       this.tireFilter.frequency.setTargetAtTime(surfaceFreq, t, 0.12);
       const tireLevel =
         absSpeed > 0.2
@@ -288,9 +319,164 @@ export class OverlandAudioEngine {
   }
 
   /**
-   * Authentic dual-tone North American Ford truck horn (400 Hz + 500 Hz harmonic brass blast).
+   * Procedural obstacle impact & brush rustle synthesis.
+   * Strictly respects audio enabled, paused, and Web Audio gesture-unlock state.
    */
-  public triggerHorn(): void {
+  public triggerCollision(kind: PropColliderKind, intensity: number): void {
+    if (!this.enabled || this.paused || !this.ctx || !this.masterGain) return;
+    if (this.ctx.state !== 'running') return;
+
+    const nowMs = performance.now();
+    const isBrush = kind === 'brush';
+    if (isBrush) {
+      if (nowMs - this.lastBrushCollisionTime < 160) return;
+      this.lastBrushCollisionTime = nowMs;
+    } else {
+      if (nowMs - this.lastSolidCollisionTime < 110) return;
+      this.lastSolidCollisionTime = nowMs;
+    }
+
+    const ctx = this.ctx;
+    const master = this.masterGain;
+    const t = ctx.currentTime;
+    const mag = Math.max(0.15, Math.min(1.5, intensity));
+    const noiseBuf = this.ensureNoiseBuffer(ctx);
+
+    if (isBrush) {
+      // Soft foliage / powder snowdrift rustle swish (zero chassis thud)
+      const src = ctx.createBufferSource();
+      src.buffer = noiseBuf;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.Q.setValueAtTime(0.85, t);
+      filter.frequency.setValueAtTime(1450, t);
+      filter.frequency.exponentialRampToValueAtTime(2400, t + 0.07);
+      filter.frequency.exponentialRampToValueAtTime(880, t + 0.24);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(0.28 * mag, t + 0.035);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.25);
+
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(master);
+
+      src.onended = () => {
+        try {
+          src.disconnect();
+          filter.disconnect();
+          gain.disconnect();
+        } catch {
+          // Ignore teardown race
+        }
+      };
+
+      const startOffset = Math.random() * Math.max(0.1, noiseBuf.duration - 0.4);
+      src.start(t, startOffset, 0.27);
+      return;
+    }
+
+    // Solid obstacle contact: low chassis impact thud + material-specific crunch/scrape layer
+    const thudOsc = ctx.createOscillator();
+    const thudGain = ctx.createGain();
+
+    const noiseSrc = ctx.createBufferSource();
+    noiseSrc.buffer = noiseBuf;
+    const noiseFilter = ctx.createBiquadFilter();
+    noiseFilter.type = 'bandpass';
+    const noiseGain = ctx.createGain();
+
+    let thudStartHz = 112;
+    let thudEndHz = 36;
+    let thudDur = 0.2;
+    let noiseFreqStart = 900;
+    let noiseFreqEnd = 340;
+    let noiseQ = 1.1;
+    let noiseDur = 0.22;
+
+    if (kind === 'rock' || kind === 'mesa') {
+      thudOsc.type = 'triangle';
+      thudStartHz = kind === 'mesa' ? 96 : 114;
+      thudEndHz = 34;
+      thudDur = 0.22;
+      noiseFreqStart = 960;
+      noiseFreqEnd = 320;
+      noiseQ = 1.25;
+      noiseDur = 0.24;
+    } else if (kind === 'tree') {
+      thudOsc.type = 'sine';
+      thudStartHz = 98;
+      thudEndHz = 42;
+      thudDur = 0.18;
+      noiseFreqStart = 1350;
+      noiseFreqEnd = 520;
+      noiseQ = 0.9;
+      noiseDur = 0.26;
+    } else {
+      // cactus
+      thudOsc.type = 'triangle';
+      thudStartHz = 128;
+      thudEndHz = 50;
+      thudDur = 0.16;
+      noiseFreqStart = 1720;
+      noiseFreqEnd = 740;
+      noiseQ = 1.05;
+      noiseDur = 0.2;
+    }
+
+    thudOsc.frequency.setValueAtTime(thudStartHz, t);
+    thudOsc.frequency.exponentialRampToValueAtTime(thudEndHz, t + thudDur);
+
+    thudGain.gain.setValueAtTime(0.0001, t);
+    thudGain.gain.linearRampToValueAtTime(0.65 * mag, t + 0.012);
+    thudGain.gain.exponentialRampToValueAtTime(0.0001, t + thudDur + 0.02);
+
+    noiseFilter.frequency.setValueAtTime(noiseFreqStart, t);
+    noiseFilter.frequency.exponentialRampToValueAtTime(noiseFreqEnd, t + noiseDur);
+    noiseFilter.Q.setValueAtTime(noiseQ, t);
+
+    noiseGain.gain.setValueAtTime(0.0001, t);
+    noiseGain.gain.linearRampToValueAtTime(0.42 * mag, t + 0.015);
+    noiseGain.gain.exponentialRampToValueAtTime(0.0001, t + noiseDur);
+
+    thudOsc.connect(thudGain);
+    thudGain.connect(master);
+
+    noiseSrc.connect(noiseFilter);
+    noiseFilter.connect(noiseGain);
+    noiseGain.connect(master);
+
+    thudOsc.onended = () => {
+      try {
+        thudOsc.disconnect();
+        thudGain.disconnect();
+      } catch {
+        // Ignore teardown race
+      }
+    };
+    noiseSrc.onended = () => {
+      try {
+        noiseSrc.disconnect();
+        noiseFilter.disconnect();
+        noiseGain.disconnect();
+      } catch {
+        // Ignore teardown race
+      }
+    };
+
+    thudOsc.start(t);
+    thudOsc.stop(t + thudDur + 0.03);
+    const startOffset = Math.random() * Math.max(0.1, noiseBuf.duration - 0.5);
+    noiseSrc.start(t, startOffset, noiseDur + 0.02);
+  }
+
+  /**
+   * Vehicle-tuned dual-tone horn:
+   * - Ford Bronco: classic North American dual-note truck horn (398 Hz + 498 Hz).
+   * - JMC Dadao: deeper authoritative off-road pickup dual-tone horn (330 Hz + 415 Hz).
+   */
+  public triggerHorn(vehicleId?: VehicleRigId): void {
     if (this.paused) return;
     const nowMs = performance.now();
     if (nowMs - this.lastHornTime < 180) return;
@@ -305,15 +491,18 @@ export class OverlandAudioEngine {
 
     const ctx = this.ctx;
     const t = ctx.currentTime;
+    const profile = vehicleId ?? this.vehicleProfile;
+    const isDadao = profile === 'dadao';
 
     const hornGain = ctx.createGain();
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(1180, t);
-    filter.Q.setValueAtTime(1.15, t);
+    filter.frequency.setValueAtTime(isDadao ? 980 : 1180, t);
+    filter.Q.setValueAtTime(isDadao ? 1.28 : 1.15, t);
 
-    // Classic Ford F-Series / Bronco dual-note horns (~400 Hz + ~500 Hz)
-    const freqs = [398, 498];
+    const freqs = isDadao ? [330, 415] : [398, 498];
+    const sustainEnd = isDadao ? 0.32 : 0.28;
+    const releaseEnd = isDadao ? 0.48 : 0.42;
     const oscs: OscillatorNode[] = [];
 
     for (let i = 0; i < freqs.length; i++) {
@@ -325,9 +514,9 @@ export class OverlandAudioEngine {
     }
 
     hornGain.gain.setValueAtTime(0.0001, t);
-    hornGain.gain.linearRampToValueAtTime(0.16, t + 0.018);
-    hornGain.gain.setValueAtTime(0.15, t + 0.28);
-    hornGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.42);
+    hornGain.gain.linearRampToValueAtTime(isDadao ? 0.175 : 0.16, t + 0.018);
+    hornGain.gain.setValueAtTime(isDadao ? 0.165 : 0.15, t + sustainEnd);
+    hornGain.gain.exponentialRampToValueAtTime(0.0001, t + releaseEnd);
 
     filter.connect(hornGain);
     hornGain.connect(ctx.destination);
@@ -343,15 +532,22 @@ export class OverlandAudioEngine {
 
     for (let i = 0; i < oscs.length; i++) {
       oscs[i].start(t);
-      oscs[i].stop(t + 0.44);
+      oscs[i].stop(t + releaseEnd + 0.02);
     }
   }
 
-  public triggerTransferSweep(toForest: boolean): void {
+  public triggerTransferSweep(toForestOrTarget: boolean | BiomeTarget): void {
     if (!this.enabled || !this.ctx || !this.masterGain) return;
     const t = this.ctx.currentTime;
 
-    // Ethereal resonant harmonic shimmer sweep
+    const target: BiomeTarget =
+      typeof toForestOrTarget === 'boolean'
+        ? toForestOrTarget
+          ? 'forest'
+          : 'desert'
+        : toForestOrTarget;
+
+    // Ethereal resonant harmonic shimmer sweep tuned for Desert / Forest / Alpine Snow
     const osc = this.ctx.createOscillator();
     const osc2 = this.ctx.createOscillator();
     const filter = this.ctx.createBiquadFilter();
@@ -359,16 +555,16 @@ export class OverlandAudioEngine {
 
     osc.type = 'sine';
     osc2.type = 'triangle';
-    const startFreq = toForest ? 196 : 293.66;
-    const endFreq = toForest ? 293.66 : 196;
+    const startFreq = target === 'snow' ? 246.94 : target === 'forest' ? 196 : 293.66;
+    const endFreq = target === 'snow' ? 392.0 : target === 'forest' ? 293.66 : 196;
     osc.frequency.setValueAtTime(startFreq, t);
     osc.frequency.exponentialRampToValueAtTime(endFreq, t + 1.8);
     osc2.frequency.setValueAtTime(startFreq * 1.5, t);
     osc2.frequency.exponentialRampToValueAtTime(endFreq * 1.5, t + 1.8);
 
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(320, t);
-    filter.frequency.exponentialRampToValueAtTime(1600, t + 0.9);
+    filter.frequency.setValueAtTime(target === 'snow' ? 480 : 320, t);
+    filter.frequency.exponentialRampToValueAtTime(target === 'snow' ? 2100 : 1600, t + 0.9);
     filter.frequency.exponentialRampToValueAtTime(420, t + 2.2);
 
     gain.gain.setValueAtTime(0.0001, t);
@@ -379,6 +575,17 @@ export class OverlandAudioEngine {
     osc2.connect(filter);
     filter.connect(gain);
     gain.connect(this.masterGain);
+
+    osc2.onended = () => {
+      try {
+        osc.disconnect();
+        osc2.disconnect();
+        filter.disconnect();
+        gain.disconnect();
+      } catch {
+        // Ignore teardown race
+      }
+    };
 
     osc.start(t);
     osc2.start(t);
@@ -426,6 +633,7 @@ export class OverlandAudioEngine {
     this.campSrc = null;
     this.campfireGain = null;
     this.masterGain = null;
+    this.sharedNoiseBuffer = null;
 
     if (this.ctx) {
       void this.ctx.close();

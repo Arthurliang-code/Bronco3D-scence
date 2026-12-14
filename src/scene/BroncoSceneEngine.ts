@@ -6,25 +6,32 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import {
   BRONCO_PAINTS,
+  DADAO_PAINTS,
   GOAT_MODE_MAP,
   type BiomeTarget,
   type CameraPresetId,
   type PhotoAspect,
   type DriveMode,
   type GoatModeId,
+  type PaintFinish,
   type SceneSnapshot,
 } from '../types/scene';
 import { detectPadOrTouchDevice } from '../utils/deviceInput';
 import { createAtmosphericEffects, type AtmosphericEffectsSystem } from './atmosphere';
 import { OverlandAudioEngine } from './audio';
-import { createBiomePropsSystem, type BiomePropsSystem } from './biomeProps';
-import { createBroncoModel, type BroncoModelHandle } from './broncoModel';
+import {
+  createBiomePropsSystem,
+  type BiomePropsSystem,
+  type PropCollider,
+} from './biomeProps';
+import { createBroncoModel } from './broncoModel';
 import { createCampModeSystem, type CampModeSystem } from './campMode';
+import { createDadaoModel } from './dadaoModel';
 import { createSceneParticles, type SceneParticlesSystem } from './particles';
 import {
   createMorphTerrain,
   createSkyDome,
-  getLocalBiomeFactor,
+  getLocalBiomeWeights,
   getTerrainHeight,
   getTrailCenterX,
   getTrailSlopeX,
@@ -32,6 +39,7 @@ import {
   type SkyDomeSystem,
 } from './terrain';
 import { createProceduralTextures, type ProceduralTexturePack } from './textures';
+import type { OverlandVehicleHandle, VehicleRigId } from './vehicleRig';
 
 interface CameraPresetTransform {
   offset: THREE.Vector3;
@@ -57,39 +65,46 @@ const PRESET_TRANSFORMS: Record<Exclude<CameraPresetId, 'cockpit' | 'wheel'>, Ca
   },
 };
 
-// Local-space camera mounts for Cockpit POV (inside bodyGroup) and Wheel Cam (on bronco.root)
-const COCKPIT_EYE_LOCAL = new THREE.Vector3(-0.41, 1.66, 0.24);
-const COCKPIT_LOOK_LOCAL = new THREE.Vector3(-0.22, 1.44, -9.5);
-const WHEEL_CAM_LOCAL = new THREE.Vector3(-2.12, 0.64, -0.22);
-const WHEEL_LOOK_LOCAL = new THREE.Vector3(-0.82, 0.58, -1.42);
+// Pre-allocated local camera mount scratch vectors (adapted dynamically per active vehicle meta)
+const _cockpitEyeLocal = new THREE.Vector3(-0.41, 1.66, 0.24);
+const _cockpitLookLocal = new THREE.Vector3(-0.22, 1.44, -9.5);
+const _wheelCamLocal = new THREE.Vector3(-2.12, 0.64, -0.22);
+const _wheelLookLocal = new THREE.Vector3(-0.82, 0.58, -1.42);
 
 // Pre-allocated scratch colors & vectors for zero GC inside render loop
 const _desertSunColor = new THREE.Color(0xffe1b5);
 const _forestSunColor = new THREE.Color(0xe6f2dc);
+const _snowSunColor = new THREE.Color(0xeaf4ff);
 const _sunsetSunColor = new THREE.Color(0xff8e47);
 const _nightMoonColor = new THREE.Color(0x7096cc);
 
 const _desertSkyHemi = new THREE.Color(0x88c2eb);
 const _forestSkyHemi = new THREE.Color(0x88b0aa);
+const _snowSkyHemi = new THREE.Color(0x9ec0e6);
 const _sunsetSkyHemi = new THREE.Color(0xc46b5c);
 const _nightSkyHemi = new THREE.Color(0x1c2e4f);
 
 const _desertGroundHemi = new THREE.Color(0xc48248);
 const _forestGroundHemi = new THREE.Color(0x2c422c);
+const _snowGroundHemi = new THREE.Color(0xc2d5e8);
 const _sunsetGroundHemi = new THREE.Color(0x5a3524);
 const _nightGroundHemi = new THREE.Color(0x0d151e);
 
 const _desertFogColor = new THREE.Color(0xe2bf98);
 const _forestFogColor = new THREE.Color(0x9fb5ad);
+const _snowFogColor = new THREE.Color(0xcadce9);
 const _sunsetDesertFog = new THREE.Color(0xc97450);
 const _sunsetForestFog = new THREE.Color(0x7c5a5c);
+const _sunsetSnowFog = new THREE.Color(0x9c7b8e);
 const _nightDesertFog = new THREE.Color(0x0c1422);
 const _nightForestFog = new THREE.Color(0x0a161c);
+const _nightSnowFog = new THREE.Color(0x101d32);
 const _tmpSunsetFog = new THREE.Color();
 const _tmpNightFog = new THREE.Color();
 
 const _desertRimColor = new THREE.Color(0xffcfa0);
 const _forestRimColor = new THREE.Color(0xbce0d2);
+const _snowRimColor = new THREE.Color(0xd6ebff);
 const _sunsetRimColor = new THREE.Color(0xff8a54);
 const _nightRimColor = new THREE.Color(0x4b74a8);
 
@@ -106,12 +121,23 @@ const _rotatedLook = new THREE.Vector3();
 const _cockpitUp = new THREE.Vector3(0, 1, 0);
 const _yAxis = new THREE.Vector3(0, 1, 0);
 const _zAxis = new THREE.Vector3(0, 0, 1);
+const _sampleWeights = new THREE.Vector3(1, 0, 0);
+const _impactPos = new THREE.Vector3();
+const _shakeOffset = new THREE.Vector3();
 const _timeFactors = {
   sunElevation: 0,
   sunAzimuthCos: 0,
   nightFactor: 0,
   sunsetFactor: 0,
 };
+
+const ALL_PAINTS: PaintFinish[] = [...BRONCO_PAINTS, ...DADAO_PAINTS];
+
+function biomeTargetToVec(target: BiomeTarget, out: THREE.Vector3): THREE.Vector3 {
+  if (target === 'forest') return out.set(0, 1, 0);
+  if (target === 'snow') return out.set(0, 0, 1);
+  return out.set(1, 0, 0);
+}
 
 function detectSoftwareGl(): boolean {
   try {
@@ -215,7 +241,10 @@ export class BroncoSceneEngine {
   private textures: ProceduralTexturePack;
   private terrain: MorphTerrainSystem;
   private skyDome: SkyDomeSystem;
-  private bronco: BroncoModelHandle;
+  private broncoRig: OverlandVehicleHandle;
+  private dadaoRig: OverlandVehicleHandle;
+  private activeRig: OverlandVehicleHandle;
+  private activeVehicle: VehicleRigId = 'bronco';
   private camp: CampModeSystem;
   private biomeProps: BiomePropsSystem;
   private particles: SceneParticlesSystem;
@@ -230,6 +259,8 @@ export class BroncoSceneEngine {
   private composer: EffectComposer | null = null;
   private bloomPass: UnrealBloomPass | null = null;
   private outputPass: OutputPass | null = null;
+  private lastFrameCalls = 0;
+  private lastFrameTriangles = 0;
 
   private onSnapshot: (snap: SceneSnapshot) => void;
   private snapshotThrottleTimer = 0;
@@ -278,13 +309,33 @@ export class BroncoSceneEngine {
   // Virtual (touch joystick / pedal) driving input — zero-GC plain fields
   private virtualInput = { throttle: 0, steer: 0, drift: false };
 
-  // Biome transfer state
-  private biomeProgress = 0; // 0 = Desert, 1 = Forest
+  // 3-Biome radial transfer state (Desert / Forest / Alpine Snow)
+  private biomeProgress = 0; // Legacy 0..1 progress (0 = Desert, 1 = Forest/Snow)
   private targetBiome: BiomeTarget = 'desert';
+  private fromBiomeVec = new THREE.Vector3(1, 0, 0);
+  private toBiomeVec = new THREE.Vector3(1, 0, 0);
+  private currentBiomeVec = new THREE.Vector3(1, 0, 0);
+  private waveProgress = 1;
   private isTransferring = false;
-  private waveDirection = 1; // +1 Desert->Forest, -1 Forest->Desert
+  private waveDirection = 1; // +1 away from Desert, -1 toward Desert
   private waveRadius = -10;
   private waveIntensity = 0;
+
+  // Environment Contact Physics & Impulse Solver state (zero-GC pre-allocated buffers)
+  private colliderQueryOut: PropCollider[] = Array.from({ length: 48 }, () => ({
+    x: 0,
+    z: 0,
+    radius: 0,
+    kind: 'rock',
+  }));
+  private impactPitchShock = 0;
+  private impactRollShock = 0;
+  private impactPitchVel = 0;
+  private impactRollVel = 0;
+  private cameraTrauma = 0;
+  private lastSolidImpactTime = -10;
+  private lastBrushFxTime = -10;
+  private lastImpact: { kind: string; intensity: number; timestamp: number } | null = null;
 
   // Interactive toggles
   private isCruising = true;
@@ -292,6 +343,7 @@ export class BroncoSceneEngine {
   private weatherEnabled = true;
   private weatherMix = 1.0;
   private paintId = BRONCO_PAINTS[0].id;
+  private currentPaint: PaintFinish = BRONCO_PAINTS[0];
   private cameraPreset: CameraPresetId = 'hero';
   private audioEnabled = false;
   private cameraTransitionActive = false;
@@ -338,6 +390,7 @@ export class BroncoSceneEngine {
     this.renderer.setSize(width, height);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.info.autoReset = false;
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
@@ -406,12 +459,23 @@ export class BroncoSceneEngine {
     this.terrain = createMorphTerrain(this.textures);
     this.scene.add(this.terrain.mesh);
 
-    this.bronco = createBroncoModel(this.textures, BRONCO_PAINTS[0], this.isSoftwareGl);
-    this.bronco.setLights(this.lightsOn, 0);
-    this.scene.add(this.bronco.root);
+    this.broncoRig = createBroncoModel(this.textures, this.currentPaint, this.isSoftwareGl);
+    this.broncoRig.setLights(this.lightsOn, 0);
+    this.scene.add(this.broncoRig.root);
+
+    // Pre-build JMC Dadao rig alongside Bronco for < 1 ms zero-stall vehicle switching.
+    // Keep Dadao visible during hardware compileAsync warmup (hidden before first frame).
+    this.dadaoRig = createDadaoModel(this.currentPaint, this.textures);
+    this.dadaoRig.setLights(this.lightsOn, 0);
+    this.dadaoRig.root.visible = !this.isSoftwareGl;
+    this.scene.add(this.dadaoRig.root);
+
+    this.activeRig = this.broncoRig;
+    this.activeVehicle = 'bronco';
 
     this.camp = createCampModeSystem(this.textures);
-    this.bronco.bodyGroup.add(this.camp.vehicleGroup);
+    this.camp.setVehicleMeta(this.activeRig.meta);
+    this.activeRig.bodyGroup.add(this.camp.vehicleGroup);
     this.scene.add(this.camp.worldGroup);
 
     this.biomeProps = createBiomePropsSystem();
@@ -424,24 +488,30 @@ export class BroncoSceneEngine {
     this.scene.add(this.atmosphere.group);
 
     this.audio = new OverlandAudioEngine();
+    this.audio.setVehicleProfile(this.activeVehicle);
 
-    // Initialize Bronco position on trail & hero camera framing
+    // Initialize vehicle position on trail & hero camera framing
     this.broncoYaw = Math.atan2(getTrailSlopeX(0), 1);
     this.positionBronco(0.016, 0, 0, 0, false, false, 0);
-    _prevBroncoPos.copy(this.bronco.root.position);
+    this.dadaoRig.root.position.copy(this.activeRig.root.position);
+    this.dadaoRig.root.rotation.y = this.broncoYaw;
+    _prevBroncoPos.copy(this.activeRig.root.position);
     const heroCfg = PRESET_TRANSFORMS.hero;
-    this.camera.position.copy(this.bronco.root.position).add(heroCfg.offset);
-    this.controls.target.copy(this.bronco.root.position).add(heroCfg.lookAtOffset);
+    this.camera.position.copy(this.activeRig.root.position).add(heroCfg.offset);
+    this.controls.target.copy(this.activeRig.root.position).add(heroCfg.lookAtOffset);
     this.controls.update();
 
-    // Update props once immediately so Frame 1 is fully populated
+    // Update props once immediately so Frame 1 is fully populated (including active colliders)
     this.biomeProps.update(
       this.travelZ,
-      this.bronco.root.position.x,
+      this.activeRig.root.position.x,
       this.biomeProgress,
       this.waveRadius,
       this.waveDirection,
       0,
+      this.fromBiomeVec,
+      this.toBiomeVec,
+      this.waveProgress,
     );
 
     // Pre-warm shaders non-blockingly & configure MSAA HDR post-processing Bloom on hardware WebGL
@@ -509,6 +579,14 @@ export class BroncoSceneEngine {
       this.handleContextRestoredBound,
     );
 
+    if (
+      typeof window !== 'undefined' &&
+      (import.meta.env.DEV || window.location.search.includes('qa=1'))
+    ) {
+      (window as unknown as { __OVERLAND_ENGINE__?: BroncoSceneEngine }).__OVERLAND_ENGINE__ =
+        this;
+    }
+
     this.emitSnapshot();
     this.lastTimestamp = performance.now();
     if (!this.isSoftwareGl) {
@@ -526,12 +604,18 @@ export class BroncoSceneEngine {
   }
 
   private async warmupAndStart(): Promise<void> {
+    // Ensure both Bronco and Dadao are temporarily visible during compileAsync so both
+    // shader sets pre-compile before Frame 1 (eliminating first-swap frame hitch).
+    this.broncoRig.root.visible = true;
+    this.dadaoRig.root.visible = true;
     try {
       await this.renderer.compileAsync(this.scene, this.camera);
     } catch {
       // Fall back cleanly if parallel shader compile rejects on an unusual context
     }
     if (this.disposed) return;
+    this.broncoRig.root.visible = this.activeVehicle === 'bronco';
+    this.dadaoRig.root.visible = this.activeVehicle === 'dadao';
     this.shadersReady = true;
     this.lastTimestamp = performance.now();
     this.startLoop();
@@ -590,13 +674,113 @@ export class BroncoSceneEngine {
     }
   }
 
+  private applyActiveOpenAir(): void {
+    if (this.activeVehicle === 'dadao') {
+      if (this.campMode) {
+        // Dadao Camp Mode deploys Mobox hard-shell + fold-down tailgate balcony & kitchen drawers
+        this.activeRig.setOpenAir(true, true);
+      } else {
+        this.activeRig.setOpenAir(this.roofOff, this.doorsOff);
+      }
+    } else {
+      // Bronco rooftop tent requires hardtop mounted
+      const effectiveRoofOff = this.campMode ? false : this.roofOff;
+      this.activeRig.setOpenAir(effectiveRoofOff, this.doorsOff);
+    }
+  }
+
+  private getNonSnowForestMix(): number {
+    const nonSnow = this.currentBiomeVec.x + this.currentBiomeVec.y;
+    return nonSnow > 1e-4 ? THREE.MathUtils.clamp(this.currentBiomeVec.y / nonSnow, 0, 1) : 0;
+  }
+
+  /**
+   * Seamless < 1 ms vehicle rig swap between Ford Bronco and JMC Dadao while preserving
+   * world position, yaw, velocity, lights, paint finish, and Camp Mode state.
+   */
+  public setVehicle(id: VehicleRigId): void {
+    if (this.activeVehicle === id) return;
+
+    const prevRig = this.activeRig;
+    const nextRig = id === 'dadao' ? this.dadaoRig : this.broncoRig;
+
+    // Preserve exact world transform
+    nextRig.root.position.copy(prevRig.root.position);
+    nextRig.root.rotation.y = this.broncoYaw;
+
+    // Swap visibility only once warmup is done (during warmup compileAsync manages visibility)
+    if (this.shadersReady) {
+      prevRig.root.visible = false;
+      nextRig.root.visible = true;
+    }
+
+    this.activeVehicle = id;
+    this.activeRig = nextRig;
+
+    // Re-parent camp vehicle rig into newly active vehicle's sprung bodyGroup
+    this.camp.setVehicleMeta(nextRig.meta);
+    nextRig.bodyGroup.add(this.camp.vehicleGroup);
+
+    // Sync paint, lighting, open-air, and audio profile onto newly active rig
+    nextRig.setPaint(this.currentPaint);
+    const { nightFactor } = this.computeTimeFactors();
+    nextRig.setLights(this.lightsOn, this.getNonSnowForestMix(), nightFactor, this.weatherMix);
+    this.applyActiveOpenAir();
+    this.audio.setVehicleProfile(id);
+
+    // Immediately settle sprung kinematics so there is zero 1-frame pose jump
+    this.positionBronco(0.001, 0, 0, 0, false, false, 0);
+    if (this.cameraPreset === 'cockpit') {
+      this.cockpitSnapPending = true;
+    }
+    this.dashDirty = true;
+    this.emitSnapshot();
+  }
+
+  public setBiome(target: BiomeTarget, immediate = false): void {
+    if (immediate) {
+      biomeTargetToVec(target, this.fromBiomeVec);
+      biomeTargetToVec(target, this.toBiomeVec);
+      biomeTargetToVec(target, this.currentBiomeVec);
+      this.targetBiome = target;
+      this.waveProgress = 1;
+      this.waveRadius = 78;
+      this.waveIntensity = 0;
+      this.isTransferring = false;
+      this.waveDirection = target === 'desert' ? -1 : 1;
+      this.biomeProgress = target === 'desert' ? 0 : 1;
+      this.emitSnapshot();
+      return;
+    }
+    this.triggerTransfer(target);
+  }
+
   public triggerTransfer(explicitTarget?: BiomeTarget): void {
     const nextTarget: BiomeTarget =
-      explicitTarget ?? (this.biomeProgress < 0.5 ? 'forest' : 'desert');
+      explicitTarget ??
+      (this.targetBiome === 'desert'
+        ? 'forest'
+        : this.targetBiome === 'forest'
+          ? 'snow'
+          : 'desert');
+
+    this.fromBiomeVec.copy(this.currentBiomeVec);
+    biomeTargetToVec(nextTarget, this.toBiomeVec);
+
+    if (this.fromBiomeVec.distanceToSquared(this.toBiomeVec) < 1e-4) {
+      this.targetBiome = nextTarget;
+      this.waveProgress = 1;
+      this.isTransferring = false;
+      this.biomeProgress = nextTarget === 'desert' ? 0 : 1;
+      this.emitSnapshot();
+      return;
+    }
+
     this.targetBiome = nextTarget;
-    this.waveDirection = nextTarget === 'forest' ? 1 : -1;
+    this.waveProgress = 0;
+    this.waveDirection = nextTarget === 'desert' ? -1 : 1;
     this.isTransferring = true;
-    this.audio.triggerTransferSweep(nextTarget === 'forest');
+    this.audio.triggerTransferSweep(nextTarget);
     this.emitSnapshot();
   }
 
@@ -606,16 +790,22 @@ export class BroncoSceneEngine {
       this.waveDirection = clamped >= this.biomeProgress ? 1 : -1;
     }
     this.isTransferring = false;
+    this.fromBiomeVec.set(1, 0, 0);
+    this.toBiomeVec.set(0, 1, 0);
+    this.waveProgress = clamped;
+    this.currentBiomeVec.set(1 - clamped, clamped, 0);
     this.biomeProgress = clamped;
     this.targetBiome = clamped >= 0.5 ? 'forest' : 'desert';
     this.emitSnapshot();
   }
 
   public setPaint(paintId: string): void {
-    const found = BRONCO_PAINTS.find((p) => p.id === paintId);
+    const found = ALL_PAINTS.find((p) => p.id === paintId);
     if (!found) return;
     this.paintId = found.id;
-    this.bronco.setPaint(found);
+    this.currentPaint = found;
+    this.broncoRig.setPaint(found);
+    this.dadaoRig.setPaint(found);
     this.emitSnapshot();
   }
 
@@ -688,23 +878,25 @@ export class BroncoSceneEngine {
       this.isCruising = false;
       this.driveMode = 'autopilot';
       this.clearDrivingKeys();
-      // Rooftop tent needs the hardtop roof mounted
-      if (this.roofOff) {
+      // Bronco rooftop tent needs the hardtop roof mounted
+      if (this.activeVehicle === 'bronco' && this.roofOff) {
         this.roofOff = false;
-        this.bronco.setOpenAir(this.roofOff, this.doorsOff);
       }
     }
+    this.applyActiveOpenAir();
     this.emitSnapshot();
   }
 
   public triggerHorn(): void {
-    this.audio.triggerHorn();
+    this.audio.triggerHorn(this.activeVehicle);
   }
 
   public setLights(on: boolean): void {
     this.lightsOn = on;
     const { nightFactor } = this.computeTimeFactors();
-    this.bronco.setLights(on, this.biomeProgress, nightFactor, this.weatherMix);
+    const forestMix = this.getNonSnowForestMix();
+    this.broncoRig.setLights(on, forestMix, nightFactor, this.weatherMix);
+    this.dadaoRig.setLights(on, forestMix, nightFactor, this.weatherMix);
     this.emitSnapshot();
   }
 
@@ -727,18 +919,52 @@ export class BroncoSceneEngine {
 
   public setRoofOff(off: boolean): void {
     this.roofOff = off;
-    if (off && this.campMode) {
-      // Pack up rooftop camp rig cleanly before removing hardtop
+    if (off && this.campMode && this.activeVehicle === 'bronco') {
+      // Pack up Bronco rooftop camp rig cleanly before removing hardtop
       this.campMode = false;
     }
-    this.bronco.setOpenAir(this.roofOff, this.doorsOff);
+    this.applyActiveOpenAir();
     this.emitSnapshot();
   }
 
   public setDoorsOff(off: boolean): void {
     this.doorsOff = off;
-    this.bronco.setOpenAir(this.roofOff, this.doorsOff);
+    this.applyActiveOpenAir();
     this.emitSnapshot();
+  }
+
+  public getRenderMetrics(): {
+    calls: number;
+    triangles: number;
+    geometries: number;
+    textures: number;
+    programs: number;
+    activeVehicle: VehicleRigId;
+    biomeWeights: { desert: number; forest: number; snow: number };
+    lastImpact: { kind: string; intensity: number; timestamp: number } | null;
+    speedKmh: number;
+    manualOffsetX: number;
+    travelZ: number;
+    yaw: number;
+  } {
+    return {
+      calls: this.lastFrameCalls,
+      triangles: this.lastFrameTriangles,
+      geometries: this.renderer.info.memory.geometries,
+      textures: this.renderer.info.memory.textures,
+      programs: this.renderer.info.programs?.length ?? 0,
+      activeVehicle: this.activeVehicle,
+      biomeWeights: {
+        desert: Number(this.currentBiomeVec.x.toFixed(3)),
+        forest: Number(this.currentBiomeVec.y.toFixed(3)),
+        snow: Number(this.currentBiomeVec.z.toFixed(3)),
+      },
+      lastImpact: this.lastImpact,
+      speedKmh: this.speedKmh,
+      manualOffsetX: Number(this.manualOffsetX.toFixed(3)),
+      travelZ: Number(this.travelZ.toFixed(3)),
+      yaw: Number(this.broncoYaw.toFixed(3)),
+    };
   }
 
   public setLicensePlate(text: string): void {
@@ -861,6 +1087,13 @@ export class BroncoSceneEngine {
       speedKmh: this.speedKmh,
       pitchDeg: this.pitchDeg,
       rollDeg: this.rollDeg,
+      activeVehicle: this.activeVehicle,
+      biomeWeights: {
+        desert: this.currentBiomeVec.x,
+        forest: this.currentBiomeVec.y,
+        snow: this.currentBiomeVec.z,
+      },
+      lastImpact: this.lastImpact,
     });
   }
 
@@ -886,15 +1119,17 @@ export class BroncoSceneEngine {
   }
 
   private sampleHeightAtLocal(localX: number, localZ: number, centerX: number): number {
-    const lm = getLocalBiomeFactor(
+    getLocalBiomeWeights(
       localX,
       localZ,
       centerX,
-      this.biomeProgress,
+      this.fromBiomeVec,
+      this.toBiomeVec,
+      this.waveProgress,
       this.waveRadius,
-      this.waveDirection,
+      _sampleWeights,
     );
-    return getTerrainHeight(localX, localZ, this.travelZ, lm);
+    return getTerrainHeight(localX, localZ, this.travelZ, _sampleWeights.y, _sampleWeights);
   }
 
   private positionBronco(
@@ -910,12 +1145,14 @@ export class BroncoSceneEngine {
     const trailX = getTrailCenterX(wz);
     const broncoX = trailX + this.manualOffsetX;
 
-    // Sample 4 exact rotated wheel footprints for authentic dune-climbing pitch & roll
+    // Adapt 4-wheel terrain sampling footprint dynamically to the active vehicle rig
+    const meta = this.activeRig.meta;
     const cosY = Math.cos(this.broncoYaw);
     const sinY = Math.sin(this.broncoYaw);
-    const halfTrack = 0.99;
-    const frontZ = -1.36;
-    const rearZ = 1.24;
+    const halfTrack = meta.halfTrack;
+    const wheelbase = meta.wheelbase;
+    const frontZ = -wheelbase * 0.52;
+    const rearZ = wheelbase * 0.48;
 
     const flX = broncoX - halfTrack * cosY + frontZ * sinY;
     const flZ = halfTrack * sinY + frontZ * cosY;
@@ -935,8 +1172,8 @@ export class BroncoSceneEngine {
     const avgWheels = (hFL + hFR + hRL + hRR) * 0.25;
     const hGround = avgWheels * 0.65 + hCenter * 0.35;
 
-    this.bronco.root.position.set(broncoX, hGround, 0);
-    this.bronco.root.rotation.y = this.broncoYaw;
+    this.activeRig.root.position.set(broncoX, hGround, 0);
+    this.activeRig.root.rotation.y = this.broncoYaw;
 
     const hFront = (hFL + hFR) * 0.5;
     const hRear = (hRL + hRR) * 0.5;
@@ -944,27 +1181,213 @@ export class BroncoSceneEngine {
     const hRight = (hFR + hRR) * 0.5;
 
     // Positive X rotation lifts front (-Z) upward; positive Z rotation lifts right (+X) upward
-    const roadPitch = Math.atan2(hFront - hRear, 2.6);
-    const roadRoll = Math.atan2(hRight - hLeft, 1.98);
+    const roadPitch = Math.atan2(hFront - hRear, wheelbase);
+    const roadRoll = Math.atan2(hRight - hLeft, halfTrack * 2);
 
-    this.bronco.updateKinematics(
+    this.activeRig.updateKinematics(
       dt,
       this.currentSpeed,
       steerAngle,
-      roadRoll,
+      roadRoll + this.impactRollShock,
       roadPitch,
       waveBump,
       this.goatMode,
-      accelPitchOffset,
+      accelPitchOffset + this.impactPitchShock,
       isBraking,
       isReversing,
       driftYawOffset,
     );
 
-    const sprung = this.bronco.getSprungPitchRoll();
+    const sprung = this.activeRig.getSprungPitchRoll();
     this.pitchDeg = Math.round(THREE.MathUtils.radToDeg(sprung.pitchRad));
     this.rollDeg = Math.round(THREE.MathUtils.radToDeg(sprung.rollRad));
     this.speedKmh = Math.round(Math.abs(this.currentSpeed) * 3.6);
+  }
+
+  /**
+   * Computes a gentle Autopilot steering avoidance bias around nearby solid obstacles ahead
+   * so returning from manual off-trail excursions or cruising near rocks stays smooth.
+   */
+  private computeAutopilotAvoidance(broncoX: number): number {
+    const meta = this.activeRig.meta;
+    const count = this.biomeProps.queryNearbyColliders(broncoX, -4.4, 8.2, this.colliderQueryOut);
+    if (count === 0) return 0;
+
+    let steerPush = 0;
+    for (let i = 0; i < count; i++) {
+      const c = this.colliderQueryOut[i];
+      if (c.kind === 'brush') continue;
+      // Only steer around obstacles ahead of the vehicle
+      if (c.z > 0.9 || c.z < -12.5) continue;
+
+      const clearance = meta.halfWidth + c.radius + 1.35;
+      const dx = broncoX - c.x;
+      const absDx = Math.abs(dx);
+      if (absDx >= clearance) continue;
+
+      const latUrgency = 1 - absDx / clearance;
+      const distUrgency = 1 - Math.max(0, -c.z) / 12.5;
+      // Push away from obstacle; if dead center, bias toward trail centerline
+      const sideSign = absDx > 0.08 ? Math.sign(dx) : this.manualOffsetX > 0 ? -1 : 1;
+      steerPush += sideSign * latUrgency * (0.45 + 0.55 * distUrgency);
+    }
+
+    return THREE.MathUtils.clamp(steerPush, -1.0, 1.0);
+  }
+
+  /**
+   * Environment Contact Physics & Impulse Solver (OBB vehicle footprint vs wrapped prop circles).
+   * Handles solid obstacle push-out, bounce/damping, off-center yaw deflection, chassis shock,
+   * camera trauma, collision VFX bursts, procedural impact audio, and soft brush rustling.
+   */
+  private solveEnvironmentCollisions(simDt: number): void {
+    const meta = this.activeRig.meta;
+    const halfW = meta.halfWidth;
+    const halfL = meta.halfLength;
+    const searchR = Math.hypot(halfW, halfL) + 1.2;
+
+    let worldX = getTrailCenterX(-this.travelZ) + this.manualOffsetX;
+    const count = this.biomeProps.queryNearbyColliders(worldX, 0, searchR, this.colliderQueryOut);
+    if (count === 0) return;
+
+    const cosY = Math.cos(this.broncoYaw);
+    const sinY = Math.sin(this.broncoYaw);
+    // Vehicle basis: Right = (+cosY, -sinY), Forward = (-sinY, -cosY)
+    const rightX = cosY;
+    const rightZ = -sinY;
+    const fwdX = -sinY;
+    const fwdZ = -cosY;
+
+    let solidHitHappened = false;
+
+    for (let i = 0; i < count; i++) {
+      const c = this.colliderQueryOut[i];
+      const rx = c.x - worldX;
+      const rz = c.z;
+
+      const localRight = rx * rightX + rz * rightZ;
+      const localFwd = rx * fwdX + rz * fwdZ;
+
+      const clampedR = THREE.MathUtils.clamp(localRight, -halfW, halfW);
+      const clampedF = THREE.MathUtils.clamp(localFwd, -halfL, halfL);
+
+      const diffR = localRight - clampedR;
+      const diffF = localFwd - clampedF;
+      const distSq = diffR * diffR + diffF * diffF;
+
+      if (distSq >= c.radius * c.radius) continue;
+
+      if (c.kind === 'brush') {
+        // Soft flora / snowdrift: rustle audio + leaf/powder puff without stopping the vehicle
+        const absSpd = Math.abs(this.currentSpeed);
+        if (absSpd > 0.35) {
+          this.currentSpeed *= Math.max(0.85, 1 - 0.18 * simDt);
+        }
+        if (absSpd > 0.65 && this.elapsed - this.lastBrushFxTime > 0.24) {
+          this.lastBrushFxTime = this.elapsed;
+          const brushIntensity = THREE.MathUtils.clamp(absSpd / 14, 0.25, 0.92);
+          const groundY = this.sampleHeightAtLocal(c.x, c.z, worldX);
+          _impactPos.set(c.x, groundY + 0.35, c.z);
+          const brushVfxKind =
+            this.currentBiomeVec.z > 0.5
+              ? 'snow'
+              : this.currentBiomeVec.y > 0.5
+                ? 'fern'
+                : 'agave';
+          this.particles.emitCollisionBurst(_impactPos, brushVfxKind, brushIntensity * 0.65);
+          this.audio.triggerCollision('brush', brushIntensity);
+        }
+        continue;
+      }
+
+      // Solid obstacle (rock, tree, cactus, mesa)
+      let nLocalR: number;
+      let nLocalF: number;
+      let penetration: number;
+
+      if (distSq > 1e-6) {
+        const dist = Math.sqrt(distSq);
+        penetration = c.radius - dist;
+        // Normal points from obstacle center toward vehicle (push-out direction)
+        nLocalR = -diffR / dist;
+        nLocalF = -diffF / dist;
+      } else {
+        const len = Math.hypot(localRight, localFwd);
+        if (len > 1e-5) {
+          nLocalR = -localRight / len;
+          nLocalF = -localFwd / len;
+        } else {
+          nLocalR = localRight >= 0 ? -1 : 1;
+          nLocalF = 0;
+        }
+        penetration = c.radius + 0.12;
+      }
+
+      const nWorldX = nLocalR * rightX + nLocalF * fwdX;
+      const nWorldZ = nLocalR * rightZ + nLocalF * fwdZ;
+
+      // 1. Radial push-out (localZ stays 0 on vehicle; worldZ change maps to -travelZ)
+      const pushDist = penetration + 0.03;
+      worldX += nWorldX * pushDist;
+      this.travelZ -= nWorldZ * pushDist;
+      this.manualOffsetX = THREE.MathUtils.clamp(
+        worldX - getTrailCenterX(-this.travelZ),
+        -22,
+        22,
+      );
+
+      // 2. Approach velocity & bounce / glancing speed damping
+      const velInto = -this.currentSpeed * nLocalF;
+      const absSpeed = Math.abs(this.currentSpeed);
+      const impactSpeed = Math.max(Math.max(0, velInto), absSpeed * 0.38);
+      const headOn = Math.abs(nLocalF);
+
+      if (velInto > 0.12) {
+        if (headOn > 0.52) {
+          // Crisp spring recoil bounce on solid frontal / rear contact
+          const bounceMag = Math.min(2.8, Math.max(0.45, absSpeed * 0.28));
+          this.currentSpeed = -Math.sign(this.currentSpeed || 1) * bounceMag;
+        } else {
+          // Glancing side scrape scrubs momentum while letting the truck deflect past
+          this.currentSpeed *= Math.max(0.45, 1 - 0.42 * headOn - 0.12);
+        }
+      } else {
+        this.currentSpeed *= 0.86;
+      }
+
+      // 3. Off-center yaw deflection from lateral bumper lever arm
+      const leverNorm = Math.abs(clampedR) / Math.max(0.1, halfW);
+      const deflectDir = Math.abs(nLocalR) > 0.05 ? Math.sign(nLocalR) : -Math.sign(clampedR || 1);
+      const yawImpulse =
+        deflectDir *
+        THREE.MathUtils.clamp((0.05 + impactSpeed * 0.018) * (0.35 + leverNorm * 0.85), 0.02, 0.26);
+      this.broncoYaw = THREE.MathUtils.clamp(this.broncoYaw + yawImpulse, -0.95, 0.95);
+
+      // 4. Chassis pitch/roll shock + brief camera trauma + VFX/Audio/Snapshot
+      const intensity = THREE.MathUtils.clamp(impactSpeed / 11.5, 0.25, 1.5);
+      this.impactPitchVel += nLocalF * intensity * 1.45;
+      this.impactRollVel += nLocalR * intensity * 1.65;
+      this.cameraTrauma = Math.min(1.0, this.cameraTrauma + 0.24 + intensity * 0.42);
+
+      if (!solidHitHappened && this.elapsed - this.lastSolidImpactTime > 0.14) {
+        solidHitHappened = true;
+        this.lastSolidImpactTime = this.elapsed;
+
+        const contactX = worldX + clampedR * rightX + clampedF * fwdX;
+        const contactZ = clampedR * rightZ + clampedF * fwdZ;
+        const contactY = this.sampleHeightAtLocal(contactX, contactZ, worldX) + 0.55;
+        _impactPos.set(contactX, contactY, contactZ);
+
+        this.particles.emitCollisionBurst(_impactPos, c.kind, intensity);
+        this.audio.triggerCollision(c.kind, intensity);
+        this.lastImpact = {
+          kind: c.kind,
+          intensity: Number(intensity.toFixed(2)),
+          timestamp: Date.now(),
+        };
+        this.emitSnapshot();
+      }
+    }
   }
 
   private computeTimeFactors(): {
@@ -1010,93 +1433,122 @@ export class BroncoSceneEngine {
     nightFactor: number,
     sunsetFactor: number,
   ): void {
-    const b = this.biomeProgress;
+    const b = this.getNonSnowForestMix();
+    const snow = this.currentBiomeVec.z;
 
     // Smoothly transition key directional light from sun arc to high silver-blue moonlight at night
     _keyLightDir.copy(_sunDir);
     _keyLightDir.y = Math.max(_keyLightDir.y, 4.5);
     _keyLightDir.lerp(_moonLightDir, nightFactor);
 
-    this.sunLight.position.copy(this.bronco.root.position).add(_keyLightDir);
-    this.sunLight.target.position.copy(this.bronco.root.position);
+    this.sunLight.position.copy(this.activeRig.root.position).add(_keyLightDir);
+    this.sunLight.target.position.copy(this.activeRig.root.position);
     this.sunLight.color
       .copy(_desertSunColor)
       .lerp(_forestSunColor, b)
-      .lerp(_sunsetSunColor, sunsetFactor * 0.85)
+      .lerp(_snowSunColor, snow)
+      .lerp(_sunsetSunColor, sunsetFactor * (0.85 - snow * 0.15))
       .lerp(_nightMoonColor, nightFactor);
 
-    const daySunIntensity = THREE.MathUtils.lerp(2.25, 1.92, b);
+    const daySunIntensity = THREE.MathUtils.lerp(
+      THREE.MathUtils.lerp(2.25, 1.92, b),
+      2.05,
+      snow,
+    );
     const sunsetAdjusted = THREE.MathUtils.lerp(daySunIntensity, 1.62, sunsetFactor * 0.85);
-    const nightAdjusted = THREE.MathUtils.lerp(sunsetAdjusted, 0.44, nightFactor);
-    this.sunLight.intensity = nightAdjusted * THREE.MathUtils.lerp(canopyDappleLight, 1.0, nightFactor);
+    const nightAdjusted = THREE.MathUtils.lerp(sunsetAdjusted, 0.44 + snow * 0.08, nightFactor);
+    this.sunLight.intensity =
+      nightAdjusted * THREE.MathUtils.lerp(canopyDappleLight, 1.0, nightFactor);
 
     this.hemiLight.color
       .copy(_desertSkyHemi)
       .lerp(_forestSkyHemi, b)
+      .lerp(_snowSkyHemi, snow)
       .lerp(_sunsetSkyHemi, sunsetFactor * 0.78)
       .lerp(_nightSkyHemi, nightFactor);
     this.hemiLight.groundColor
       .copy(_desertGroundHemi)
       .lerp(_forestGroundHemi, b)
+      .lerp(_snowGroundHemi, snow)
       .lerp(_sunsetGroundHemi, sunsetFactor * 0.72)
       .lerp(_nightGroundHemi, nightFactor);
     this.hemiLight.intensity = THREE.MathUtils.lerp(
-      THREE.MathUtils.lerp(0.86, 0.90, b),
-      0.34,
+      THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.86, 0.90, b), 0.96, snow),
+      0.34 + snow * 0.06,
       nightFactor,
     );
 
     this.rimLight.color
       .copy(_desertRimColor)
       .lerp(_forestRimColor, b)
+      .lerp(_snowRimColor, snow)
       .lerp(_sunsetRimColor, sunsetFactor * 0.82)
       .lerp(_nightRimColor, nightFactor);
     this.rimLight.intensity = THREE.MathUtils.lerp(
-      THREE.MathUtils.lerp(0.68, 0.56, b),
-      0.34,
+      THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.68, 0.56, b), 0.72, snow),
+      0.34 + snow * 0.06,
       nightFactor,
     );
 
-    // Calibrated outdoor IBL reflection intensity across Day, Sunset, and Night
-    const dayEnvIntensity = THREE.MathUtils.lerp(0.92, 0.86, b);
+    // Calibrated outdoor IBL reflection intensity across Day, Sunset, Snow, and Night
+    const dayEnvIntensity = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.92, 0.86, b), 0.90, snow);
     const sunsetEnvIntensity = THREE.MathUtils.lerp(dayEnvIntensity, 0.78, sunsetFactor * 0.85);
-    this.scene.environmentIntensity = THREE.MathUtils.lerp(sunsetEnvIntensity, 0.22, nightFactor);
+    this.scene.environmentIntensity = THREE.MathUtils.lerp(sunsetEnvIntensity, 0.24, nightFactor);
 
-    // Horizon-matched FogExp2 modulated smoothly for golden hour & deep night
-    _tmpSunsetFog.copy(_sunsetDesertFog).lerp(_sunsetForestFog, b);
-    _tmpNightFog.copy(_nightDesertFog).lerp(_nightForestFog, b);
+    // Horizon-matched FogExp2 modulated smoothly for Desert, Forest, Alpine Snow, golden hour & night
+    _tmpSunsetFog.copy(_sunsetDesertFog).lerp(_sunsetForestFog, b).lerp(_sunsetSnowFog, snow);
+    _tmpNightFog.copy(_nightDesertFog).lerp(_nightForestFog, b).lerp(_nightSnowFog, snow);
     this.fog.color
       .copy(_desertFogColor)
       .lerp(_forestFogColor, b)
+      .lerp(_snowFogColor, snow)
       .lerp(_tmpSunsetFog, sunsetFactor * 0.88)
       .lerp(_tmpNightFog, nightFactor);
 
-    const baseFog = THREE.MathUtils.lerp(0.0112, 0.014, b);
-    const weatherFogBoost = THREE.MathUtils.lerp(0.0022, 0.0062, b) * this.weatherMix;
+    const baseFog = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.0112, 0.014, b), 0.0132, snow);
+    const weatherFogBoost =
+      THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.0022, 0.0062, b), 0.0052, snow) *
+      this.weatherMix;
     this.fog.density = baseFog + weatherFogBoost + nightFactor * 0.0022;
     if (this.scene.background instanceof THREE.Color) {
       this.scene.background.copy(this.fog.color);
     }
 
-    // Exposure adjusts smoothly across day, golden hour, and night without clipping clearcoat paint
+    // Exposure adjusts smoothly across day, snow albedo, golden hour, and night without clipping clearcoat
     this.renderer.toneMappingExposure =
-      THREE.MathUtils.lerp(1.01, 0.92, nightFactor) +
+      THREE.MathUtils.lerp(1.01 - snow * 0.05, 0.92, nightFactor) +
       sunsetFactor * 0.04 +
       sunGlareFactor * 0.07;
 
-    // Tasteful HDR bloom: high threshold in daylight (keeps sand & clearcoat crisp),
+    // Tasteful HDR bloom: high threshold in daylight/snow (keeps sand, snow & clearcoat crisp),
     // warmer/richer glow at night for headlights, lightbar, camp lantern & campfire
     if (this.bloomPass) {
-      this.bloomPass.threshold = THREE.MathUtils.lerp(1.35, 0.92, nightFactor);
+      this.bloomPass.threshold = THREE.MathUtils.lerp(1.35 + snow * 0.08, 0.92, nightFactor);
       this.bloomPass.strength = THREE.MathUtils.lerp(0.15, 0.48, nightFactor);
     }
 
-    // Update sky dome & vehicle headlights / roof LED lightbar
-    this.skyDome.update(b, _sunDir, this.weatherMix, nightFactor, sunsetFactor, this.elapsed);
-    this.bronco.setLights(this.lightsOn, b, nightFactor, this.weatherMix);
+    // Update sky dome & active vehicle headlights / roof LED lightbar
+    this.skyDome.update(b, _sunDir, this.weatherMix, nightFactor, sunsetFactor, this.elapsed, snow);
+    this.activeRig.setLights(this.lightsOn, b, nightFactor, this.weatherMix);
   }
 
   private updateCamera(dt: number, dx: number, dy: number): void {
+    // Remove previous frame's ephemeral impact camera shake so OrbitControls never drifts
+    this.camera.position.sub(_shakeOffset);
+    _shakeOffset.set(0, 0, 0);
+
+    // Adapt cockpit & wheel local camera mounts dynamically from activeRig.meta
+    const meta = this.activeRig.meta;
+    _cockpitEyeLocal.set(meta.cockpitOffset.x, meta.cockpitOffset.y, meta.cockpitOffset.z);
+    _cockpitLookLocal.set(
+      meta.cockpitOffset.x + 0.19,
+      meta.cockpitOffset.y - 0.22,
+      meta.cockpitOffset.z - 9.74,
+    );
+    const frontAxleZ = -meta.wheelbase * 0.52;
+    _wheelCamLocal.set(-(meta.halfWidth + 1.05), 0.64, frontAxleZ + 1.14);
+    _wheelLookLocal.set(-(meta.halfTrack - 0.17), 0.58, frontAxleZ - 0.06);
+
     // Smooth FOV adjustments per camera mode (Photo Mode slider owns FOV while active)
     const targetFov = this.photoMode
       ? this.cameraFov
@@ -1110,11 +1562,24 @@ export class BroncoSceneEngine {
       this.camera.updateProjectionMatrix();
     }
 
+    const applyImpactShake = () => {
+      if (this.cameraTrauma > 0.005) {
+        const amp = this.cameraTrauma * this.cameraTrauma * 0.16;
+        const t = this.elapsed * 42;
+        _shakeOffset.set(
+          Math.sin(t * 1.13) * amp,
+          Math.cos(t * 1.57 + 0.8) * amp * 0.72,
+          Math.sin(t * 0.89 + 2.1) * amp * 0.65,
+        );
+        this.camera.position.add(_shakeOffset);
+      }
+    };
+
     if (this.cameraPreset === 'cockpit') {
       // Only Cockpit POV needs fresh sprung cabin matrixWorld before computing camera mount
-      this.bronco.bodyGroup.updateWorldMatrix(true, false);
-      _targetCamPos.copy(COCKPIT_EYE_LOCAL).applyMatrix4(this.bronco.bodyGroup.matrixWorld);
-      _targetLookAt.copy(COCKPIT_LOOK_LOCAL).applyMatrix4(this.bronco.bodyGroup.matrixWorld);
+      this.activeRig.bodyGroup.updateWorldMatrix(true, false);
+      _targetCamPos.copy(_cockpitEyeLocal).applyMatrix4(this.activeRig.bodyGroup.matrixWorld);
+      _targetLookAt.copy(_cockpitLookLocal).applyMatrix4(this.activeRig.bodyGroup.matrixWorld);
 
       if (this.cockpitSnapPending) {
         this.camera.position.copy(_targetCamPos);
@@ -1131,26 +1596,27 @@ export class BroncoSceneEngine {
       }
 
       // Subtle damped cockpit roll coupling so cabin leans naturally without motion sickness
-      const sprung = this.bronco.getSprungPitchRoll();
+      const sprung = this.activeRig.getSprungPitchRoll();
       _cockpitUp.set(0, 1, 0).applyAxisAngle(_zAxis, sprung.rollRad * 0.42);
       _cockpitUp.applyAxisAngle(_yAxis, this.broncoYaw);
       this.camera.up.lerp(_cockpitUp, 1 - Math.exp(-10 * dt)).normalize();
+      applyImpactShake();
       this.camera.lookAt(this.controls.target);
       return;
     }
 
-    // External camera modes keep user orbit relative to Bronco motion
+    // External camera modes keep user orbit relative to vehicle motion
     this.camera.position.x += dx;
     this.camera.position.y += dy;
     this.controls.target.x += dx;
     this.controls.target.y += dy;
 
     if (this.cameraPreset === 'wheel' && !this.userOrbitedPreset) {
-      // Lock cleanly to front-left wheel & Bilstein coilover in Bronco root yaw frame
-      _rotatedOffset.copy(WHEEL_CAM_LOCAL).applyAxisAngle(_yAxis, this.broncoYaw);
-      _rotatedLook.copy(WHEEL_LOOK_LOCAL).applyAxisAngle(_yAxis, this.broncoYaw);
-      _targetCamPos.copy(this.bronco.root.position).add(_rotatedOffset);
-      _targetLookAt.copy(this.bronco.root.position).add(_rotatedLook);
+      // Lock cleanly to front-left wheel & suspension in vehicle root yaw frame
+      _rotatedOffset.copy(_wheelCamLocal).applyAxisAngle(_yAxis, this.broncoYaw);
+      _rotatedLook.copy(_wheelLookLocal).applyAxisAngle(_yAxis, this.broncoYaw);
+      _targetCamPos.copy(this.activeRig.root.position).add(_rotatedOffset);
+      _targetLookAt.copy(this.activeRig.root.position).add(_rotatedLook);
 
       const damp = this.cameraTransitionActive ? 7.5 : 14;
       this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, _targetCamPos.x, damp, dt);
@@ -1171,8 +1637,8 @@ export class BroncoSceneEngine {
       const cfg = PRESET_TRANSFORMS.chase;
       _rotatedOffset.copy(cfg.offset).applyAxisAngle(_yAxis, this.broncoYaw);
       _rotatedLook.copy(cfg.lookAtOffset).applyAxisAngle(_yAxis, this.broncoYaw);
-      _targetCamPos.copy(this.bronco.root.position).add(_rotatedOffset);
-      _targetLookAt.copy(this.bronco.root.position).add(_rotatedLook);
+      _targetCamPos.copy(this.activeRig.root.position).add(_rotatedOffset);
+      _targetLookAt.copy(this.activeRig.root.position).add(_rotatedLook);
 
       const damp = this.cameraTransitionActive ? 5.2 : 4.2;
       this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, _targetCamPos.x, damp, dt);
@@ -1191,10 +1657,10 @@ export class BroncoSceneEngine {
     } else if (this.cameraTransitionActive) {
       const cfg =
         this.cameraPreset === 'wheel'
-          ? { offset: WHEEL_CAM_LOCAL, lookAtOffset: WHEEL_LOOK_LOCAL }
+          ? { offset: _wheelCamLocal, lookAtOffset: _wheelLookLocal }
           : PRESET_TRANSFORMS[this.cameraPreset];
-      _targetCamPos.copy(this.bronco.root.position).add(cfg.offset);
-      _targetLookAt.copy(this.bronco.root.position).add(cfg.lookAtOffset);
+      _targetCamPos.copy(this.activeRig.root.position).add(cfg.offset);
+      _targetLookAt.copy(this.activeRig.root.position).add(cfg.lookAtOffset);
 
       const dampFactor = 4.6;
       this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, _targetCamPos.x, dampFactor, dt);
@@ -1214,6 +1680,7 @@ export class BroncoSceneEngine {
     }
 
     this.controls.update();
+    applyImpactShake();
   }
 
   private step(dt: number): void {
@@ -1221,19 +1688,19 @@ export class BroncoSceneEngine {
     const simDt = isFrozen ? 0 : dt;
     this.elapsed += simDt;
 
-    // 1. Advance biome transfer if active (smooth cinematic ~3.3s radial wave sweep)
+    // 1. Advance 3-biome radial transfer if active (smooth cinematic ~3.3s radial wave sweep)
     if (this.isTransferring && simDt > 0) {
-      const targetVal = this.targetBiome === 'forest' ? 1 : 0;
       const rate = 0.3;
-      const dir = targetVal > this.biomeProgress ? 1 : -1;
-      this.biomeProgress = THREE.MathUtils.clamp(
-        this.biomeProgress + dir * rate * simDt,
-        0,
-        1,
-      );
+      this.waveProgress = THREE.MathUtils.clamp(this.waveProgress + rate * simDt, 0, 1);
+      const smoothW = this.waveProgress * this.waveProgress * (3 - 2 * this.waveProgress);
+      this.currentBiomeVec.lerpVectors(this.fromBiomeVec, this.toBiomeVec, smoothW);
+      this.biomeProgress = THREE.MathUtils.clamp(1 - this.currentBiomeVec.x, 0, 1);
 
-      if (Math.abs(this.biomeProgress - targetVal) < 0.001) {
-        this.biomeProgress = targetVal;
+      if (this.waveProgress >= 0.999) {
+        this.waveProgress = 1;
+        this.fromBiomeVec.copy(this.toBiomeVec);
+        this.currentBiomeVec.copy(this.toBiomeVec);
+        this.biomeProgress = THREE.MathUtils.clamp(1 - this.currentBiomeVec.x, 0, 1);
         this.isTransferring = false;
         this.emitSnapshot();
       } else {
@@ -1245,11 +1712,11 @@ export class BroncoSceneEngine {
       }
     }
 
-    const normalizedSweep =
-      this.waveDirection >= 0 ? this.biomeProgress : 1 - this.biomeProgress;
-    this.waveRadius = THREE.MathUtils.lerp(-4, 78, normalizedSweep);
+    const activeWaveActive =
+      this.isTransferring || (this.waveProgress > 0.001 && this.waveProgress < 0.999);
+    this.waveRadius = activeWaveActive ? THREE.MathUtils.lerp(-4, 78, this.waveProgress) : 78;
 
-    const endpointBell = Math.sin(this.biomeProgress * Math.PI);
+    const endpointBell = activeWaveActive ? Math.sin(this.waveProgress * Math.PI) : 0;
     const targetWaveIntensity = endpointBell * (this.isTransferring ? 1.0 : 0.72);
     this.waveIntensity = THREE.MathUtils.damp(this.waveIntensity, targetWaveIntensity, 8, simDt);
 
@@ -1383,13 +1850,25 @@ export class BroncoSceneEngine {
         const slopeX = getTrailSlopeX(wz);
         const trailYaw = Math.atan2(slopeX, 1);
 
-        // Smoothly damp manual off-trail excursion back toward trail center (0)
+        // Smoothly damp manual off-trail excursion back toward trail center (0),
+        // with gentle obstacle avoidance nudge around nearby solid colliders
         const prevOffset = this.manualOffsetX;
-        if (Math.abs(this.manualOffsetX) > 0.002) {
-          const returnRate = this.currentSpeed > 0.4 ? 1.85 : 0.9;
-          this.manualOffsetX = THREE.MathUtils.damp(this.manualOffsetX, 0, returnRate, simDt);
+        const curBroncoX = getTrailCenterX(wz) + this.manualOffsetX;
+        const avoidPush =
+          this.isCruising && this.currentSpeed > 0.35
+            ? this.computeAutopilotAvoidance(curBroncoX)
+            : 0;
+        const desiredOffset = avoidPush * 2.6;
+        if (Math.abs(this.manualOffsetX - desiredOffset) > 0.002) {
+          const returnRate = avoidPush !== 0 ? 3.2 : this.currentSpeed > 0.4 ? 1.85 : 0.9;
+          this.manualOffsetX = THREE.MathUtils.damp(
+            this.manualOffsetX,
+            desiredOffset,
+            returnRate,
+            simDt,
+          );
         } else {
-          this.manualOffsetX = 0;
+          this.manualOffsetX = desiredOffset;
         }
         const lateralReturnVel = (this.manualOffsetX - prevOffset) / Math.max(0.001, simDt);
         const returnYawBias =
@@ -1408,10 +1887,29 @@ export class BroncoSceneEngine {
 
         this.driftIntensity = THREE.MathUtils.damp(this.driftIntensity, 0, 6.5, simDt);
       }
+
+      // 2B. Solve Environment Contact Physics & Impulse Solver + decay chassis shock/camera trauma
+      this.solveEnvironmentCollisions(simDt);
+
+      const springK = 68;
+      const springDamp = 11.5;
+      this.impactPitchVel += (-springK * this.impactPitchShock - springDamp * this.impactPitchVel) * simDt;
+      this.impactPitchShock = THREE.MathUtils.clamp(
+        this.impactPitchShock + this.impactPitchVel * simDt,
+        -0.18,
+        0.18,
+      );
+      this.impactRollVel += (-springK * this.impactRollShock - springDamp * this.impactRollVel) * simDt;
+      this.impactRollShock = THREE.MathUtils.clamp(
+        this.impactRollShock + this.impactRollVel * simDt,
+        -0.22,
+        0.22,
+      );
+      this.cameraTrauma = Math.max(0, this.cameraTrauma - simDt * 2.4);
     }
 
-    // 3. Position Bronco with 4-wheel rotated footprint terrain grounding
-    _prevBroncoPos.copy(this.bronco.root.position);
+    // 3. Position active vehicle with 4-wheel rotated footprint terrain grounding
+    _prevBroncoPos.copy(this.activeRig.root.position);
     this.positionBronco(
       simDt,
       waveBump,
@@ -1421,26 +1919,31 @@ export class BroncoSceneEngine {
       isReversing,
       driftYawOffset,
     );
-    // Keep open-air roof/door transitions responsive even while frozen in Photo Mode
-    this.bronco.updateOpenAir(dt);
+    // Keep open-air roof/door/Mobox/tailgate transitions responsive even while frozen in Photo Mode
+    this.activeRig.updateOpenAir(dt);
 
-    const dx = this.bronco.root.position.x - _prevBroncoPos.x;
-    const dy = this.bronco.root.position.y - _prevBroncoPos.y;
+    const dx = this.activeRig.root.position.x - _prevBroncoPos.x;
+    const dy = this.activeRig.root.position.y - _prevBroncoPos.y;
 
     // 4. Update Camera (stays live even while frozen in Photo Mode!)
     this.updateCamera(dt, dx, dy);
 
     // 5. Update Camp Mode procedural rig & grounded stone-ring campfire
+    const forestNonSnowMix = this.getNonSnowForestMix();
+    const snowWeight = this.currentBiomeVec.z;
     this.camp.update(
       simDt,
       this.elapsed,
       this.campMode,
-      this.bronco.root.position,
+      this.activeRig.root.position,
       this.broncoYaw,
       this.travelZ,
-      this.biomeProgress,
+      forestNonSnowMix,
       this.waveRadius,
       this.waveDirection,
+      this.fromBiomeVec,
+      this.toBiomeVec,
+      this.waveProgress,
     );
 
     // 6. Smartly throttled live 12" Cabin Infotainment Screen redraws by camera visibility & value delta
@@ -1500,19 +2003,29 @@ export class BroncoSceneEngine {
       dt,
     );
 
-    const broncoX = this.bronco.root.position.x;
-    this.terrain.uniforms.uTravelZ.value = this.travelZ;
-    this.terrain.uniforms.uBroncoX.value = broncoX;
-    this.terrain.uniforms.uBiomeProgress.value = this.biomeProgress;
-    this.terrain.uniforms.uWaveRadius.value = this.waveRadius;
-    this.terrain.uniforms.uWaveDirection.value = this.waveDirection;
-    this.terrain.uniforms.uWaveIntensity.value = this.waveIntensity;
-    this.terrain.uniforms.uWeatherIntensity.value = this.weatherMix;
-    this.terrain.uniforms.uTime.value = this.elapsed;
+    const broncoX = this.activeRig.root.position.x;
+    this.terrain.update(
+      this.travelZ,
+      broncoX,
+      forestNonSnowMix,
+      this.waveRadius,
+      this.waveDirection,
+      this.waveIntensity,
+      this.weatherMix,
+      this.elapsed,
+      this.fromBiomeVec,
+      this.toBiomeVec,
+      this.waveProgress,
+    );
 
     // Compute 24h solar arc & twilight/night factors before updating atmosphere & sky
     const { sunElevation, sunAzimuthCos, nightFactor, sunsetFactor } = this.computeTimeFactors();
-    this.updateSunDirection(this.biomeProgress, sunElevation, sunAzimuthCos, nightFactor);
+    this.updateSunDirection(
+      Math.max(forestNonSnowMix, snowWeight),
+      sunElevation,
+      sunAzimuthCos,
+      nightFactor,
+    );
 
     const { sunGlareFactor, canopyDappleLight } = this.atmosphere.update(
       simDt,
@@ -1520,8 +2033,8 @@ export class BroncoSceneEngine {
       this.travelZ,
       this.currentSpeed,
       broncoX,
-      this.bronco.root.position.y,
-      this.biomeProgress,
+      this.activeRig.root.position.y,
+      forestNonSnowMix,
       this.waveRadius,
       this.waveDirection,
       _sunDir,
@@ -1529,6 +2042,7 @@ export class BroncoSceneEngine {
       this.weatherEnabled,
       nightFactor,
       sunsetFactor,
+      snowWeight,
     );
 
     this.updateAtmosphere(sunGlareFactor, canopyDappleLight, nightFactor, sunsetFactor);
@@ -1536,45 +2050,54 @@ export class BroncoSceneEngine {
     this.biomeProps.update(
       this.travelZ,
       broncoX,
-      this.biomeProgress,
+      forestNonSnowMix,
       this.waveRadius,
       this.waveDirection,
       this.elapsed,
+      this.fromBiomeVec,
+      this.toBiomeVec,
+      this.waveProgress,
     );
 
-    this.bronco.getRearWheelWorldPositions(_rearLeftPos, _rearRightPos);
+    this.activeRig.getRearWheelWorldPositions(_rearLeftPos, _rearRightPos);
     this.particles.update(
       simDt,
       this.elapsed,
       this.currentSpeed,
       broncoX,
-      this.biomeProgress,
+      forestNonSnowMix,
       this.waveRadius,
       this.waveDirection,
       this.waveIntensity,
       _rearLeftPos,
       _rearRightPos,
-      this.bronco.root.position.y,
+      this.activeRig.root.position.y,
       nightFactor,
       this.goatMode,
       this.driftIntensity,
+      snowWeight,
+      this.weatherEnabled,
     );
 
     this.audio.update(
-      this.biomeProgress,
+      forestNonSnowMix,
       isFrozen ? 0 : this.currentSpeed,
       this.goatMode,
       isFrozen ? 0 : this.driftIntensity,
       this.camp.getDeployProgress(),
+      snowWeight,
     );
   }
 
   private renderFrame(): void {
+    this.renderer.info.reset();
     if (this.composer) {
       this.composer.render();
     } else {
       this.renderer.render(this.scene, this.camera);
     }
+    this.lastFrameCalls = this.renderer.info.render.calls;
+    this.lastFrameTriangles = this.renderer.info.render.triangles;
   }
 
   private afterDraw(cb: () => void): void {
@@ -1649,13 +2172,22 @@ export class BroncoSceneEngine {
     this.terrain.dispose();
     this.skyDome.dispose();
     this.camp.dispose();
-    this.bronco.dispose();
+    this.broncoRig.dispose();
+    this.dadaoRig.dispose();
     this.biomeProps.dispose();
     this.particles.dispose();
     this.atmosphere.dispose();
     this.textures.dispose();
     this.audio.dispose();
     this.envRT.dispose();
+    if (
+      typeof window !== 'undefined' &&
+      (window as unknown as { __OVERLAND_ENGINE__?: BroncoSceneEngine }).__OVERLAND_ENGINE__ ===
+        this
+    ) {
+      delete (window as unknown as { __OVERLAND_ENGINE__?: BroncoSceneEngine })
+        .__OVERLAND_ENGINE__;
+    }
     if (this.bloomPass) {
       this.bloomPass.dispose();
       this.bloomPass = null;
