@@ -1,13 +1,18 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { getLocalBiomeFactor, getTerrainHeight } from './terrain';
+import { getLocalBiomeFactor, getLocalBiomeWeights, getTerrainHeight } from './terrain';
 import type { ProceduralTexturePack } from './textures';
+import { BRONCO_VEHICLE_META, type VehicleSpecMeta } from './vehicleRig';
+
+const _campWeights = new THREE.Vector3(1, 0, 0);
 
 export interface CampModeSystem {
-  /** Attached to bronco.bodyGroup (rooftop tent + awning + hanging lantern) */
+  /** Attached to active vehicle bodyGroup (tent + awning + lantern + Dadao balcony/220V light) */
   vehicleGroup: THREE.Group;
   /** Attached to scene root (terrain-grounded stone-ring campfire + embers) */
   worldGroup: THREE.Group;
+  /** Adapt rooftop / bed-top Mobox tent, balcony & 220V camp light to the active vehicle rig */
+  setVehicleMeta: (meta: VehicleSpecMeta) => void;
   /** Current 0..1 smooth deployment progress */
   getDeployProgress: () => number;
   update: (
@@ -20,6 +25,9 @@ export interface CampModeSystem {
     biomeProgress: number,
     waveRadius: number,
     waveDirection: number,
+    fromBiome?: THREE.Vector3,
+    toBiome?: THREE.Vector3,
+    waveProgress?: number,
   ) => void;
   dispose: () => void;
 }
@@ -180,6 +188,36 @@ export function createCampModeSystem(textures: ProceduralTexturePack): CampModeS
     }),
   );
 
+  const power220LedMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xfff7e6,
+      emissive: new THREE.Color(0xffe9c2),
+      emissiveIntensity: 0,
+      roughness: 0.2,
+      metalness: 0.05,
+    }),
+  );
+
+  const power220StatusMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x22c55e,
+      emissive: new THREE.Color(0x22c55e),
+      emissiveIntensity: 0,
+      roughness: 0.3,
+      metalness: 0.1,
+    }),
+  );
+
+  const campAccentCopperMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xc26c3a,
+      metalness: 0.68,
+      roughness: 0.34,
+    }),
+  );
+
+  let activeMeta: VehicleSpecMeta = BRONCO_VEHICLE_META;
+
   // =========================================================================
   // 1. POP-UP HARDSHELL ROOFTOP OVERLAND TENT (Vehicle-Mounted)
   // =========================================================================
@@ -187,7 +225,7 @@ export function createCampModeSystem(textures: ProceduralTexturePack): CampModeS
   tentRoot.position.set(0, 2.38, 0.64);
   vehicleVisualGroup.add(tentRoot);
 
-  // 4 steel mounting clamps down to the expedition roof rack (merged into 1 draw call)
+  // 4 steel mounting clamps down to the Bronco expedition roof rack (merged into 1 draw call)
   const clampParts: THREE.BufferGeometry[] = [];
   for (const sx of [-0.66, 0.66]) {
     for (const sz of [-0.68, 0.68]) {
@@ -198,6 +236,30 @@ export function createCampModeSystem(textures: ProceduralTexturePack): CampModeS
   }
   const clampsMesh = new THREE.Mesh(mergeCampParts(clampParts, trackGeo), darkTrimMat);
   tentRoot.add(clampsMesh);
+
+  // JMC Dadao Bed-Top / Mobox Heavy-Duty Tent Riser Frame (visible only on Dadao)
+  const dadaoTentMountParts: THREE.BufferGeometry[] = [];
+  for (const sx of [-0.68, 0.68]) {
+    const railGeo = new THREE.BoxGeometry(0.065, 0.055, 1.72);
+    railGeo.translate(sx, -0.065, 0.06);
+    dadaoTentMountParts.push(prepCampGeo(railGeo));
+    for (const sz of [-0.62, 0.08, 0.72]) {
+      const riserGeo = new THREE.BoxGeometry(0.065, 0.28, 0.095);
+      riserGeo.translate(sx, -0.17, sz);
+      dadaoTentMountParts.push(prepCampGeo(riserGeo));
+    }
+  }
+  for (const sz of [-0.62, 0.08, 0.72]) {
+    const crossbarGeo = new THREE.BoxGeometry(1.44, 0.045, 0.075);
+    crossbarGeo.translate(0, -0.065, sz);
+    dadaoTentMountParts.push(prepCampGeo(crossbarGeo));
+  }
+  const dadaoTentMountMesh = new THREE.Mesh(
+    mergeCampParts(dadaoTentMountParts, trackGeo),
+    darkTrimMat,
+  );
+  dadaoTentMountMesh.visible = false;
+  tentRoot.add(dadaoTentMountMesh);
 
   // Lower black composite hardshell pan
   const lowerPan = new THREE.Mesh(
@@ -447,6 +509,142 @@ export function createCampModeSystem(textures: ProceduralTexturePack): CampModeS
   vehicleGroup.add(lanternLight);
 
   // =========================================================================
+  // 2B. JMC DADAO BED-TAILGATE CAMP BALCONY + 220V EXTERNAL CAMP LIGHT RIG
+  // =========================================================================
+  const dadaoCampGroup = new THREE.Group();
+  dadaoCampGroup.name = 'DadaoTailgateBalconyAnd220V';
+  dadaoCampGroup.visible = false;
+  vehicleVisualGroup.add(dadaoCampGroup);
+
+  // Tailgate Camp Balcony Extension (sits flush around Dadao's folded tailgate deck at z ≈ 2.40..3.00)
+  const balconyPivot = new THREE.Group();
+  balconyPivot.position.set(0, 0.90, 2.38);
+  dadaoCampGroup.add(balconyPivot);
+
+  const balconyDarkParts: THREE.BufferGeometry[] = [];
+  const balconyAluParts: THREE.BufferGeometry[] = [];
+  const balconyCopperParts: THREE.BufferGeometry[] = [];
+
+  // Textured expedition camp balcony deck extension & drop-down support struts
+  const deckGeo = new THREE.BoxGeometry(1.48, 0.036, 0.58);
+  deckGeo.translate(0, 0.018, 0.31);
+  balconyDarkParts.push(prepCampGeo(deckGeo));
+
+  for (const sx of [-0.71, 0.71]) {
+    // Low camp balcony perimeter lip & foldable side wing tray
+    const railGeo = new THREE.BoxGeometry(0.036, 0.10, 0.56);
+    railGeo.translate(sx, 0.068, 0.31);
+    balconyAluParts.push(prepCampGeo(railGeo));
+
+    // Angled brace legs supporting balcony extension to rear bumper frame
+    const braceGeo = new THREE.CylinderGeometry(0.015, 0.015, 0.52, 8);
+    braceGeo.rotateX(0.75);
+    braceGeo.translate(sx * 0.88, -0.17, 0.24);
+    balconyAluParts.push(prepCampGeo(braceGeo));
+  }
+  // Rear brushed aluminum balcony guard bar
+  const rearGuardGeo = new THREE.BoxGeometry(1.46, 0.034, 0.034);
+  rearGuardGeo.translate(0, 0.11, 0.585);
+  balconyAluParts.push(prepCampGeo(rearGuardGeo));
+
+  // Foldable side camp prep table wing on passenger side (+X)
+  const wingTableGeo = new THREE.BoxGeometry(0.46, 0.026, 0.44);
+  wingTableGeo.translate(0.96, 0.025, 0.28);
+  balconyAluParts.push(prepCampGeo(wingTableGeo));
+
+  // Overland camp kettle + twin mugs perched on the tailgate balcony prep surface
+  const kettleBodyGeo = new THREE.CylinderGeometry(0.072, 0.088, 0.12, 12);
+  kettleBodyGeo.translate(0.42, 0.098, 0.36);
+  balconyCopperParts.push(prepCampGeo(kettleBodyGeo));
+
+  const kettleLidGeo = new THREE.ConeGeometry(0.065, 0.035, 12);
+  kettleLidGeo.translate(0.42, 0.172, 0.36);
+  balconyDarkParts.push(prepCampGeo(kettleLidGeo));
+
+  for (const mx of [0.88, 1.04]) {
+    const mugGeo = new THREE.CylinderGeometry(0.034, 0.032, 0.078, 10);
+    mugGeo.translate(mx, 0.076, 0.32);
+    balconyCopperParts.push(prepCampGeo(mugGeo));
+  }
+
+  const balconyDarkMesh = new THREE.Mesh(mergeCampParts(balconyDarkParts, trackGeo), darkTrimMat);
+  balconyDarkMesh.castShadow = true;
+  balconyDarkMesh.receiveShadow = true;
+  balconyPivot.add(balconyDarkMesh);
+
+  const balconyAluMesh = new THREE.Mesh(mergeCampParts(balconyAluParts, trackGeo), aluMat);
+  balconyAluMesh.castShadow = true;
+  balconyPivot.add(balconyAluMesh);
+
+  const balconyCopperMesh = new THREE.Mesh(
+    mergeCampParts(balconyCopperParts, trackGeo),
+    campAccentCopperMat,
+  );
+  balconyCopperMesh.castShadow = true;
+  balconyPivot.add(balconyCopperMesh);
+
+  // JMC 220V External Power Discharge Box + Telescoping Camp Floodlight Mast
+  const power220Root = new THREE.Group();
+  power220Root.position.set(0.84, 1.42, 2.24);
+  dadaoCampGroup.add(power220Root);
+
+  // Compact weatherproof 220V AC discharge box on rear bed rail
+  const inverterBox = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.14, 0.16, 0.18)),
+    darkTrimMat,
+  );
+  inverterBox.position.set(0, 0.04, 0);
+  inverterBox.castShadow = true;
+  power220Root.add(inverterBox);
+
+  const statusLed = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.022, 0.022, 0.024)),
+    power220StatusMat,
+  );
+  statusLed.position.set(0.068, 0.075, 0.045);
+  power220Root.add(statusLed);
+
+  // Telescoping aluminum floodlight pole + angled twin-bar 220V LED work lamp
+  const power220MastGroup = new THREE.Group();
+  power220Root.add(power220MastGroup);
+
+  const mastAluParts: THREE.BufferGeometry[] = [];
+  const mastPoleGeo = new THREE.CylinderGeometry(0.017, 0.022, 1.08, 8);
+  mastPoleGeo.translate(0, 0.56, 0);
+  mastAluParts.push(prepCampGeo(mastPoleGeo));
+
+  const armGeo = new THREE.CylinderGeometry(0.013, 0.013, 0.24, 8);
+  armGeo.rotateX(Math.PI / 2);
+  armGeo.translate(0, 1.08, 0.11);
+  mastAluParts.push(prepCampGeo(armGeo));
+
+  const mastAluMesh = new THREE.Mesh(mergeCampParts(mastAluParts, trackGeo), aluMat);
+  mastAluMesh.castShadow = true;
+  power220MastGroup.add(mastAluMesh);
+
+  const floodHousing = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.28, 0.075, 0.12)),
+    darkTrimMat,
+  );
+  floodHousing.position.set(0, 1.09, 0.22);
+  floodHousing.rotation.x = 0.42;
+  floodHousing.castShadow = true;
+  power220MastGroup.add(floodHousing);
+
+  const floodDiffuser = new THREE.Mesh(
+    trackGeo(new THREE.PlaneGeometry(0.24, 0.088)),
+    power220LedMat,
+  );
+  floodDiffuser.position.set(0, 1.052, 0.242);
+  floodDiffuser.rotation.x = Math.PI * 0.5 + 0.42;
+  power220MastGroup.add(floodDiffuser);
+
+  // Permanently attached directly to visible vehicleGroup (intensity = 0 unless Dadao camp deployed)
+  const power220Light = new THREE.PointLight(0xfff1d8, 0, 12, 1.6);
+  power220Light.position.set(0.84, 2.38, 2.52);
+  vehicleGroup.add(power220Light);
+
+  // =========================================================================
   // 3. GROUND STONE-RING CAMPFIRE + CUSTOM FLAME SHADER + RISING EMBERS
   // =========================================================================
   const fireGroup = new THREE.Group();
@@ -642,9 +840,28 @@ export function createCampModeSystem(textures: ProceduralTexturePack): CampModeS
   let deployProgress = 0;
   let embersInitialized = false;
 
+  const applyVehicleMeta = (meta: VehicleSpecMeta) => {
+    activeMeta = meta;
+    const isDadao = meta.id === 'dadao';
+    tentRoot.position.set(0, meta.campAnchorY, meta.campAnchorZ);
+    awningRoot.position.set(0.73, meta.campAnchorY - 0.18, meta.campAnchorZ - 0.04);
+    clampsMesh.visible = !isDadao;
+    dadaoTentMountMesh.visible = isDadao;
+    dadaoCampGroup.visible = isDadao;
+    // Keep ladder clear of Dadao's rear 220V power mast & tailgate balcony
+    ladderPivot.position.set(isDadao ? 0.70 : 0.67, 0.0, isDadao ? 0.36 : 0.72);
+    if (!isDadao) {
+      power220Light.intensity = 0;
+      power220LedMat.emissiveIntensity = 0;
+      power220StatusMat.emissiveIntensity = 0;
+    }
+  };
+  applyVehicleMeta(BRONCO_VEHICLE_META);
+
   return {
     vehicleGroup,
     worldGroup,
+    setVehicleMeta: applyVehicleMeta,
     getDeployProgress: () => deployProgress,
     update: (
       dt: number,
@@ -656,6 +873,9 @@ export function createCampModeSystem(textures: ProceduralTexturePack): CampModeS
       biomeProgress: number,
       waveRadius: number,
       waveDirection: number,
+      fromBiome?: THREE.Vector3,
+      toBiome?: THREE.Vector3,
+      waveProgress?: number,
     ) => {
       const target = campActive ? 1 : 0;
       const rate = campActive ? 0.78 : 1.15;
@@ -670,13 +890,15 @@ export function createCampModeSystem(textures: ProceduralTexturePack): CampModeS
       fireGroup.visible = visible;
       if (!visible) {
         lanternLight.intensity = 0;
+        power220Light.intensity = 0;
         fireLight.intensity = 0;
         return;
       }
 
       const p = easeOutCubic(deployProgress);
+      const isDadao = activeMeta.id === 'dadao';
 
-      // 1. Rooftop tent opening & glowing windows
+      // 1. Rooftop (Bronco) / Bed-Top Mobox (Dadao) tent opening & glowing windows
       const tentScale = THREE.MathUtils.clamp(deployProgress * 3.5, 0.001, 1);
       tentRoot.scale.set(tentScale, tentScale, tentScale);
       const tentOpen = easeOutCubic(THREE.MathUtils.clamp((deployProgress - 0.1) / 0.85, 0, 1));
@@ -712,29 +934,62 @@ export function createCampModeSystem(textures: ProceduralTexturePack): CampModeS
       lanternLight.intensity = lanternT * (3.2 + Math.sin(time * 3.1) * 0.15);
       const lanternDrop = 0.42 * lanternT * tentScale;
       lanternLight.position.set(
-        0.73 + 1.75 * tentScale + Math.sin(lanternRotZ) * lanternDrop,
-        2.20 - 0.15 * tentScale - Math.cos(lanternRotZ) * Math.cos(lanternRotX) * lanternDrop,
-        0.60 - 0.06 * tentScale - Math.sin(lanternRotX) * lanternDrop,
+        awningRoot.position.x + 1.75 * tentScale + Math.sin(lanternRotZ) * lanternDrop,
+        awningRoot.position.y -
+          0.15 * tentScale -
+          Math.cos(lanternRotZ) * Math.cos(lanternRotX) * lanternDrop,
+        awningRoot.position.z - 0.06 * tentScale - Math.sin(lanternRotX) * lanternDrop,
       );
 
-      // 3. Ground Stone-Ring Campfire beside Bronco on awning side (+X right vector)
+      // 2B. JMC Dadao Tailgate Camp Balcony + 220V Camp Floodlight
+      if (isDadao) {
+        const balconyT = easeOutCubic(THREE.MathUtils.clamp((deployProgress - 0.16) / 0.72, 0, 1));
+        balconyPivot.visible = balconyT > 0.02;
+        balconyPivot.scale.set(1, Math.max(0.02, balconyT), Math.max(0.02, balconyT));
+
+        const powerT = easeOutCubic(THREE.MathUtils.clamp((deployProgress - 0.28) / 0.68, 0, 1));
+        power220MastGroup.scale.set(1, Math.max(0.05, powerT), 1);
+        power220LedMat.emissiveIntensity = powerT * 3.1;
+        power220StatusMat.emissiveIntensity = powerT * (2.0 + Math.sin(time * 4.0) * 0.35);
+        power220Light.intensity = powerT * 3.6;
+        power220Light.position.set(0.84, 1.42 + 1.02 * powerT, 2.54);
+      } else {
+        power220Light.intensity = 0;
+      }
+
+      // 3. Ground Stone-Ring Campfire beside vehicle on awning side (+X right vector)
       const cosY = Math.cos(broncoYaw);
       const sinY = Math.sin(broncoYaw);
-      // Right vector of Bronco is (+cosY, 0, -sinY); Forward vector is (-sinY, 0, -cosY)
+      // Right vector of vehicle is (+cosY, 0, -sinY); Forward vector is (-sinY, 0, -cosY)
       const fireOffsetRight = 4.25;
-      const fireOffsetFwd = 0.45;
+      const fireOffsetFwd = isDadao ? 0.15 : 0.45;
       const fireX = broncoPos.x + cosY * fireOffsetRight - sinY * fireOffsetFwd;
       const fireZ = broncoPos.z - sinY * fireOffsetRight - cosY * fireOffsetFwd;
 
-      const localMorph = getLocalBiomeFactor(
-        fireX,
-        fireZ,
-        broncoPos.x,
-        biomeProgress,
-        waveRadius,
-        waveDirection,
-      );
-      const fireGroundY = getTerrainHeight(fireX, fireZ, travelZ, localMorph);
+      let fireGroundY: number;
+      if (fromBiome && toBiome) {
+        getLocalBiomeWeights(
+          fireX,
+          fireZ,
+          broncoPos.x,
+          fromBiome,
+          toBiome,
+          waveProgress ?? biomeProgress,
+          waveRadius,
+          _campWeights,
+        );
+        fireGroundY = getTerrainHeight(fireX, fireZ, travelZ, _campWeights.y, _campWeights);
+      } else {
+        const localMorph = getLocalBiomeFactor(
+          fireX,
+          fireZ,
+          broncoPos.x,
+          biomeProgress,
+          waveRadius,
+          waveDirection,
+        );
+        fireGroundY = getTerrainHeight(fireX, fireZ, travelZ, localMorph);
+      }
 
       fireGroup.position.set(fireX, fireGroundY - 0.03, fireZ);
       const fireScale = Math.max(0.01, p);
