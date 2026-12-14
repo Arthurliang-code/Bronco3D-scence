@@ -131,6 +131,6 @@ When dispatching tasks via Orca orchestration (`/orchestration`), route workers 
 
 | Task Complexity | Assigned Agent (`--agent`) | Typical Scope |
 | --- | --- | --- |
-| **Complex (复杂任务)** | `antigravity` | Cross-module architecture, 3D engine / GLSL shader / post-processing / VFX work, deep performance profiling, complex root-cause debugging |
+| **Complex (复杂任务)** | `antigravity` (preferred when quota available), else `codex` | Cross-module architecture, 3D engine / GLSL shader / post-processing / VFX work, deep performance profiling, complex root-cause debugging |
 | **Medium (中等任务)** | `cursor` | Single-module feature work, HUD / touch-control component updates, moderate bug fixes, scripted browser QA |
-| **Simple (简单任务)** | `trae` | Documentation/copy updates (`USER_GUIDE.md`, comments), minor CSS/config tweaks, small isolated fixes, routine checks |
+| **Simple / Well-Defined & Repetitive (简单 / 目标明确且重复的任务)** | `trae` | Well-defined repetitive tasks, documentation/copy updates (`USER_GUIDE.md`, comments), minor CSS/config tweaks, small isolated fixes, routine checks |
