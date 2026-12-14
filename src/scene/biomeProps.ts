@@ -305,6 +305,7 @@ export function createBiomePropsSystem(): BiomePropsSystem {
 
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
+  const instancedMeshes: THREE.InstancedMesh[] = [];
 
   // --- Geometries ---
   const saguaroGeo = buildSaguaroGeometry();
@@ -390,94 +391,142 @@ export function createBiomePropsSystem(): BiomePropsSystem {
   const fernSlots = generateSlots(72, 743, 4.2, 24, 0.78, 1.4);
   const forestRockSlots = generateSlots(34, 857, 5.4, 28, 0.7, 1.55);
 
+  interface ColoredInstanced {
+    mesh: THREE.InstancedMesh;
+    slotColors: Float32Array;
+  }
+
+  const buildSlotColors = (count: number, palette: number[], seed: number): Float32Array => {
+    const rand = seededRand(seed);
+    const col = new THREE.Color();
+    const out = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      const hex = palette[Math.floor(rand() * palette.length)];
+      col.setHex(hex);
+      col.offsetHSL((rand() - 0.5) * 0.03, (rand() - 0.5) * 0.06, (rand() - 0.5) * 0.06);
+      out[i * 3] = col.r;
+      out[i * 3 + 1] = col.g;
+      out[i * 3 + 2] = col.b;
+    }
+    return out;
+  };
+
   const makeInstanced = (
     geo: THREE.BufferGeometry,
     mat: THREE.Material,
     count: number,
     castShadow: boolean,
-    palette: number[],
-    seed: number,
-  ): THREE.InstancedMesh => {
+    slotColors: Float32Array,
+  ): ColoredInstanced => {
     const im = new THREE.InstancedMesh(geo, mat, count);
     im.castShadow = castShadow;
     im.receiveShadow = true;
     im.frustumCulled = false;
-    const rand = seededRand(seed);
+    im.count = 0;
+    im.visible = false;
     const col = new THREE.Color();
     for (let i = 0; i < count; i++) {
-      const hex = palette[Math.floor(rand() * palette.length)];
-      col.setHex(hex);
-      col.offsetHSL((rand() - 0.5) * 0.03, (rand() - 0.5) * 0.06, (rand() - 0.5) * 0.06);
+      col.setRGB(slotColors[i * 3], slotColors[i * 3 + 1], slotColors[i * 3 + 2]);
       im.setColorAt(i, col);
     }
-    if (im.instanceColor) im.instanceColor.needsUpdate = true;
+    if (im.instanceColor) {
+      im.instanceColor.setUsage(THREE.DynamicDrawUsage);
+      im.instanceColor.needsUpdate = true;
+    }
     group.add(im);
-    return im;
+    instancedMeshes.push(im);
+    return { mesh: im, slotColors };
   };
 
-  const saguaroMesh = makeInstanced(
+  // Shadow-frustum radius around Bronco (sun shadow camera is ±14m; 22m keeps long sunset shadows seamless)
+  const SHADOW_FRUSTUM_HALF = 22;
+
+  const saguaroColors = buildSlotColors(
+    saguaroSlots.length,
+    [0x4f7844, 0x5c844c, 0x476b3d, 0x628b52],
+    1001,
+  );
+  const saguaroShadow = makeInstanced(
     saguaroGeo,
     saguaroMat,
     saguaroSlots.length,
     true,
-    [0x4f7844, 0x5c844c, 0x476b3d, 0x628b52],
-    1001,
+    saguaroColors,
   );
-  const mesaMesh = makeInstanced(
+  const saguaroFar = makeInstanced(
+    saguaroGeo,
+    saguaroMat,
+    saguaroSlots.length,
+    false,
+    saguaroColors,
+  );
+
+  const mesaLayer = makeInstanced(
     mesaGeo,
     mesaMat,
     mesaSlots.length,
     false,
-    [0xb85e38, 0xc77044, 0xa85332, 0xcf804e],
-    1002,
+    buildSlotColors(mesaSlots.length, [0xb85e38, 0xc77044, 0xa85332, 0xcf804e], 1002),
   );
-  const agaveMesh = makeInstanced(
+  const agaveLayer = makeInstanced(
     agaveGeo,
     agaveMat,
     agaveSlots.length,
     false,
-    [0x678861, 0x7b9869, 0x5d7a58, 0x899a62],
-    1003,
+    buildSlotColors(agaveSlots.length, [0x678861, 0x7b9869, 0x5d7a58, 0x899a62], 1003),
   );
-  const desertRockMesh = makeInstanced(
+  // Small ground rocks stay shadow-receivers only (skipping 70+ small boulders from shadow pass)
+  const desertRockLayer = makeInstanced(
     rockGeo,
     desertRockMat,
     desertRockSlots.length,
-    true,
-    [0xb5683d, 0xc47d4e, 0x9c5534, 0xad6d45],
-    1004,
+    false,
+    buildSlotColors(desertRockSlots.length, [0xb5683d, 0xc47d4e, 0x9c5534, 0xad6d45], 1004),
   );
 
+  // Pine trunks sit underneath the 4-tier canopy; canopy casts the tree shadow
   const pineTrunkMesh = new THREE.InstancedMesh(pineTrunkGeo, pineTrunkMat, pineSlots.length);
-  pineTrunkMesh.castShadow = true;
+  pineTrunkMesh.castShadow = false;
   pineTrunkMesh.receiveShadow = true;
   pineTrunkMesh.frustumCulled = false;
+  pineTrunkMesh.count = 0;
+  pineTrunkMesh.visible = false;
   group.add(pineTrunkMesh);
+  instancedMeshes.push(pineTrunkMesh);
 
-  const pineFoliageMesh = makeInstanced(
+  const pineFoliageColors = buildSlotColors(
+    pineSlots.length,
+    [0x244a32, 0x2d593b, 0x1e3f2b, 0x356440, 0x285038],
+    1005,
+  );
+  const pineFoliageShadow = makeInstanced(
     pineFoliageGeo,
     pineFoliageMat,
     pineSlots.length,
     true,
-    [0x244a32, 0x2d593b, 0x1e3f2b, 0x356440, 0x285038],
-    1005,
+    pineFoliageColors,
+  );
+  const pineFoliageFar = makeInstanced(
+    pineFoliageGeo,
+    pineFoliageMat,
+    pineSlots.length,
+    false,
+    pineFoliageColors,
   );
 
-  const fernMesh = makeInstanced(
+  const fernLayer = makeInstanced(
     fernGeo,
     fernMat,
     fernSlots.length,
     false,
-    [0x3c763e, 0x4b8744, 0x336538, 0x59934c],
-    1006,
+    buildSlotColors(fernSlots.length, [0x3c763e, 0x4b8744, 0x336538, 0x59934c], 1006),
   );
-  const forestRockMesh = makeInstanced(
+  const forestRockLayer = makeInstanced(
     rockGeo,
     forestRockMat,
     forestRockSlots.length,
-    true,
-    [0x56635b, 0x4c5851, 0x646f65, 0x465249],
-    1007,
+    false,
+    buildSlotColors(forestRockSlots.length, [0x56635b, 0x4c5851, 0x646f65, 0x465249], 1007),
   );
 
   function wrapLocalZ(baseZ: number, travelZ: number): number {
@@ -486,8 +535,55 @@ export function createBiomePropsSystem(): BiomePropsSystem {
     return shifted - HALF_SPAN_Z;
   }
 
+  function writeTransform(
+    arr: Float32Array,
+    o: number,
+    localX: number,
+    posY: number,
+    localZ: number,
+    yaw: number,
+    finalScale: number,
+    yScale: number,
+    hasSway: boolean,
+    timeFreq: number,
+    swayPhase: number,
+    windSwayAmp: number,
+    pop: number,
+  ): void {
+    if (!hasSway) {
+      // Fast direct yaw-only transform for static mesas & boulders (no Euler/Quaternion overhead)
+      const cy = Math.cos(yaw);
+      const sy = Math.sin(yaw);
+      arr[o] = cy * finalScale;
+      arr[o + 1] = 0;
+      arr[o + 2] = -sy * finalScale;
+      arr[o + 3] = 0;
+      arr[o + 4] = 0;
+      arr[o + 5] = yScale;
+      arr[o + 6] = 0;
+      arr[o + 7] = 0;
+      arr[o + 8] = sy * finalScale;
+      arr[o + 9] = 0;
+      arr[o + 10] = cy * finalScale;
+      arr[o + 11] = 0;
+      arr[o + 12] = localX;
+      arr[o + 13] = posY;
+      arr[o + 14] = localZ;
+      arr[o + 15] = 1;
+    } else {
+      const sway = Math.sin(timeFreq + swayPhase) * windSwayAmp * pop;
+      _pos.set(localX, posY, localZ);
+      _euler.set(sway * 0.55, yaw, sway);
+      _quat.setFromEuler(_euler);
+      _scale.set(finalScale, yScale, finalScale);
+      _mat4.compose(_pos, _quat, _scale);
+      const e = _mat4.elements;
+      for (let k = 0; k < 16; k++) arr[o + k] = e[k];
+    }
+  }
+
   function updateLayer(
-    mesh: THREE.InstancedMesh,
+    layer: ColoredInstanced,
     slots: PropSlot[],
     travelZ: number,
     broncoX: number,
@@ -498,13 +594,29 @@ export function createBiomePropsSystem(): BiomePropsSystem {
     time: number,
     windSwayAmp: number,
     sinkOffset: number,
+    farLayer?: ColoredInstanced,
     coupledMesh?: THREE.InstancedMesh,
   ) {
-    const arr = mesh.instanceMatrix.array as Float32Array;
+    const primaryMesh = layer.mesh;
+    const primaryArr = primaryMesh.instanceMatrix.array as Float32Array;
+    const primaryCol = primaryMesh.instanceColor
+      ? (primaryMesh.instanceColor.array as Float32Array)
+      : null;
+    const farMesh = farLayer ? farLayer.mesh : null;
+    const farArr = farMesh ? (farMesh.instanceMatrix.array as Float32Array) : null;
+    const farCol = farMesh?.instanceColor
+      ? (farMesh.instanceColor.array as Float32Array)
+      : null;
     const coupledArr = coupledMesh ? (coupledMesh.instanceMatrix.array as Float32Array) : null;
+    const slotColors = layer.slotColors;
+
     const twistDir = isForestProp ? -0.45 : 0.45;
     const hasSway = windSwayAmp > 0;
     const timeFreq = time * 1.45;
+
+    let primaryCount = 0;
+    let farCount = 0;
+    let coupledCount = 0;
 
     for (let i = 0; i < slots.length; i++) {
       const s = slots[i];
@@ -523,30 +635,9 @@ export function createBiomePropsSystem(): BiomePropsSystem {
       );
       const rawPresence = isForestProp ? localMorph : 1 - localMorph;
       const pop = springEmerge(rawPresence);
-      const o = i * 16;
 
-      if (pop <= 0.002) {
-        arr[o] = 0.0001;
-        arr[o + 1] = 0;
-        arr[o + 2] = 0;
-        arr[o + 3] = 0;
-        arr[o + 4] = 0;
-        arr[o + 5] = 0.0001;
-        arr[o + 6] = 0;
-        arr[o + 7] = 0;
-        arr[o + 8] = 0;
-        arr[o + 9] = 0;
-        arr[o + 10] = 0.0001;
-        arr[o + 11] = 0;
-        arr[o + 12] = localX;
-        arr[o + 13] = -30;
-        arr[o + 14] = localZ;
-        arr[o + 15] = 1;
-        if (coupledArr) {
-          for (let k = 0; k < 16; k++) coupledArr[o + k] = arr[o + k];
-        }
-        continue;
-      }
+      // Compact out hidden instances instead of submitting degenerate zero-scale matrices
+      if (pop <= 0.002) continue;
 
       const groundY = getTerrainHeight(localX, localZ, travelZ, localMorph);
       const clampedPop = pop < 1 ? pop : 1;
@@ -559,43 +650,96 @@ export function createBiomePropsSystem(): BiomePropsSystem {
       const yScale = finalScale * (0.85 + 0.15 * clampedPop);
       const posY = groundY - 0.14 + emergeLift;
 
-      if (!hasSway) {
-        // Fast direct yaw-only transform for static mesas & boulders (no Euler/Quaternion overhead)
-        const cy = Math.cos(yaw);
-        const sy = Math.sin(yaw);
-        arr[o] = cy * finalScale;
-        arr[o + 1] = 0;
-        arr[o + 2] = -sy * finalScale;
-        arr[o + 3] = 0;
-        arr[o + 4] = 0;
-        arr[o + 5] = yScale;
-        arr[o + 6] = 0;
-        arr[o + 7] = 0;
-        arr[o + 8] = sy * finalScale;
-        arr[o + 9] = 0;
-        arr[o + 10] = cy * finalScale;
-        arr[o + 11] = 0;
-        arr[o + 12] = localX;
-        arr[o + 13] = posY;
-        arr[o + 14] = localZ;
-        arr[o + 15] = 1;
-      } else {
-        const sway = Math.sin(timeFreq + s.swayPhase) * windSwayAmp * pop;
-        _pos.set(localX, posY, localZ);
-        _euler.set(sway * 0.55, yaw, sway);
-        _quat.setFromEuler(_euler);
-        _scale.set(finalScale, yScale, finalScale);
-        _mat4.compose(_pos, _quat, _scale);
-        const e = _mat4.elements;
-        for (let k = 0; k < 16; k++) arr[o + k] = e[k];
-      }
+      const isNearShadow =
+        !farArr ||
+        (Math.abs(localX - broncoX) <= SHADOW_FRUSTUM_HALF &&
+          Math.abs(localZ) <= SHADOW_FRUSTUM_HALF);
 
-      if (coupledArr) {
-        for (let k = 0; k < 16; k++) coupledArr[o + k] = arr[o + k];
+      const ci = i * 3;
+      if (isNearShadow) {
+        const o = primaryCount * 16;
+        writeTransform(
+          primaryArr,
+          o,
+          localX,
+          posY,
+          localZ,
+          yaw,
+          finalScale,
+          yScale,
+          hasSway,
+          timeFreq,
+          s.swayPhase,
+          windSwayAmp,
+          pop,
+        );
+        if (primaryCol) {
+          const dstC = primaryCount * 3;
+          primaryCol[dstC] = slotColors[ci];
+          primaryCol[dstC + 1] = slotColors[ci + 1];
+          primaryCol[dstC + 2] = slotColors[ci + 2];
+        }
+        if (coupledArr) {
+          const co = coupledCount * 16;
+          for (let k = 0; k < 16; k++) coupledArr[co + k] = primaryArr[o + k];
+          coupledCount++;
+        }
+        primaryCount++;
+      } else {
+        const o = farCount * 16;
+        writeTransform(
+          farArr,
+          o,
+          localX,
+          posY,
+          localZ,
+          yaw,
+          finalScale,
+          yScale,
+          hasSway,
+          timeFreq,
+          s.swayPhase,
+          windSwayAmp,
+          pop,
+        );
+        if (farCol) {
+          const dstC = farCount * 3;
+          farCol[dstC] = slotColors[ci];
+          farCol[dstC + 1] = slotColors[ci + 1];
+          farCol[dstC + 2] = slotColors[ci + 2];
+        }
+        if (coupledArr) {
+          const co = coupledCount * 16;
+          for (let k = 0; k < 16; k++) coupledArr[co + k] = farArr[o + k];
+          coupledCount++;
+        }
+        farCount++;
       }
     }
-    mesh.instanceMatrix.needsUpdate = true;
-    if (coupledMesh) coupledMesh.instanceMatrix.needsUpdate = true;
+
+    primaryMesh.count = primaryCount;
+    primaryMesh.visible = primaryCount > 0;
+    if (primaryCount > 0) {
+      primaryMesh.instanceMatrix.needsUpdate = true;
+      if (primaryMesh.instanceColor) primaryMesh.instanceColor.needsUpdate = true;
+    }
+
+    if (farMesh) {
+      farMesh.count = farCount;
+      farMesh.visible = farCount > 0;
+      if (farCount > 0) {
+        farMesh.instanceMatrix.needsUpdate = true;
+        if (farMesh.instanceColor) farMesh.instanceColor.needsUpdate = true;
+      }
+    }
+
+    if (coupledMesh) {
+      coupledMesh.count = coupledCount;
+      coupledMesh.visible = coupledCount > 0;
+      if (coupledCount > 0) {
+        coupledMesh.instanceMatrix.needsUpdate = true;
+      }
+    }
   }
 
   let prevTravelZ = Number.NaN;
@@ -620,15 +764,31 @@ export function createBiomePropsSystem(): BiomePropsSystem {
       const desertVisible = biomeProgress < 0.9995;
       const forestVisible = biomeProgress > 0.0005;
 
-      saguaroMesh.visible = desertVisible;
-      mesaMesh.visible = desertVisible;
-      agaveMesh.visible = desertVisible;
-      desertRockMesh.visible = desertVisible;
+      if (!desertVisible) {
+        saguaroShadow.mesh.visible = false;
+        saguaroShadow.mesh.count = 0;
+        saguaroFar.mesh.visible = false;
+        saguaroFar.mesh.count = 0;
+        mesaLayer.mesh.visible = false;
+        mesaLayer.mesh.count = 0;
+        agaveLayer.mesh.visible = false;
+        agaveLayer.mesh.count = 0;
+        desertRockLayer.mesh.visible = false;
+        desertRockLayer.mesh.count = 0;
+      }
 
-      pineTrunkMesh.visible = forestVisible;
-      pineFoliageMesh.visible = forestVisible;
-      fernMesh.visible = forestVisible;
-      forestRockMesh.visible = forestVisible;
+      if (!forestVisible) {
+        pineTrunkMesh.visible = false;
+        pineTrunkMesh.count = 0;
+        pineFoliageShadow.mesh.visible = false;
+        pineFoliageShadow.mesh.count = 0;
+        pineFoliageFar.mesh.visible = false;
+        pineFoliageFar.mesh.count = 0;
+        fernLayer.mesh.visible = false;
+        fernLayer.mesh.count = 0;
+        forestRockLayer.mesh.visible = false;
+        forestRockLayer.mesh.count = 0;
+      }
 
       const spatialChanged =
         Number.isNaN(prevTravelZ) ||
@@ -644,7 +804,7 @@ export function createBiomePropsSystem(): BiomePropsSystem {
         const forceDesert = !prevDesertVisible;
         if (forceDesert || spatialChanged || timeChanged) {
           updateLayer(
-            saguaroMesh,
+            saguaroShadow,
             saguaroSlots,
             travelZ,
             broncoX,
@@ -655,9 +815,10 @@ export function createBiomePropsSystem(): BiomePropsSystem {
             time,
             0.006,
             1.8,
+            saguaroFar,
           );
           updateLayer(
-            agaveMesh,
+            agaveLayer,
             agaveSlots,
             travelZ,
             broncoX,
@@ -672,7 +833,7 @@ export function createBiomePropsSystem(): BiomePropsSystem {
         }
         if (forceDesert || spatialChanged) {
           updateLayer(
-            mesaMesh,
+            mesaLayer,
             mesaSlots,
             travelZ,
             broncoX,
@@ -685,7 +846,7 @@ export function createBiomePropsSystem(): BiomePropsSystem {
             4.2,
           );
           updateLayer(
-            desertRockMesh,
+            desertRockLayer,
             desertRockSlots,
             travelZ,
             broncoX,
@@ -705,7 +866,7 @@ export function createBiomePropsSystem(): BiomePropsSystem {
         const forceForest = !prevForestVisible;
         if (forceForest || spatialChanged || timeChanged) {
           updateLayer(
-            pineFoliageMesh,
+            pineFoliageShadow,
             pineSlots,
             travelZ,
             broncoX,
@@ -716,10 +877,11 @@ export function createBiomePropsSystem(): BiomePropsSystem {
             time,
             0.022,
             2.8,
+            pineFoliageFar,
             pineTrunkMesh,
           );
           updateLayer(
-            fernMesh,
+            fernLayer,
             fernSlots,
             travelZ,
             broncoX,
@@ -734,7 +896,7 @@ export function createBiomePropsSystem(): BiomePropsSystem {
         }
         if (forceForest || spatialChanged) {
           updateLayer(
-            forestRockMesh,
+            forestRockLayer,
             forestRockSlots,
             travelZ,
             broncoX,
@@ -759,6 +921,7 @@ export function createBiomePropsSystem(): BiomePropsSystem {
       prevForestVisible = forestVisible;
     },
     dispose: () => {
+      for (const im of instancedMeshes) im.dispose();
       for (const g of geometries) g.dispose();
       for (const m of materials) m.dispose();
     },

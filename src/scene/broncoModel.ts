@@ -28,11 +28,15 @@ export interface BroncoModelHandle {
   dispose: () => void;
 }
 
-function prepNonIndexed(geo: THREE.BufferGeometry): THREE.BufferGeometry {
+function prepNonIndexed(geo: THREE.BufferGeometry, keepUv = false): THREE.BufferGeometry {
   const g = geo.index ? geo.toNonIndexed() : geo.clone();
   if (!g.attributes.normal) g.computeVertexNormals();
+  if (keepUv && !g.attributes.uv) {
+    const count = g.attributes.position.count;
+    g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+  }
   for (const attr of Object.keys(g.attributes)) {
-    if (attr !== 'position' && attr !== 'normal') {
+    if (attr !== 'position' && attr !== 'normal' && !(keepUv && attr === 'uv')) {
       g.deleteAttribute(attr);
     }
   }
@@ -184,7 +188,7 @@ function mergeStaticMeshesInContainer(
 export function createBroncoModel(
   textures: ProceduralTexturePack,
   initialPaint: PaintFinish,
-  isSoftwareGl: boolean,
+  _isSoftwareGl: boolean,
 ): BroncoModelHandle {
   const root = new THREE.Group();
   root.name = 'BroncoRoot';
@@ -332,16 +336,16 @@ export function createBroncoModel(
   const glassMat = trackMat(
     new THREE.MeshPhysicalMaterial({
       color: 0x162129,
-      metalness: 0.06,
-      roughness: 0.06,
-      clearcoat: 0.95,
-      clearcoatRoughness: 0.06,
-      envMapIntensity: 0.95,
-      transmission: isSoftwareGl ? 0 : 0.56,
+      metalness: 0.08,
+      roughness: 0.05,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.05,
+      reflectivity: 1.0,
+      envMapIntensity: 1.15,
+      transmission: 0,
       transparent: true,
-      opacity: isSoftwareGl ? 0.58 : 0.82,
+      opacity: 0.62,
       ior: 1.52,
-      thickness: 0.14,
       depthWrite: false,
     }),
   );
@@ -1303,6 +1307,7 @@ export function createBroncoModel(
       transparent: true,
       depthWrite: false,
       side: THREE.DoubleSide,
+      forceSinglePass: true,
       blending: THREE.AdditiveBlending,
       fog: false,
       uniforms: headlightBeamUniforms,
@@ -1313,8 +1318,8 @@ export function createBroncoModel(
         void main() {
           vUv = uv;
           vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-          vNormalView = normalize(normalMatrix * normal);
-          vViewDir = normalize(-mvPos.xyz);
+          vNormalView = normalize(normalMatrix * normal + vec3(1e-6));
+          vViewDir = normalize(-mvPos.xyz + vec3(1e-6));
           gl_Position = projectionMatrix * mvPos;
         }
       `,
@@ -1326,9 +1331,9 @@ export function createBroncoModel(
         varying vec3 vViewDir;
         void main() {
           // vUv.y = 1 at lamp origin, 0 at far cone end
-          float edgeSoft = pow(abs(dot(vNormalView, vViewDir)), 1.65);
+          float edgeSoft = pow(max(1e-4, abs(dot(vNormalView, vViewDir))), 1.65);
           float nearSoft = smoothstep(1.0, 0.90, vUv.y);
-          float farFade = pow(clamp(vUv.y, 0.0, 1.0), 1.75);
+          float farFade = pow(max(1e-4, clamp(vUv.y, 0.0, 1.0)), 1.75);
           float alpha = edgeSoft * nearSoft * farFade * uOpacity;
           if (alpha < 0.002) discard;
           gl_FragColor = vec4(uColor, alpha);
@@ -1698,11 +1703,11 @@ export function createBroncoModel(
     new THREE.Vector2(0.415, tireHalfW),
     new THREE.Vector2(0.285, tireHalfW * 0.86),
   ];
-  const tireCarcassGeo = trackGeo(new THREE.LatheGeometry(tirePoints, 32));
+  const tireCarcassGeo = new THREE.LatheGeometry(tirePoints, 32);
   tireCarcassGeo.rotateZ(Math.PI / 2);
 
-  // Real 3D Molded Shoulder & Center Knobby Tread Blocks merged into a single fast BufferGeometry!
-  const treadLugParts: THREE.BufferGeometry[] = [];
+  // Merge lathe carcass + 3D molded shoulder & center knobby tread blocks into one fast BufferGeometry
+  const tireCompleteParts: THREE.BufferGeometry[] = [prepNonIndexed(tireCarcassGeo, true)];
   const lugCount = 24;
   for (let i = 0; i < lugCount; i++) {
     const ang = (i / lugCount) * Math.PI * 2;
@@ -1714,16 +1719,16 @@ export function createBroncoModel(
       const lug = new THREE.BoxGeometry(0.115, 0.032, 0.068);
       lug.translate(side * 0.105, wheelRadius - 0.01, 0);
       lug.rotateX(a);
-      treadLugParts.push(prepNonIndexed(lug));
+      tireCompleteParts.push(prepNonIndexed(lug, true));
     }
     // Center staggered mud-terrain tread block
     const cLug = new THREE.BoxGeometry(0.095, 0.028, 0.072);
     cLug.translate((i % 2 === 0 ? 1 : -1) * 0.018, wheelRadius - 0.008, 0);
     cLug.rotateX(ang + 0.06);
-    treadLugParts.push(prepNonIndexed(cLug));
+    tireCompleteParts.push(prepNonIndexed(cLug, true));
   }
-  const tireLugsGeo = trackGeo(mergeGeometries(treadLugParts, false));
-  for (const p of treadLugParts) p.dispose();
+  const tireCompleteGeo = trackGeo(mergeGeometries(tireCompleteParts, false));
+  for (const p of tireCompleteParts) p.dispose();
 
   // Textured sidewall discs (carry the radial 35x12.50R17 sidewall armor bump map!)
   const sidewallRingGeo = trackGeo(new THREE.RingGeometry(0.29, 0.465, 32));
@@ -1781,14 +1786,10 @@ export function createBroncoModel(
     const wheelGroup = new THREE.Group();
     const outSign = isLeft ? -1 : 1;
 
-    const carcass = new THREE.Mesh(tireCarcassGeo, tireTreadMat);
-    carcass.castShadow = true;
-    carcass.receiveShadow = true;
-    wheelGroup.add(carcass);
-
-    const lugs = new THREE.Mesh(tireLugsGeo, tireTreadMat);
-    lugs.castShadow = true;
-    wheelGroup.add(lugs);
+    const tireMesh = new THREE.Mesh(tireCompleteGeo, tireTreadMat);
+    tireMesh.castShadow = true;
+    tireMesh.receiveShadow = true;
+    wheelGroup.add(tireMesh);
 
     // Outer textured sidewall with radial 35x12.50R17 bump detail
     const outerSidewall = new THREE.Mesh(sidewallRingGeo, tireSidewallMat);
@@ -1861,33 +1862,31 @@ export function createBroncoModel(
   rearLeftHub.position.set(-wheelTrackHalf, wheelRadius, rearAxleZ);
   const wheelRL = buildSpinningWheel(true);
   rearLeftHub.add(wheelRL);
-  const calRL = new THREE.Mesh(caliperGeo, caliperRedMat);
-  calRL.position.set(0.07, 0.04, -0.155);
-  rearLeftHub.add(calRL);
   root.add(rearLeftHub);
+
+  const calRL = new THREE.Mesh(caliperGeo, caliperRedMat);
+  calRL.position.set(-wheelTrackHalf + 0.07, wheelRadius + 0.04, rearAxleZ - 0.155);
+  root.add(calRL);
 
   const rearRightHub = new THREE.Group();
   rearRightHub.position.set(wheelTrackHalf, wheelRadius, rearAxleZ);
   const wheelRR = buildSpinningWheel(false);
   rearRightHub.add(wheelRR);
-  const calRR = new THREE.Mesh(caliperGeo, caliperRedMat);
-  calRR.position.set(-0.07, 0.04, -0.155);
-  rearRightHub.add(calRR);
   root.add(rearRightHub);
+
+  const calRR = new THREE.Mesh(caliperGeo, caliperRedMat);
+  calRR.position.set(wheelTrackHalf - 0.07, wheelRadius + 0.04, rearAxleZ - 0.155);
+  root.add(calRR);
 
   const spinningWheels = [wheelFL, wheelFR, wheelRL, wheelRR];
 
   // =========================================================================
   // 11. MERGE STATIC SAME-MATERIAL SUB-MESHES TO CUT MAIN & SHADOW DRAW CALLS
   // =========================================================================
-  const excludeMaterials = new Set<THREE.Material>([
-    headlightHaloMat,
-    amberDrlMat,
-    taillightMat,
-    reverseLampMat,
-    lightbarEmissiveMat,
-    dashScreenMat,
-  ]);
+  // Emissive lamps share material-level emissiveIntensity updates, so matching static lamp
+  // meshes (halos, amber DRLs/markers/fog pods, taillights, reverse lamps) merge cleanly!
+  // Static rear spareWheel also merges into matching bodyGroup material buckets.
+  const excludeMaterials = new Set<THREE.Material>([dashScreenMat]);
 
   const excludeObjects = new Set<THREE.Object3D>([
     contactShadowMesh,
@@ -1901,7 +1900,6 @@ export function createBroncoModel(
     headlightSpotL,
     headlightSpotR,
     roofLightbarSpot,
-    spareWheel,
     frontLeftPivot,
     frontRightPivot,
     rearLeftHub,

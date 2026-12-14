@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { getLocalBiomeFactor, getTerrainHeight } from './terrain';
 import type { ProceduralTexturePack } from './textures';
 
@@ -28,14 +29,50 @@ function easeOutCubic(t: number): number {
   return 1 - inv * inv * inv;
 }
 
+function prepCampGeo(geo: THREE.BufferGeometry, keepUv = false): THREE.BufferGeometry {
+  const g = geo.index ? geo.toNonIndexed() : geo.clone();
+  if (!g.attributes.normal) {
+    g.computeVertexNormals();
+  }
+  if (keepUv && !g.attributes.uv) {
+    const count = g.attributes.position.count;
+    g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+  }
+  for (const attr of Object.keys(g.attributes)) {
+    if (attr !== 'position' && attr !== 'normal' && !(keepUv && attr === 'uv')) {
+      g.deleteAttribute(attr);
+    }
+  }
+  geo.dispose();
+  return g;
+}
+
+function mergeCampParts(
+  parts: THREE.BufferGeometry[],
+  trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
+): THREE.BufferGeometry {
+  const merged = mergeGeometries(parts, false);
+  for (const p of parts) p.dispose();
+  if (!merged) {
+    throw new Error('Failed to merge Camp Mode geometries');
+  }
+  return trackGeo(merged);
+}
+
 export function createCampModeSystem(textures: ProceduralTexturePack): CampModeSystem {
+  // Keep top-level vehicleGroup and worldGroup permanently visible so lanternLight &
+  // fireLight remain in the scene light list (intensity = 0 when stowed) and never
+  // change NUM_POINT_LIGHTS or trigger runtime shader recompilation stalls.
   const vehicleGroup = new THREE.Group();
   vehicleGroup.name = 'BroncoCampVehicleRig';
-  vehicleGroup.visible = false;
+
+  const vehicleVisualGroup = new THREE.Group();
+  vehicleVisualGroup.name = 'BroncoCampVehicleVisuals';
+  vehicleVisualGroup.visible = false;
+  vehicleGroup.add(vehicleVisualGroup);
 
   const worldGroup = new THREE.Group();
   worldGroup.name = 'BroncoCampWorldProps';
-  worldGroup.visible = false;
 
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
@@ -66,6 +103,7 @@ export function createCampModeSystem(textures: ProceduralTexturePack): CampModeS
       metalness: 0.02,
       roughness: 0.92,
       side: THREE.DoubleSide,
+      shadowSide: THREE.FrontSide,
     }),
   );
 
@@ -75,6 +113,7 @@ export function createCampModeSystem(textures: ProceduralTexturePack): CampModeS
       metalness: 0.02,
       roughness: 0.9,
       side: THREE.DoubleSide,
+      shadowSide: THREE.FrontSide,
     }),
   );
 
@@ -146,17 +185,19 @@ export function createCampModeSystem(textures: ProceduralTexturePack): CampModeS
   // =========================================================================
   const tentRoot = new THREE.Group();
   tentRoot.position.set(0, 2.38, 0.64);
-  vehicleGroup.add(tentRoot);
+  vehicleVisualGroup.add(tentRoot);
 
-  // 4 steel mounting clamps down to the expedition roof rack
-  const clampGeo = trackGeo(new THREE.BoxGeometry(0.08, 0.22, 0.14));
+  // 4 steel mounting clamps down to the expedition roof rack (merged into 1 draw call)
+  const clampParts: THREE.BufferGeometry[] = [];
   for (const sx of [-0.66, 0.66]) {
     for (const sz of [-0.68, 0.68]) {
-      const clamp = new THREE.Mesh(clampGeo, darkTrimMat);
-      clamp.position.set(sx, -0.09, sz);
-      tentRoot.add(clamp);
+      const clampGeo = new THREE.BoxGeometry(0.08, 0.22, 0.14);
+      clampGeo.translate(sx, -0.09, sz);
+      clampParts.push(prepCampGeo(clampGeo));
     }
   }
+  const clampsMesh = new THREE.Mesh(mergeCampParts(clampParts, trackGeo), darkTrimMat);
+  tentRoot.add(clampsMesh);
 
   // Lower black composite hardshell pan
   const lowerPan = new THREE.Mesh(
@@ -196,72 +237,77 @@ export function createCampModeSystem(textures: ProceduralTexturePack): CampModeS
 
   const tentLen = 1.84;
   const maxRearRise = 0.98;
-  const sideWallShape = new THREE.Shape();
-  sideWallShape.moveTo(0, 0);
-  sideWallShape.lineTo(tentLen, 0);
-  sideWallShape.lineTo(tentLen, maxRearRise);
-  sideWallShape.lineTo(0, 0.06);
-  sideWallShape.closePath();
+  const sideWallShapeLeft = new THREE.Shape();
+  sideWallShapeLeft.moveTo(0, 0);
+  sideWallShapeLeft.lineTo(tentLen, 0);
+  sideWallShapeLeft.lineTo(tentLen, maxRearRise);
+  sideWallShapeLeft.lineTo(0, 0.06);
+  sideWallShapeLeft.closePath();
 
-  const sideWallGeo = trackGeo(new THREE.ShapeGeometry(sideWallShape));
-  // Shape is in (+X, +Y); rotateY(-PI/2) maps +X -> +Z, +Y -> +Y
-  sideWallGeo.rotateY(-Math.PI / 2);
+  const sideWallShapeRight = new THREE.Shape();
+  sideWallShapeRight.moveTo(0, 0);
+  sideWallShapeRight.lineTo(0, 0.06);
+  sideWallShapeRight.lineTo(-tentLen, maxRearRise);
+  sideWallShapeRight.lineTo(-tentLen, 0);
+  sideWallShapeRight.closePath();
+
+  // Merge all 3 canvas walls, 3 window frames, and 3 glowing window panes by material (9 -> 3 calls)
+  const canvasWallParts: THREE.BufferGeometry[] = [];
+  const winFrameParts: THREE.BufferGeometry[] = [];
+  const winPaneParts: THREE.BufferGeometry[] = [];
 
   for (const side of [-1, 1]) {
-    const wall = new THREE.Mesh(sideWallGeo, canvasKhakiMat);
-    wall.position.set(side * 0.63, 0, 0);
-    wall.castShadow = true;
-    canvasPivot.add(wall);
+    const wallGeo = new THREE.ShapeGeometry(side < 0 ? sideWallShapeLeft : sideWallShapeRight);
+    // Outward-facing normals (-X on left wall, +X on right wall) so shadowSide: FrontSide casts clean shadows
+    wallGeo.rotateY(side < 0 ? -Math.PI / 2 : Math.PI / 2);
+    wallGeo.translate(side * 0.63, 0, 0);
+    canvasWallParts.push(prepCampGeo(wallGeo));
 
     // Warm glowing interior window panel + dark zippered fabric border
-    const winFrame = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.025, 0.34, 0.62)),
-      darkTrimMat,
-    );
-    winFrame.position.set(side * 0.635, 0.38, 1.24);
-    canvasPivot.add(winFrame);
+    const winFrameGeo = new THREE.BoxGeometry(0.025, 0.34, 0.62);
+    winFrameGeo.translate(side * 0.635, 0.38, 1.24);
+    winFrameParts.push(prepCampGeo(winFrameGeo));
 
-    const winPane = new THREE.Mesh(
-      trackGeo(new THREE.PlaneGeometry(0.54, 0.27)),
-      windowGlowMat,
-    );
-    winPane.position.set(side * 0.65, 0.38, 1.24);
-    winPane.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2;
-    canvasPivot.add(winPane);
+    const winPaneGeo = new THREE.PlaneGeometry(0.54, 0.27);
+    winPaneGeo.rotateY(side > 0 ? Math.PI / 2 : -Math.PI / 2);
+    winPaneGeo.translate(side * 0.65, 0.38, 1.24);
+    winPaneParts.push(prepCampGeo(winPaneGeo));
   }
 
   // Rear canvas wall with cozy arched glowing entrance window
-  const rearCanvas = new THREE.Mesh(
-    trackGeo(new THREE.PlaneGeometry(1.26, maxRearRise)),
-    canvasKhakiMat,
-  );
-  rearCanvas.position.set(0, maxRearRise * 0.5, tentLen);
-  canvasPivot.add(rearCanvas);
+  const rearCanvasGeo = new THREE.PlaneGeometry(1.26, maxRearRise);
+  rearCanvasGeo.translate(0, maxRearRise * 0.5, tentLen);
+  canvasWallParts.push(prepCampGeo(rearCanvasGeo));
 
-  const rearWinFrame = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.62, 0.56, 0.024)),
-    darkTrimMat,
-  );
-  rearWinFrame.position.set(0, 0.44, tentLen + 0.005);
-  canvasPivot.add(rearWinFrame);
+  const rearWinFrameGeo = new THREE.BoxGeometry(0.62, 0.56, 0.024);
+  rearWinFrameGeo.translate(0, 0.44, tentLen + 0.005);
+  winFrameParts.push(prepCampGeo(rearWinFrameGeo));
 
-  const rearWinPane = new THREE.Mesh(
-    trackGeo(new THREE.PlaneGeometry(0.52, 0.46)),
-    windowGlowMat,
-  );
-  rearWinPane.position.set(0, 0.44, tentLen + 0.02);
-  canvasPivot.add(rearWinPane);
+  const rearWinPaneGeo = new THREE.PlaneGeometry(0.52, 0.46);
+  rearWinPaneGeo.translate(0, 0.44, tentLen + 0.02);
+  winPaneParts.push(prepCampGeo(rearWinPaneGeo));
 
-  // Twin hydraulic gas struts inside the tent wedge
-  const strutGeo = trackGeo(new THREE.CylinderGeometry(0.012, 0.012, 0.92, 8));
-  const struts: THREE.Mesh[] = [];
+  const tentCanvasMesh = new THREE.Mesh(mergeCampParts(canvasWallParts, trackGeo), canvasKhakiMat);
+  tentCanvasMesh.castShadow = true;
+  canvasPivot.add(tentCanvasMesh);
+
+  const tentWinFramesMesh = new THREE.Mesh(mergeCampParts(winFrameParts, trackGeo), darkTrimMat);
+  canvasPivot.add(tentWinFramesMesh);
+
+  const tentWinPanesMesh = new THREE.Mesh(mergeCampParts(winPaneParts, trackGeo), windowGlowMat);
+  canvasPivot.add(tentWinPanesMesh);
+
+  // Twin hydraulic gas struts inside the tent wedge (merged around shared X-tilt pivot)
+  const strutParts: THREE.BufferGeometry[] = [];
   for (const side of [-1, 1]) {
-    const st = new THREE.Mesh(strutGeo, aluMat);
-    st.position.set(side * 0.60, 0.45, 1.48);
-    st.rotation.x = 0.25;
-    canvasPivot.add(st);
-    struts.push(st);
+    const stGeo = new THREE.CylinderGeometry(0.012, 0.012, 0.92, 8);
+    stGeo.translate(side * 0.60, 0, 0);
+    strutParts.push(prepCampGeo(stGeo));
   }
+  const strutsMesh = new THREE.Mesh(mergeCampParts(strutParts, trackGeo), aluMat);
+  strutsMesh.position.set(0, 0.45, 1.48);
+  strutsMesh.rotation.x = 0.25;
+  canvasPivot.add(strutsMesh);
 
   // Telescoping Aluminum Ladder angled down to ground on passenger-rear side
   const ladderPivot = new THREE.Group();
@@ -273,34 +319,38 @@ export function createCampModeSystem(textures: ProceduralTexturePack): CampModeS
   ladderPivot.add(ladderExtend);
 
   const ladderLen = 2.52;
-  const ladderRailGeo = trackGeo(new THREE.CylinderGeometry(0.018, 0.018, ladderLen, 8));
+  const ladderAluParts: THREE.BufferGeometry[] = [];
+  const ladderFootParts: THREE.BufferGeometry[] = [];
+
   for (const rz of [-0.18, 0.18]) {
-    const rail = new THREE.Mesh(ladderRailGeo, aluMat);
-    rail.position.set(0, -ladderLen * 0.5, rz);
-    rail.castShadow = true;
-    ladderExtend.add(rail);
+    const railGeo = new THREE.CylinderGeometry(0.018, 0.018, ladderLen, 8);
+    railGeo.translate(0, -ladderLen * 0.5, rz);
+    ladderAluParts.push(prepCampGeo(railGeo));
 
-    const footPad = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.06, 0.035, 0.06)),
-      darkTrimMat,
-    );
-    footPad.position.set(0, -ladderLen, rz);
-    ladderExtend.add(footPad);
+    const footGeo = new THREE.BoxGeometry(0.06, 0.035, 0.06);
+    footGeo.translate(0, -ladderLen, rz);
+    ladderFootParts.push(prepCampGeo(footGeo));
   }
 
-  const rungGeo = trackGeo(new THREE.BoxGeometry(0.032, 0.022, 0.36));
   for (let i = 1; i <= 8; i++) {
-    const rung = new THREE.Mesh(rungGeo, aluMat);
-    rung.position.set(0, -i * (ladderLen / 8.8), 0);
-    ladderExtend.add(rung);
+    const rungGeo = new THREE.BoxGeometry(0.032, 0.022, 0.36);
+    rungGeo.translate(0, -i * (ladderLen / 8.8), 0);
+    ladderAluParts.push(prepCampGeo(rungGeo));
   }
+
+  const ladderAluMesh = new THREE.Mesh(mergeCampParts(ladderAluParts, trackGeo), aluMat);
+  ladderAluMesh.castShadow = true;
+  ladderExtend.add(ladderAluMesh);
+
+  const ladderFeetMesh = new THREE.Mesh(mergeCampParts(ladderFootParts, trackGeo), darkTrimMat);
+  ladderExtend.add(ladderFeetMesh);
 
   // =========================================================================
   // 2. PASSENGER-SIDE OVERLAND AWNING + SUPPORT LEGS + HANGING LANTERN
   // =========================================================================
   const awningRoot = new THREE.Group();
   awningRoot.position.set(0.73, 2.20, 0.60);
-  vehicleGroup.add(awningRoot);
+  vehicleVisualGroup.add(awningRoot);
 
   // Protective dark awning housing rail
   const awningCase = new THREE.Mesh(
@@ -325,67 +375,64 @@ export function createCampModeSystem(textures: ProceduralTexturePack): CampModeS
   canopyMesh.receiveShadow = true;
   canopyExtend.add(canopyMesh);
 
-  // Side rafters & outer aluminum lead beam
-  const rafterGeo = trackGeo(new THREE.CylinderGeometry(0.014, 0.014, awningSpan, 8));
-  rafterGeo.rotateZ(Math.PI / 2);
+  // Side rafters & outer aluminum lead beam (merged into 1 draw call)
+  const canopyAluParts: THREE.BufferGeometry[] = [];
   for (const rz of [-0.90, 0.90]) {
-    const rafter = new THREE.Mesh(rafterGeo, aluMat);
-    rafter.position.set(awningSpan * 0.5, -0.025, rz);
-    canopyExtend.add(rafter);
+    const rafterGeo = new THREE.CylinderGeometry(0.014, 0.014, awningSpan, 8);
+    rafterGeo.rotateZ(Math.PI / 2);
+    rafterGeo.translate(awningSpan * 0.5, -0.025, rz);
+    canopyAluParts.push(prepCampGeo(rafterGeo));
   }
+  const leadBarGeo = new THREE.BoxGeometry(0.05, 0.055, 1.92);
+  leadBarGeo.translate(awningSpan, -0.015, 0);
+  canopyAluParts.push(prepCampGeo(leadBarGeo));
+  const canopyFrameMesh = new THREE.Mesh(mergeCampParts(canopyAluParts, trackGeo), aluMat);
+  canopyExtend.add(canopyFrameMesh);
 
-  const leadBar = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.05, 0.055, 1.92)),
-    aluMat,
-  );
-  leadBar.position.set(awningSpan, -0.015, 0);
-  canopyExtend.add(leadBar);
-
-  // Outer telescoping aluminum support legs (positioned at outer end of canopy)
+  // Outer telescoping aluminum support legs (positioned at outer end of canopy; scaled uniformly in Y)
   const legOuterGroup = new THREE.Group();
   legOuterGroup.position.set(awningSpan * Math.cos(0.095) + 0.04, -awningSpan * Math.sin(0.095), 0);
   awningRoot.add(legOuterGroup);
 
   const legLen = 2.02;
-  const legGeo = trackGeo(new THREE.CylinderGeometry(0.016, 0.014, legLen, 8));
-  const legs: THREE.Group[] = [];
+  const legPoleParts: THREE.BufferGeometry[] = [];
+  const legFootParts: THREE.BufferGeometry[] = [];
   for (const lz of [-0.88, 0.88]) {
-    const legPivot = new THREE.Group();
-    legPivot.position.set(0, 0, lz);
-    const legPole = new THREE.Mesh(legGeo, aluMat);
-    legPole.position.set(0, -legLen * 0.5, 0);
-    legPole.castShadow = true;
-    legPivot.add(legPole);
+    const poleGeo = new THREE.CylinderGeometry(0.016, 0.014, legLen, 8);
+    poleGeo.translate(0, -legLen * 0.5, lz);
+    legPoleParts.push(prepCampGeo(poleGeo));
 
-    const legFoot = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.036, 0.04, 0.025, 8)),
-      darkTrimMat,
-    );
-    legFoot.position.set(0, -legLen, 0);
-    legPivot.add(legFoot);
-
-    legOuterGroup.add(legPivot);
-    legs.push(legPivot);
+    const footGeo = new THREE.CylinderGeometry(0.036, 0.04, 0.025, 8);
+    footGeo.translate(0, -legLen, lz);
+    legFootParts.push(prepCampGeo(footGeo));
   }
+  const legPolesMesh = new THREE.Mesh(mergeCampParts(legPoleParts, trackGeo), aluMat);
+  legPolesMesh.castShadow = true;
+  legOuterGroup.add(legPolesMesh);
+
+  const legFeetMesh = new THREE.Mesh(mergeCampParts(legFootParts, trackGeo), darkTrimMat);
+  legOuterGroup.add(legFeetMesh);
 
   // Hanging Warm Camp Lantern under the awning
   const lanternPivot = new THREE.Group();
   lanternPivot.position.set(1.75, -0.15, -0.06);
   awningRoot.add(lanternPivot);
 
-  const lanternCord = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.005, 0.005, 0.30, 6)),
-    darkTrimMat,
-  );
-  lanternCord.position.set(0, -0.15, 0);
-  lanternPivot.add(lanternCord);
+  const lanternMetalParts: THREE.BufferGeometry[] = [];
+  const lanternCordGeo = new THREE.CylinderGeometry(0.005, 0.005, 0.30, 6);
+  lanternCordGeo.translate(0, -0.15, 0);
+  lanternMetalParts.push(prepCampGeo(lanternCordGeo));
 
-  const lanternCap = new THREE.Mesh(
-    trackGeo(new THREE.ConeGeometry(0.085, 0.055, 12)),
-    darkTrimMat,
-  );
-  lanternCap.position.set(0, -0.31, 0);
-  lanternPivot.add(lanternCap);
+  const lanternCapGeo = new THREE.ConeGeometry(0.085, 0.055, 12);
+  lanternCapGeo.translate(0, -0.31, 0);
+  lanternMetalParts.push(prepCampGeo(lanternCapGeo));
+
+  const lanternBaseGeo = new THREE.CylinderGeometry(0.062, 0.068, 0.04, 12);
+  lanternBaseGeo.translate(0, -0.47, 0);
+  lanternMetalParts.push(prepCampGeo(lanternBaseGeo));
+
+  const lanternMetalMesh = new THREE.Mesh(mergeCampParts(lanternMetalParts, trackGeo), darkTrimMat);
+  lanternPivot.add(lanternMetalMesh);
 
   const lanternGlobe = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.048, 0.044, 0.13, 12)),
@@ -394,21 +441,16 @@ export function createCampModeSystem(textures: ProceduralTexturePack): CampModeS
   lanternGlobe.position.set(0, -0.39, 0);
   lanternPivot.add(lanternGlobe);
 
-  const lanternBase = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.062, 0.068, 0.04, 12)),
-    darkTrimMat,
-  );
-  lanternBase.position.set(0, -0.47, 0);
-  lanternPivot.add(lanternBase);
-
+  // Permanently attached directly to visible vehicleGroup (outside hidden visual groups)
   const lanternLight = new THREE.PointLight(0xffb866, 0, 11, 1.7);
-  lanternLight.position.set(0, -0.42, 0);
-  lanternPivot.add(lanternLight);
+  lanternLight.position.set(2.48, 1.63, 0.54);
+  vehicleGroup.add(lanternLight);
 
   // =========================================================================
   // 3. GROUND STONE-RING CAMPFIRE + CUSTOM FLAME SHADER + RISING EMBERS
   // =========================================================================
   const fireGroup = new THREE.Group();
+  fireGroup.visible = false;
   worldGroup.add(fireGroup);
 
   // Ash & glowing ember bed disc
@@ -417,39 +459,54 @@ export function createCampModeSystem(textures: ProceduralTexturePack): CampModeS
   coalBed.position.y = 0.03;
   fireGroup.add(coalBed);
 
-  // Weathered Stone Ring (11 irregular stones)
-  const stoneGeo = trackGeo(new THREE.DodecahedronGeometry(0.15, 0));
+  // Weathered Stone Ring (11 irregular stones merged into 1 draw call)
+  const stoneParts: THREE.BufferGeometry[] = [];
   const stoneCount = 11;
+  const stoneMat4 = new THREE.Matrix4();
+  const stonePos = new THREE.Vector3();
+  const stoneQuat = new THREE.Quaternion();
+  const stoneEuler = new THREE.Euler();
+  const stoneScale = new THREE.Vector3();
   for (let i = 0; i < stoneCount; i++) {
     const ang = (i / stoneCount) * Math.PI * 2;
     const rad = 0.56 + Math.sin(i * 3.7) * 0.05;
-    const st = new THREE.Mesh(stoneGeo, stoneMat);
-    st.position.set(Math.cos(ang) * rad, 0.09, Math.sin(ang) * rad);
-    st.scale.set(
+    const stGeo = new THREE.DodecahedronGeometry(0.15, 0);
+    stonePos.set(Math.cos(ang) * rad, 0.09, Math.sin(ang) * rad);
+    stoneEuler.set(i * 0.7, ang + i * 0.4, i * 0.3);
+    stoneQuat.setFromEuler(stoneEuler);
+    stoneScale.set(
       1.0 + Math.sin(i * 2.1) * 0.25,
       0.65 + Math.cos(i * 4.3) * 0.18,
       0.95 + Math.cos(i * 1.9) * 0.22,
     );
-    st.rotation.set(i * 0.7, ang + i * 0.4, i * 0.3);
-    st.castShadow = true;
-    st.receiveShadow = true;
-    fireGroup.add(st);
+    stoneMat4.compose(stonePos, stoneQuat, stoneScale);
+    stGeo.applyMatrix4(stoneMat4);
+    stoneParts.push(prepCampGeo(stGeo));
   }
+  const stoneRingMesh = new THREE.Mesh(mergeCampParts(stoneParts, trackGeo), stoneMat);
+  stoneRingMesh.castShadow = true;
+  stoneRingMesh.receiveShadow = true;
+  fireGroup.add(stoneRingMesh);
 
-  // Crossed Charred Logs
-  const logGeo = trackGeo(new THREE.CylinderGeometry(0.048, 0.058, 0.78, 8));
+  // Crossed Charred Logs (5 logs merged into 1 draw call)
+  const logParts: THREE.BufferGeometry[] = [];
+  const logEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  const unitScale = new THREE.Vector3(1, 1, 1);
   for (let i = 0; i < 5; i++) {
     const ang = (i / 5) * Math.PI * 2 + 0.3;
-    const log = new THREE.Mesh(logGeo, charredLogMat);
-    log.position.set(Math.cos(ang) * 0.14, 0.18, Math.sin(ang) * 0.14);
-    log.rotation.order = 'YXZ';
-    log.rotation.y = ang;
-    log.rotation.z = 0.76;
-    log.castShadow = true;
-    fireGroup.add(log);
+    const lGeo = new THREE.CylinderGeometry(0.048, 0.058, 0.78, 8);
+    stonePos.set(Math.cos(ang) * 0.14, 0.18, Math.sin(ang) * 0.14);
+    logEuler.set(0, ang, 0.76, 'YXZ');
+    stoneQuat.setFromEuler(logEuler);
+    stoneMat4.compose(stonePos, stoneQuat, unitScale);
+    lGeo.applyMatrix4(stoneMat4);
+    logParts.push(prepCampGeo(lGeo));
   }
+  const charredLogsMesh = new THREE.Mesh(mergeCampParts(logParts, trackGeo), charredLogMat);
+  charredLogsMesh.castShadow = true;
+  fireGroup.add(charredLogsMesh);
 
-  // Animated Custom-Shader Glowing Flame Mesh (3 intersecting flame tongues)
+  // Animated Custom-Shader Glowing Flame Mesh (3 intersecting flame tongues merged into 1 mesh)
   const flameUniforms = {
     uTime: { value: 0 },
     uIntensity: { value: 0 },
@@ -461,6 +518,7 @@ export function createCampModeSystem(textures: ProceduralTexturePack): CampModeS
       transparent: true,
       depthWrite: false,
       side: THREE.DoubleSide,
+      forceSinglePass: true,
       blending: THREE.AdditiveBlending,
       vertexShader: `
         uniform float uTime;
@@ -500,7 +558,7 @@ export function createCampModeSystem(textures: ProceduralTexturePack): CampModeS
         void main() {
           vec2 centered = vec2(vUv.x - 0.5, vUv.y);
           // Tapered teardrop flame silhouette
-          float widthAtY = mix(0.46, 0.04, pow(vUv.y, 0.85));
+          float widthAtY = mix(0.46, 0.04, pow(max(1e-4, vUv.y), 0.85));
           float n1 = noise(vec2(vUv.x * 4.5, vUv.y * 5.2 - uTime * 4.2));
           float n2 = noise(vec2(vUv.x * 9.0 + 3.1, vUv.y * 8.5 - uTime * 6.8));
           float turb = (n1 * 0.65 + n2 * 0.35) - 0.5;
@@ -526,23 +584,22 @@ export function createCampModeSystem(textures: ProceduralTexturePack): CampModeS
     }),
   );
 
-  const flamePlaneGeo = trackGeo(new THREE.PlaneGeometry(0.68, 0.92, 6, 12));
-  flamePlaneGeo.translate(0, 0.46, 0);
-
-  const flameGroup = new THREE.Group();
-  flameGroup.position.set(0, 0.12, 0);
+  const flameParts: THREE.BufferGeometry[] = [];
   for (let i = 0; i < 3; i++) {
-    const fMesh = new THREE.Mesh(flamePlaneGeo, flameMat);
-    fMesh.rotation.y = (i / 3) * Math.PI;
-    fMesh.renderOrder = 5;
-    flameGroup.add(fMesh);
+    const fGeo = new THREE.PlaneGeometry(0.68, 0.92, 6, 12);
+    fGeo.translate(0, 0.46, 0);
+    fGeo.rotateY((i / 3) * Math.PI);
+    flameParts.push(prepCampGeo(fGeo, true));
   }
-  fireGroup.add(flameGroup);
+  const flameMesh = new THREE.Mesh(mergeCampParts(flameParts, trackGeo), flameMat);
+  flameMesh.position.set(0, 0.12, 0);
+  flameMesh.renderOrder = 5;
+  fireGroup.add(flameMesh);
 
-  // Flickering Warm Campfire PointLight
+  // Flickering Warm Campfire PointLight — permanently visible on worldGroup (outside fireGroup)
   const fireLight = new THREE.PointLight(0xff7824, 0, 16, 1.55);
-  fireLight.position.set(0, 0.75, 0);
-  fireGroup.add(fireLight);
+  fireLight.position.set(4.25, 0.75, 0.45);
+  worldGroup.add(fireLight);
 
   // Rising Glowing Ember Particles (Zero-GC typed arrays)
   const emberCount = 44;
@@ -609,8 +666,8 @@ export function createCampModeSystem(textures: ProceduralTexturePack): CampModeS
       }
 
       const visible = deployProgress > 0.002;
-      vehicleGroup.visible = visible;
-      worldGroup.visible = visible;
+      vehicleVisualGroup.visible = visible;
+      fireGroup.visible = visible;
       if (!visible) {
         lanternLight.intensity = 0;
         fireLight.intensity = 0;
@@ -628,10 +685,7 @@ export function createCampModeSystem(textures: ProceduralTexturePack): CampModeS
       windowGlowMat.emissiveIntensity = tentOpen * 1.75;
 
       // Keep struts upright inside opening tent
-      const strutTilt = 0.35 - tentOpen * 0.18;
-      for (let i = 0; i < struts.length; i++) {
-        struts[i].rotation.x = strutTilt;
-      }
+      strutsMesh.rotation.x = 0.35 - tentOpen * 0.18;
 
       // Telescoping ladder extension
       const ladderT = easeOutCubic(THREE.MathUtils.clamp((deployProgress - 0.25) / 0.75, 0, 1));
@@ -645,17 +699,23 @@ export function createCampModeSystem(textures: ProceduralTexturePack): CampModeS
 
       const legT = easeOutCubic(THREE.MathUtils.clamp((deployProgress - 0.38) / 0.62, 0, 1));
       legOuterGroup.visible = legT > 0.02;
-      for (let i = 0; i < legs.length; i++) {
-        legs[i].scale.set(1, Math.max(0.02, legT), 1);
-      }
+      legOuterGroup.scale.set(1, Math.max(0.02, legT), 1);
 
       const lanternT = easeOutCubic(THREE.MathUtils.clamp((deployProgress - 0.48) / 0.52, 0, 1));
+      const lanternRotZ = Math.sin(time * 1.6) * 0.065;
+      const lanternRotX = Math.cos(time * 1.25) * 0.045;
       lanternPivot.visible = lanternT > 0.02;
       lanternPivot.scale.setScalar(Math.max(0.01, lanternT));
-      lanternPivot.rotation.z = Math.sin(time * 1.6) * 0.065;
-      lanternPivot.rotation.x = Math.cos(time * 1.25) * 0.045;
+      lanternPivot.rotation.z = lanternRotZ;
+      lanternPivot.rotation.x = lanternRotX;
       lanternGlassMat.emissiveIntensity = lanternT * 2.6;
       lanternLight.intensity = lanternT * (3.2 + Math.sin(time * 3.1) * 0.15);
+      const lanternDrop = 0.42 * lanternT * tentScale;
+      lanternLight.position.set(
+        0.73 + 1.75 * tentScale + Math.sin(lanternRotZ) * lanternDrop,
+        2.20 - 0.15 * tentScale - Math.cos(lanternRotZ) * Math.cos(lanternRotX) * lanternDrop,
+        0.60 - 0.06 * tentScale - Math.sin(lanternRotX) * lanternDrop,
+      );
 
       // 3. Ground Stone-Ring Campfire beside Bronco on awning side (+X right vector)
       const cosY = Math.cos(broncoYaw);
@@ -692,9 +752,11 @@ export function createCampModeSystem(textures: ProceduralTexturePack): CampModeS
         Math.sin(time * 19.7 + 1.2) * 0.09 +
         Math.cos(time * 7.1) * 0.08;
       fireLight.intensity = fireIgnite * 5.2 * flicker;
-      fireLight.position.x = Math.sin(time * 8.4) * 0.06;
-      fireLight.position.z = Math.cos(time * 9.1) * 0.06;
-      fireLight.position.y = 0.72 + Math.sin(time * 13.0) * 0.04;
+      fireLight.position.set(
+        fireX + Math.sin(time * 8.4) * 0.06 * fireScale,
+        fireGroundY - 0.03 + (0.72 + Math.sin(time * 13.0) * 0.04) * fireScale,
+        fireZ + Math.cos(time * 9.1) * 0.06 * fireScale,
+      );
 
       // Rising glowing ember particles (skip loop & upload while Photo Frozen)
       emberMat.opacity = fireIgnite * 0.92;

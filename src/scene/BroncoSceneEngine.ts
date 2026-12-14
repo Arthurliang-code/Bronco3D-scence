@@ -14,6 +14,7 @@ import {
   type GoatModeId,
   type SceneSnapshot,
 } from '../types/scene';
+import { detectPadOrTouchDevice } from '../utils/deviceInput';
 import { createAtmosphericEffects, type AtmosphericEffectsSystem } from './atmosphere';
 import { OverlandAudioEngine } from './audio';
 import { createBiomePropsSystem, type BiomePropsSystem } from './biomeProps';
@@ -140,14 +141,14 @@ function buildOutdoorOverlandEnvScene(): { scene: THREE.Scene; dispose: () => vo
     vertexShader: `
       varying vec3 vDir;
       void main() {
-        vDir = normalize(position);
+        vDir = normalize(position + vec3(1e-6));
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }
     `,
     fragmentShader: `
       varying vec3 vDir;
       void main() {
-        vec3 d = normalize(vDir);
+        vec3 d = normalize(vDir + vec3(1e-6));
         float y = d.y;
 
         // Smooth outdoor sky gradient: deep cerulean zenith -> crisp azure mid -> controlled warm horizon
@@ -208,6 +209,8 @@ export class BroncoSceneEngine {
   private camera: THREE.PerspectiveCamera;
   private controls: OrbitControls;
   private isSoftwareGl: boolean;
+  private isTouchDevice: boolean;
+  private shadersReady = false;
 
   private textures: ProceduralTexturePack;
   private terrain: MorphTerrainSystem;
@@ -317,9 +320,11 @@ export class BroncoSceneEngine {
     this.container = container;
     this.onSnapshot = onSnapshot;
     this.isSoftwareGl = detectSoftwareGl();
+    this.isTouchDevice = detectPadOrTouchDevice();
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
+    const initialDpr = this.getTargetPixelRatio();
 
     // 1. Renderer configured to Studio PBR standards
     this.renderer = new THREE.WebGLRenderer({
@@ -329,9 +334,7 @@ export class BroncoSceneEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
-    this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2),
-    );
+    this.renderer.setPixelRatio(initialDpr);
     this.renderer.setSize(width, height);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -441,14 +444,18 @@ export class BroncoSceneEngine {
       0,
     );
 
-    // Pre-warm shaders & configure half-resolution post-processing Bloom on hardware WebGL
+    // Pre-warm shaders non-blockingly & configure MSAA HDR post-processing Bloom on hardware WebGL
     if (!this.isSoftwareGl) {
-      this.composer = new EffectComposer(this.renderer);
-      this.composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      const composerTarget = new THREE.WebGLRenderTarget(width, height, {
+        type: THREE.HalfFloatType,
+        samples: 4,
+      });
+      this.composer = new EffectComposer(this.renderer, composerTarget);
+      this.composer.setPixelRatio(initialDpr);
       this.composer.setSize(width, height);
       const renderPass = new RenderPass(this.scene, this.camera);
-      const bloomW = Math.max(1, Math.floor(width * 0.5));
-      const bloomH = Math.max(1, Math.floor(height * 0.5));
+      const bloomW = Math.max(1, Math.floor(width * initialDpr * 0.5));
+      const bloomH = Math.max(1, Math.floor(height * initialDpr * 0.5));
       this.bloomPass = new UnrealBloomPass(
         new THREE.Vector2(bloomW, bloomH),
         0.18,
@@ -461,8 +468,6 @@ export class BroncoSceneEngine {
       this.composer.addPass(this.outputPass);
       // EffectComposer.addPass() resizes passes to full viewport; enforce half-res (~75% less fill-rate)
       this.bloomPass.setSize(bloomW, bloomH);
-
-      this.renderer.compile(this.scene, this.camera);
     }
 
     // Bind resize, visibility, driving keyboard & context recovery listeners
@@ -471,8 +476,10 @@ export class BroncoSceneEngine {
       if (this.disposed) return;
       if (document.hidden) {
         this.clearDrivingKeys();
+        this.audio.setPaused(true);
         this.stopLoop();
       } else {
+        this.audio.setPaused(false);
         this.lastTimestamp = performance.now();
         this.startLoop();
       }
@@ -503,6 +510,29 @@ export class BroncoSceneEngine {
     );
 
     this.emitSnapshot();
+    this.lastTimestamp = performance.now();
+    if (!this.isSoftwareGl) {
+      void this.warmupAndStart();
+    } else {
+      this.shadersReady = true;
+      this.startLoop();
+    }
+  }
+
+  private getTargetPixelRatio(): number {
+    if (this.isSoftwareGl) return 1;
+    const rawDpr = window.devicePixelRatio || 1;
+    return Math.min(rawDpr, this.isTouchDevice ? 1.5 : 2);
+  }
+
+  private async warmupAndStart(): Promise<void> {
+    try {
+      await this.renderer.compileAsync(this.scene, this.camera);
+    } catch {
+      // Fall back cleanly if parallel shader compile rejects on an unusual context
+    }
+    if (this.disposed) return;
+    this.shadersReady = true;
     this.lastTimestamp = performance.now();
     this.startLoop();
   }
@@ -838,16 +868,19 @@ export class BroncoSceneEngine {
     if (this.disposed) return;
     const width = this.container.clientWidth || window.innerWidth;
     const height = this.container.clientHeight || window.innerHeight;
+    const dpr = this.getTargetPixelRatio();
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(width, height);
     if (this.composer) {
+      this.composer.setPixelRatio(dpr);
       this.composer.setSize(width, height);
     }
     if (this.bloomPass) {
       this.bloomPass.setSize(
-        Math.max(1, Math.floor(width * 0.5)),
-        Math.max(1, Math.floor(height * 0.5)),
+        Math.max(1, Math.floor(width * dpr * 0.5)),
+        Math.max(1, Math.floor(height * dpr * 0.5)),
       );
     }
   }
@@ -1570,7 +1603,7 @@ export class BroncoSceneEngine {
 
   private startLoop(): void {
     this.stopLoop();
-    if (this.disposed || document.hidden) return;
+    if (this.disposed || document.hidden || !this.shadersReady) return;
     const tick = () => {
       if (this.disposed || document.hidden) return;
       const now = performance.now();

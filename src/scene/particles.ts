@@ -130,6 +130,7 @@ export function createSceneParticles(textures: ProceduralTexturePack): ScenePart
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
+    forceSinglePass: true,
     blending: THREE.AdditiveBlending,
     uniforms: ringUniforms,
     vertexShader: `

@@ -188,7 +188,7 @@ export function createMorphTerrain(textures: ProceduralTexturePack): MorphTerrai
           if (uBiomeProgress >= 0.9995) return 1.0;
           vec2 rel = vec2(xz.x - uBroncoX, xz.y);
           float d = length(rel);
-          float ang = atan(rel.y, rel.x);
+          float ang = atan(rel.y, rel.x + 1e-6);
           float wobble = sin(ang * 5.0 + uBiomeProgress * 4.0) * 2.2 + cos(ang * 3.0) * 1.4;
           float edge = clamp((d + wobble - uWaveRadius) / 7.5 * 0.5 + 0.5, 0.0, 1.0);
           float sm = edge * edge * (3.0 - 2.0 * edge);
@@ -233,7 +233,7 @@ export function createMorphTerrain(textures: ProceduralTexturePack): MorphTerrai
         float eps = 0.65;
         float hX = evalTerrainH(pXZ + vec2(eps, 0.0), computeLocalMorph(pXZ + vec2(eps, 0.0)));
         float hZ = evalTerrainH(pXZ + vec2(0.0, eps), computeLocalMorph(pXZ + vec2(0.0, eps)));
-        objectNormal = normalize(vec3(hC - hX, eps, hC - hZ));
+        objectNormal = normalize(vec3(hC - hX, eps, hC - hZ) + vec3(1e-6));
         `,
       )
       .replace(
@@ -241,7 +241,7 @@ export function createMorphTerrain(textures: ProceduralTexturePack): MorphTerrai
         `#include <begin_vertex>
         vec2 relWave = vec2(pXZ.x - uBroncoX, pXZ.y);
         float dWave = length(relWave);
-        float angWave = atan(relWave.y, relWave.x);
+        float angWave = atan(relWave.y, relWave.x + 1e-6);
         float wobbleWave = sin(angWave * 5.0 + uBiomeProgress * 4.0) * 2.2 + cos(angWave * 3.0) * 1.4;
         float distToFront = abs(dWave + wobbleWave - uWaveRadius);
         float ribbon = exp(-distToFront * distToFront * 0.085);
@@ -379,7 +379,7 @@ export function createMorphTerrain(textures: ProceduralTexturePack): MorphTerrai
             vec3 R2 = cross(normal, vSigmaX);
             float fDet = dot(vSigmaX, R1) * faceDirection;
             vec3 vGrad = sign(fDet) * (dHdxy.x * R1 + dHdxy.y * R2);
-            normal = normalize(abs(fDet) * normal - vGrad);
+            normal = normalize(abs(fDet) * normal - vGrad + vec3(1e-6));
           }
         }
         `,
@@ -441,7 +441,7 @@ export function createSkyDome(): SkyDomeSystem {
       varying vec3 vWorldDir;
       void main() {
         vec4 wp = modelMatrix * vec4(position, 1.0);
-        vWorldDir = normalize(position);
+        vWorldDir = normalize(position + vec3(1e-6));
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
@@ -474,7 +474,7 @@ export function createSkyDome(): SkyDomeSystem {
       }
 
       void main() {
-        vec3 dir = normalize(vWorldDir);
+        vec3 dir = normalize(vWorldDir + vec3(1e-6));
         float h = clamp(dir.y, 0.0, 1.0);
 
         // Day Desert Palette: crisp cobalt-cerulean zenith -> warm apricot/sand horizon
@@ -513,9 +513,9 @@ export function createSkyDome(): SkyDomeSystem {
         col = mix(col, zenith, smoothstep(0.22, 0.85, h));
 
         // Solar glare & scattering (fades cleanly below horizon & into night)
-        vec3 sunDirN = normalize(uSunDir);
+        vec3 sunDirN = normalize(uSunDir + vec3(1e-6));
         float sunVis = clamp(1.0 - uNight * 1.35, 0.0, 1.0) * smoothstep(-0.12, 0.08, sunDirN.y);
-        float sunDot = max(dot(dir, sunDirN), 0.0);
+        float sunDot = max(dot(dir, sunDirN), 1e-4);
         float glareBoost = mix(1.0 + uWeather * 0.75, 1.0, uBiome);
         float sunWide = pow(sunDot, mix(3.2, 4.5, uBiome)) * mix(0.32, 0.16, uBiome) * glareBoost;
         float sunHalo = pow(sunDot, mix(11.0, 6.0, uBiome)) * mix(0.55, 0.26, uBiome) * glareBoost;
@@ -527,7 +527,7 @@ export function createSkyDome(): SkyDomeSystem {
         // Soft glowing moon disc + lunar halo at night
         if (uNight > 0.02) {
           vec3 moonDir = normalize(vec3(0.42, 0.52, -0.74));
-          float moonDot = max(dot(dir, moonDir), 0.0);
+          float moonDot = max(dot(dir, moonDir), 1e-4);
           float moonDisc = smoothstep(0.9983, 0.9990, moonDot);
           float moonMaria = 0.88 + 0.12 * sin(dir.x * 210.0 + dir.y * 170.0) * cos(dir.z * 190.0);
           float moonInnerHalo = pow(moonDot, 96.0) * 0.42;
