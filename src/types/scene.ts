@@ -141,6 +141,198 @@ export const GOAT_MODE_MAP: Record<GoatModeId, GoatModeConfig> = {
   mud: GOAT_MODES[2],
   rock: GOAT_MODES[3],
 };
+
+/** Authentic JMC Dadao 敢探者 ATS 全地形驾驶模式 (Dadao-only; G.O.A.T. stays Ford Bronco-only) */
+export type DadaoModeId = 'eco' | 'sport' | 'snow' | 'mud' | 'sand' | 'rock';
+
+export interface DadaoModeConfig {
+  id: DadaoModeId;
+  label: string;
+  zhLabel: string;
+  shortLabel: string;
+  cruiseSpeed: number;
+  maxManualSpeed: number;
+  maxReverseSpeed: number;
+  accelRate: number;
+  rollingDrag: number;
+  wheelspinScale: number;
+  suspensionTravel: number;
+  suspensionFreq: number;
+  articulationScale: number;
+  plumeRate: number;
+  plumeVelocity: number;
+  plumeSize: number;
+  plumeTintHex: number;
+  plumeTintMix: number;
+  enginePitchScale: number;
+  engineFilterHz: number;
+  tireNoiseScale: number;
+  accentHex: string;
+  /** Closest legacy GoatModeId proxy for shared particle/audio subsystems */
+  compatGoatMode: GoatModeId;
+}
+
+export const DADAO_MODES: DadaoModeConfig[] = [
+  {
+    id: 'eco',
+    label: 'Eco',
+    zhLabel: '经济',
+    shortLabel: 'ECO',
+    cruiseSpeed: 5.8,
+    maxManualSpeed: 12.2,
+    maxReverseSpeed: -4.5,
+    accelRate: 5.4,
+    rollingDrag: 2.1,
+    wheelspinScale: 0.85,
+    suspensionTravel: 0.92,
+    suspensionFreq: 0.94,
+    articulationScale: 0.95,
+    plumeRate: 0.72,
+    plumeVelocity: 0.85,
+    plumeSize: 0.9,
+    plumeTintHex: 0xd29c68,
+    plumeTintMix: 0.0,
+    enginePitchScale: 0.88,
+    engineFilterHz: 165,
+    tireNoiseScale: 0.82,
+    accentHex: '#34d399',
+    compatGoatMode: 'normal',
+  },
+  {
+    id: 'sport',
+    label: 'Sport',
+    zhLabel: '运动',
+    shortLabel: 'SPRT',
+    cruiseSpeed: 10.6,
+    maxManualSpeed: 20.5,
+    maxReverseSpeed: -6.2,
+    accelRate: 11.4,
+    rollingDrag: 2.3,
+    wheelspinScale: 1.18,
+    suspensionTravel: 1.12,
+    suspensionFreq: 1.32,
+    articulationScale: 0.92,
+    plumeRate: 1.45,
+    plumeVelocity: 1.48,
+    plumeSize: 1.12,
+    plumeTintHex: 0xe0a268,
+    plumeTintMix: 0.2,
+    enginePitchScale: 1.26,
+    engineFilterHz: 295,
+    tireNoiseScale: 1.25,
+    accentHex: '#ef4444',
+    compatGoatMode: 'baja',
+  },
+  {
+    id: 'snow',
+    label: 'Snow',
+    zhLabel: '雪地',
+    shortLabel: 'SNOW',
+    cruiseSpeed: 4.8,
+    maxManualSpeed: 10.2,
+    maxReverseSpeed: -3.8,
+    accelRate: 4.2,
+    rollingDrag: 2.8,
+    wheelspinScale: 0.62,
+    suspensionTravel: 1.1,
+    suspensionFreq: 0.84,
+    articulationScale: 1.08,
+    plumeRate: 0.65,
+    plumeVelocity: 0.78,
+    plumeSize: 0.92,
+    plumeTintHex: 0xe8f4ff,
+    plumeTintMix: 0.65,
+    enginePitchScale: 0.86,
+    engineFilterHz: 158,
+    tireNoiseScale: 0.72,
+    accentHex: '#60a5fa',
+    compatGoatMode: 'normal',
+  },
+  {
+    id: 'mud',
+    label: 'Mud',
+    zhLabel: '泥地',
+    shortLabel: 'MUD',
+    cruiseSpeed: 5.0,
+    maxManualSpeed: 11.2,
+    maxReverseSpeed: -4.4,
+    accelRate: 5.9,
+    rollingDrag: 4.8,
+    wheelspinScale: 1.38,
+    suspensionTravel: 1.52,
+    suspensionFreq: 0.84,
+    articulationScale: 1.42,
+    plumeRate: 1.78,
+    plumeVelocity: 1.32,
+    plumeSize: 1.26,
+    plumeTintHex: 0x4b3827,
+    plumeTintMix: 0.76,
+    enginePitchScale: 0.96,
+    engineFilterHz: 178,
+    tireNoiseScale: 1.38,
+    accentHex: '#b38353',
+    compatGoatMode: 'mud',
+  },
+  {
+    id: 'sand',
+    label: 'Sand',
+    zhLabel: '沙地',
+    shortLabel: 'SAND',
+    cruiseSpeed: 11.6,
+    maxManualSpeed: 21.8,
+    maxReverseSpeed: -6.6,
+    accelRate: 11.6,
+    rollingDrag: 2.9,
+    wheelspinScale: 1.45,
+    suspensionTravel: 1.62,
+    suspensionFreq: 1.36,
+    articulationScale: 1.2,
+    plumeRate: 2.35,
+    plumeVelocity: 1.92,
+    plumeSize: 1.36,
+    plumeTintHex: 0xe6ad6e,
+    plumeTintMix: 0.52,
+    enginePitchScale: 1.34,
+    engineFilterHz: 315,
+    tireNoiseScale: 1.48,
+    accentHex: '#f59e0b',
+    compatGoatMode: 'baja',
+  },
+  {
+    id: 'rock',
+    label: 'Rock',
+    zhLabel: '岩石',
+    shortLabel: 'ROCK',
+    cruiseSpeed: 2.5,
+    maxManualSpeed: 6.4,
+    maxReverseSpeed: -3.2,
+    accelRate: 4.5,
+    rollingDrag: 5.6,
+    wheelspinScale: 0.92,
+    suspensionTravel: 1.95,
+    suspensionFreq: 0.54,
+    articulationScale: 1.74,
+    plumeRate: 0.28,
+    plumeVelocity: 0.5,
+    plumeSize: 0.74,
+    plumeTintHex: 0x9b8c7c,
+    plumeTintMix: 0.25,
+    enginePitchScale: 0.7,
+    engineFilterHz: 132,
+    tireNoiseScale: 0.56,
+    accentHex: '#6eb5a0',
+    compatGoatMode: 'rock',
+  },
+];
+
+export const DADAO_MODE_MAP: Record<DadaoModeId, DadaoModeConfig> = {
+  eco: DADAO_MODES[0],
+  sport: DADAO_MODES[1],
+  snow: DADAO_MODES[2],
+  mud: DADAO_MODES[3],
+  sand: DADAO_MODES[4],
+  rock: DADAO_MODES[5],
+};
 export interface PaintFinish {
   id: string;
   name: string;
@@ -284,6 +476,9 @@ export interface SceneSnapshot {
   pitchDeg: number;
   rollDeg: number;
   activeVehicle?: VehicleId;
+  dadaoMode?: DadaoModeId;
+  crawlControl?: boolean;
+  tankTurn?: boolean;
   biomeWeights?: BiomeWeights;
   lastImpact?: { kind: string; intensity: number; timestamp: number } | null;
 }

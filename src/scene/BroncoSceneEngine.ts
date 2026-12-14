@@ -6,10 +6,12 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import {
   BRONCO_PAINTS,
+  DADAO_MODE_MAP,
   DADAO_PAINTS,
   GOAT_MODE_MAP,
   type BiomeTarget,
   type CameraPresetId,
+  type DadaoModeId,
   type PhotoAspect,
   type DriveMode,
   type GoatModeId,
@@ -26,7 +28,7 @@ import {
 } from './biomeProps';
 import { createBroncoModel } from './broncoModel';
 import { createCampModeSystem, type CampModeSystem } from './campMode';
-import { createDadaoModel } from './dadaoModel';
+import { createDadaoModel, type DadaoModelHandle } from './dadaoModel';
 import { createSceneParticles, type SceneParticlesSystem } from './particles';
 import {
   createMorphTerrain,
@@ -242,7 +244,7 @@ export class BroncoSceneEngine {
   private terrain: MorphTerrainSystem;
   private skyDome: SkyDomeSystem;
   private broncoRig: OverlandVehicleHandle;
-  private dadaoRig: OverlandVehicleHandle;
+  private dadaoRig: DadaoModelHandle;
   private activeRig: OverlandVehicleHandle;
   private activeVehicle: VehicleRigId = 'bronco';
   private camp: CampModeSystem;
@@ -289,6 +291,10 @@ export class BroncoSceneEngine {
   // Manual driving & off-trail kinematics state
   private driveMode: DriveMode = 'autopilot';
   private goatMode: GoatModeId = 'normal';
+  private dadaoMode: DadaoModeId = 'eco';
+  private crawlControl = false;
+  private tankTurn = false;
+  private tankTurnSteerInput = 0;
   private campMode = false;
   private manualOffsetX = 0;
   private broncoYaw = 0;
@@ -464,10 +470,10 @@ export class BroncoSceneEngine {
     this.scene.add(this.broncoRig.root);
 
     // Pre-build JMC Dadao rig alongside Bronco for < 1 ms zero-stall vehicle switching.
-    // Keep Dadao visible during hardware compileAsync warmup (hidden before first frame).
+    // warmupAndStart() temporarily enables all sub-meshes for full GPU pre-compilation.
     this.dadaoRig = createDadaoModel(this.currentPaint, this.textures);
     this.dadaoRig.setLights(this.lightsOn, 0);
-    this.dadaoRig.root.visible = !this.isSoftwareGl;
+    this.dadaoRig.root.visible = false;
     this.scene.add(this.dadaoRig.root);
 
     this.activeRig = this.broncoRig;
@@ -604,18 +610,76 @@ export class BroncoSceneEngine {
   }
 
   private async warmupAndStart(): Promise<void> {
-    // Ensure both Bronco and Dadao are temporarily visible during compileAsync so both
-    // shader sets pre-compile before Frame 1 (eliminating first-swap frame hitch).
-    this.broncoRig.root.visible = true;
-    this.dadaoRig.root.visible = true;
+    // Pre-compile ALL scene shaders (Bronco, Dadao, Mobox, Tailgate, Camp, Desert/Forest/Snow
+    // InstancedMeshes, Particles, Atmosphere) with the EXACT runtime light count (NUM_SPOT_LIGHTS = 3)
+    // and execute one tiny 16x16 off-screen HalfFloatType render pass so shadow-depth shaders,
+    // geometry VBOs/VAOs, and textures upload upfront — eliminating first-swap & first-transfer stalls.
+    const dadaoSpotLights = new Set<THREE.Object3D>();
+    this.dadaoRig.root.traverse((obj) => {
+      if (obj instanceof THREE.SpotLight) {
+        dadaoSpotLights.add(obj);
+      }
+    });
+
+    interface SavedWarmupNode {
+      obj: THREE.Object3D;
+      visible: boolean;
+      frustumCulled: boolean;
+      count?: number;
+    }
+
+    const savedNodes: SavedWarmupNode[] = [];
+    this.scene.traverse((obj) => {
+      const entry: SavedWarmupNode = {
+        obj,
+        visible: obj.visible,
+        frustumCulled: obj.frustumCulled,
+      };
+      if (obj instanceof THREE.InstancedMesh) {
+        entry.count = obj.count;
+        if (obj.count === 0 && obj.instanceMatrix.count > 0) {
+          obj.count = 1;
+        }
+      }
+      savedNodes.push(entry);
+
+      // Keep Dadao's 3 SpotLights hidden during warmup so NUM_SPOT_LIGHTS matches runtime (3)
+      obj.visible = !dadaoSpotLights.has(obj);
+      obj.frustumCulled = false;
+    });
+
+    const warmupRT = new THREE.WebGLRenderTarget(16, 16, {
+      type: THREE.HalfFloatType,
+      depthBuffer: true,
+    });
+
     try {
+      this.renderer.setRenderTarget(warmupRT);
       await this.renderer.compileAsync(this.scene, this.camera);
+      if (!this.disposed) {
+        // Trigger shadow-depth program compilation + VBO/texture uploads without touching the visible canvas
+        this.renderer.render(this.scene, this.camera);
+      }
     } catch {
       // Fall back cleanly if parallel shader compile rejects on an unusual context
+    } finally {
+      this.renderer.setRenderTarget(null);
+      warmupRT.dispose();
+
+      // Restore exact pre-warmup visibility, frustum culling, and InstancedMesh counts
+      for (let i = 0; i < savedNodes.length; i++) {
+        const entry = savedNodes[i];
+        entry.obj.visible = entry.visible;
+        entry.obj.frustumCulled = entry.frustumCulled;
+        if (entry.count !== undefined && entry.obj instanceof THREE.InstancedMesh) {
+          entry.obj.count = entry.count;
+        }
+      }
+      this.broncoRig.root.visible = this.activeVehicle === 'bronco';
+      this.dadaoRig.root.visible = this.activeVehicle === 'dadao';
     }
+
     if (this.disposed) return;
-    this.broncoRig.root.visible = this.activeVehicle === 'bronco';
-    this.dadaoRig.root.visible = this.activeVehicle === 'dadao';
     this.shadersReady = true;
     this.lastTimestamp = performance.now();
     this.startLoop();
@@ -836,9 +900,12 @@ export class BroncoSceneEngine {
     this.isCruising = cruising;
     if (cruising) {
       this.campMode = false;
-    } else if (this.driveMode === 'manual') {
-      this.driveMode = 'autopilot';
-      this.clearDrivingKeys();
+    } else {
+      this.crawlControl = false;
+      if (this.driveMode === 'manual') {
+        this.driveMode = 'autopilot';
+        this.clearDrivingKeys();
+      }
     }
     this.emitSnapshot();
   }
@@ -868,6 +935,39 @@ export class BroncoSceneEngine {
   public setGoatMode(mode: GoatModeId): void {
     if (this.goatMode === mode) return;
     this.goatMode = mode;
+    this.dashDirty = true;
+    this.emitSnapshot();
+  }
+
+  /** Sets authentic JMC Dadao 敢探者 ATS 全地形驾驶模式 (Dadao-only) */
+  public setDadaoMode(mode: DadaoModeId): void {
+    if (this.dadaoMode === mode) return;
+    this.dadaoMode = mode;
+    this.dashDirty = true;
+    this.emitSnapshot();
+  }
+
+  /** Toggles JMC Dadao 蠕行模式 (steady low-speed autonomous crawl over dunes & bumps) */
+  public setCrawlControl(on: boolean): void {
+    if (this.crawlControl === on) return;
+    this.crawlControl = on;
+    if (on) {
+      this.campMode = false;
+      this.isCruising = true;
+      this.applyActiveOpenAir();
+    }
+    this.dashDirty = true;
+    this.emitSnapshot();
+  }
+
+  /** Toggles JMC Dadao 坦克掉头 (ultra-tight low-speed inner-rear-wheel pivot assist) */
+  public setTankTurn(on: boolean): void {
+    if (this.tankTurn === on) return;
+    this.tankTurn = on;
+    if (!on) {
+      this.tankTurnSteerInput = 0;
+    }
+    this.dashDirty = true;
     this.emitSnapshot();
   }
 
@@ -876,6 +976,7 @@ export class BroncoSceneEngine {
     this.campMode = on;
     if (on) {
       this.isCruising = false;
+      this.crawlControl = false;
       this.driveMode = 'autopilot';
       this.clearDrivingKeys();
       // Bronco rooftop tent needs the hardtop roof mounted
@@ -940,6 +1041,10 @@ export class BroncoSceneEngine {
     textures: number;
     programs: number;
     activeVehicle: VehicleRigId;
+    goatMode: GoatModeId;
+    dadaoMode: DadaoModeId;
+    crawlControl: boolean;
+    tankTurn: boolean;
     biomeWeights: { desert: number; forest: number; snow: number };
     lastImpact: { kind: string; intensity: number; timestamp: number } | null;
     speedKmh: number;
@@ -954,6 +1059,10 @@ export class BroncoSceneEngine {
       textures: this.renderer.info.memory.textures,
       programs: this.renderer.info.programs?.length ?? 0,
       activeVehicle: this.activeVehicle,
+      goatMode: this.goatMode,
+      dadaoMode: this.dadaoMode,
+      crawlControl: this.crawlControl,
+      tankTurn: this.tankTurn,
       biomeWeights: {
         desert: Number(this.currentBiomeVec.x.toFixed(3)),
         forest: Number(this.currentBiomeVec.y.toFixed(3)),
@@ -1061,6 +1170,8 @@ export class BroncoSceneEngine {
   }
 
   private emitSnapshot(): void {
+    this.snapshotThrottleTimer = 0;
+    this.telemetryTimer = 0;
     this.lastEmittedSpeed = this.speedKmh;
     this.lastEmittedPitch = this.pitchDeg;
     this.lastEmittedRoll = this.rollDeg;
@@ -1088,6 +1199,9 @@ export class BroncoSceneEngine {
       pitchDeg: this.pitchDeg,
       rollDeg: this.rollDeg,
       activeVehicle: this.activeVehicle,
+      dadaoMode: this.dadaoMode,
+      crawlControl: this.crawlControl,
+      tankTurn: this.tankTurn,
       biomeWeights: {
         desert: this.currentBiomeVec.x,
         forest: this.currentBiomeVec.y,
@@ -1184,6 +1298,22 @@ export class BroncoSceneEngine {
     const roadPitch = Math.atan2(hFront - hRear, wheelbase);
     const roadRoll = Math.atan2(hRight - hLeft, halfTrack * 2);
 
+    if (this.activeVehicle === 'dadao') {
+      this.dadaoRig.setAtsState(
+        this.dadaoMode,
+        this.crawlControl,
+        this.tankTurn,
+        this.tankTurnSteerInput,
+      );
+    }
+
+    const activeCompatMode: GoatModeId =
+      this.activeVehicle === 'dadao'
+        ? this.crawlControl
+          ? 'rock'
+          : DADAO_MODE_MAP[this.dadaoMode].compatGoatMode
+        : this.goatMode;
+
     this.activeRig.updateKinematics(
       dt,
       this.currentSpeed,
@@ -1191,7 +1321,7 @@ export class BroncoSceneEngine {
       roadRoll + this.impactRollShock,
       roadPitch,
       waveBump,
-      this.goatMode,
+      activeCompatMode,
       accelPitchOffset + this.impactPitchShock,
       isBraking,
       isReversing,
@@ -1705,8 +1835,8 @@ export class BroncoSceneEngine {
         this.emitSnapshot();
       } else {
         this.snapshotThrottleTimer += simDt;
-        if (this.snapshotThrottleTimer > 0.06) {
-          this.snapshotThrottleTimer = 0;
+        // Throttle React snapshot updates cleanly (~8 Hz) during radial biome waves
+        if (this.snapshotThrottleTimer >= 0.125) {
           this.emitSnapshot();
         }
       }
@@ -1725,13 +1855,56 @@ export class BroncoSceneEngine {
         ? Math.exp(-Math.pow((this.waveRadius - 2.5) / 3.8, 2)) * this.waveIntensity
         : 0;
 
-    // 2. Drive physics (Manual WASD/Arrows off-road driving vs Autopilot G.O.A.T. cruising)
+    // 2. Drive physics (Ford Bronco G.O.A.T. vs JMC Dadao ATS + Crawl Control + Tank Turn)
+    const isDadao = this.activeVehicle === 'dadao';
     const goat = GOAT_MODE_MAP[this.goatMode];
+    const dadaoCfg = DADAO_MODE_MAP[this.dadaoMode];
+    const crawlActive = isDadao && this.crawlControl;
+    const tankTurnEnabled = isDadao && this.tankTurn;
+    const activeCruiseSpeed = isDadao
+      ? crawlActive
+        ? 2.1
+        : dadaoCfg.cruiseSpeed
+      : goat.cruiseSpeed;
+    const activeMaxManualSpeed = isDadao
+      ? crawlActive
+        ? 3.8
+        : dadaoCfg.maxManualSpeed
+      : goat.maxManualSpeed;
+    const activeMaxReverse = isDadao
+      ? dadaoCfg.maxReverseSpeed
+      : this.goatMode === 'rock'
+        ? -3.4
+        : this.goatMode === 'baja'
+          ? -6.5
+          : -5.0;
+    const activeAccelRate = isDadao ? dadaoCfg.accelRate : goat.accelRate;
+    const activeRollingDrag = isDadao
+      ? dadaoCfg.rollingDrag
+      : this.goatMode === 'mud'
+        ? 4.4
+        : this.goatMode === 'rock'
+          ? 5.2
+          : 2.5;
+    const activeCompatMode: GoatModeId = isDadao
+      ? crawlActive
+        ? 'rock'
+        : dadaoCfg.compatGoatMode
+      : this.goatMode;
+    const activeDashLabel = isDadao
+      ? tankTurnEnabled
+        ? 'TANK'
+        : crawlActive
+          ? 'CRAWL'
+          : dadaoCfg.shortLabel
+      : goat.shortLabel;
+
     let steerAngle = 0;
     let accelPitchOffset = 0;
     let isBraking = false;
     let isReversing = false;
     let driftYawOffset = 0;
+    this.tankTurnSteerInput = 0;
 
     if (simDt > 0) {
       if (this.driveMode === 'manual') {
@@ -1744,8 +1917,9 @@ export class BroncoSceneEngine {
         const shift = this.keys.shift || this.virtualInput.drift;
         // Partial stick / pedal tilt gives progressive off-road throttle and braking
         const throttleMag = Math.abs(throttleInput);
-        const maxSpeed = goat.maxManualSpeed * (shift && throttleInput > 0 ? 1.08 : 1.0);
-        const maxReverse = this.goatMode === 'rock' ? -3.4 : this.goatMode === 'baja' ? -6.5 : -5.0;
+        const maxSpeed = activeMaxManualSpeed * (shift && throttleInput > 0 ? 1.08 : 1.0);
+        const tankPivoting =
+          tankTurnEnabled && Math.abs(steerInput) > 0.08 && Math.abs(this.currentSpeed) < 6.8;
 
         if (throttleInput > 0) {
           if (this.currentSpeed < -0.1) {
@@ -1753,11 +1927,13 @@ export class BroncoSceneEngine {
             isBraking = true;
             accelPitchOffset = -0.04;
           } else {
-            const boost = shift ? 1.18 : 1.0;
+            // Snow mode softens initial launch torque to minimize wheelspin
+            const snowSmooth = isDadao && this.dadaoMode === 'snow' && this.currentSpeed < 4.5 ? 0.82 : 1.0;
+            const boost = shift && !crawlActive ? 1.18 : 1.0;
             const prevSpd = this.currentSpeed;
             this.currentSpeed = Math.min(
               maxSpeed,
-              this.currentSpeed + goat.accelRate * boost * throttleMag * simDt,
+              this.currentSpeed + activeAccelRate * snowSmooth * boost * throttleMag * simDt,
             );
             const actualAccel = (this.currentSpeed - prevSpd) / Math.max(0.001, simDt);
             accelPitchOffset = THREE.MathUtils.clamp(actualAccel * 0.0046, 0, 0.048);
@@ -1769,8 +1945,8 @@ export class BroncoSceneEngine {
             accelPitchOffset = -0.062;
           } else {
             this.currentSpeed = Math.max(
-              maxReverse,
-              this.currentSpeed - goat.accelRate * 0.85 * throttleMag * simDt,
+              activeMaxReverse,
+              this.currentSpeed - activeAccelRate * 0.85 * throttleMag * simDt,
             );
             isReversing = this.currentSpeed < -0.15;
             accelPitchOffset = -0.024;
@@ -1787,59 +1963,93 @@ export class BroncoSceneEngine {
           } else {
             this.currentSpeed = Math.min(0, this.currentSpeed + brakeRate * simDt);
           }
+        } else if (crawlActive) {
+          // 蠕行模式 (Crawl Control): steady autonomous low-speed crawl while driver steers
+          this.currentSpeed = THREE.MathUtils.damp(this.currentSpeed, 2.1, 6.5, simDt);
+        } else if (tankPivoting) {
+          // 坦克掉头 (Tank Turn): gentle pivot crawl torque so inner rear wheel locks and rotates truck
+          this.currentSpeed = THREE.MathUtils.damp(this.currentSpeed, 1.65, 5.5, simDt);
         } else {
           // Natural off-road rolling resistance
-          const drag = this.goatMode === 'mud' ? 4.4 : this.goatMode === 'rock' ? 5.2 : 2.5;
-          this.currentSpeed = THREE.MathUtils.damp(this.currentSpeed, 0, drag, simDt);
+          this.currentSpeed = THREE.MathUtils.damp(this.currentSpeed, 0, activeRollingDrag, simDt);
           isReversing = this.currentSpeed < -0.15;
         }
 
-        // Responsive manual steering + lateral off-trail dune climbing
+        // Responsive manual steering + Dadao Tank Turn ultra-tight inner-rear-wheel pivot
         const absSpeed = Math.abs(this.currentSpeed);
-        steerAngle = steerInput * (shift ? 0.56 : 0.44);
+        steerAngle = steerInput * (tankPivoting ? 0.62 : shift ? 0.56 : 0.44);
 
-        if (absSpeed > 0.12) {
-          const dirSign = this.currentSpeed >= 0 ? 1 : -1;
-          const turnAuthority = Math.min(1, absSpeed / 3.4);
-          const turnRate = steerInput * dirSign * (1.32 + (shift ? 0.62 : 0)) * turnAuthority;
-          this.broncoYaw += turnRate * simDt;
+        if (tankPivoting) {
+          this.tankTurnSteerInput = steerInput;
+          const dirSign = this.currentSpeed >= -0.05 ? 1 : -1;
+          const pivotAuthority = THREE.MathUtils.clamp(0.65 + absSpeed * 0.22, 0.65, 1.0);
+          // Ultra-tight ~2.35 rad/s inner-rear-wheel pivot rotation
+          const pivotTurnRate = steerInput * dirSign * 2.35 * pivotAuthority;
+          this.broncoYaw += pivotTurnRate * simDt;
+          // Wrap cleanly into [-PI, PI] during 360-capable Tank Turn pivots
+          if (this.broncoYaw > Math.PI) this.broncoYaw -= Math.PI * 2;
+          if (this.broncoYaw < -Math.PI) this.broncoYaw += Math.PI * 2;
+        } else {
+          if (absSpeed > 0.12) {
+            const dirSign = this.currentSpeed >= 0 ? 1 : -1;
+            const turnAuthority = Math.min(1, absSpeed / 3.4);
+            const turnRate = steerInput * dirSign * (1.32 + (shift ? 0.62 : 0)) * turnAuthority;
+            this.broncoYaw += turnRate * simDt;
 
-          // Gentle caster self-alignment toward trail direction when wheel is straight
-          if (steerInput === 0) {
-            const trailYaw = Math.atan2(getTrailSlopeX(-this.travelZ), 1);
-            this.broncoYaw = THREE.MathUtils.damp(this.broncoYaw, trailYaw, 0.38, simDt);
+            // Gentle caster self-alignment toward trail direction when wheel is straight
+            if (steerInput === 0) {
+              const trailYaw = Math.atan2(getTrailSlopeX(-this.travelZ), 1);
+              const yawDiff = Math.atan2(
+                Math.sin(trailYaw - this.broncoYaw),
+                Math.cos(trailYaw - this.broncoYaw),
+              );
+              this.broncoYaw += yawDiff * (1 - Math.exp(-0.38 * simDt));
+            }
+          }
+
+          // Smooth outer boundary guidance near ±22m flanking dunes
+          if (this.manualOffsetX > 19.2 && this.broncoYaw < 0.05) {
+            this.broncoYaw = THREE.MathUtils.damp(this.broncoYaw, 0.08, 4.5, simDt);
+          } else if (this.manualOffsetX < -19.2 && this.broncoYaw > -0.05) {
+            this.broncoYaw = THREE.MathUtils.damp(this.broncoYaw, -0.08, 4.5, simDt);
+          }
+          // Smoothly bring post-Tank-Turn headings back inside standard trail yaw corridor
+          if (Math.abs(this.broncoYaw) > 0.92) {
+            const targetClamped = THREE.MathUtils.clamp(this.broncoYaw, -0.92, 0.92);
+            this.broncoYaw = THREE.MathUtils.damp(this.broncoYaw, targetClamped, 4.0, simDt);
           }
         }
 
-        // Smooth outer boundary guidance near ±22m flanking dunes
-        if (this.manualOffsetX > 19.2 && this.broncoYaw < 0.05) {
-          this.broncoYaw = THREE.MathUtils.damp(this.broncoYaw, 0.08, 4.5, simDt);
-        } else if (this.manualOffsetX < -19.2 && this.broncoYaw > -0.05) {
-          this.broncoYaw = THREE.MathUtils.damp(this.broncoYaw, -0.08, 4.5, simDt);
-        }
-        this.broncoYaw = THREE.MathUtils.clamp(this.broncoYaw, -0.92, 0.92);
-
-        // Integrate 2D world displacement along Bronco heading
+        // Integrate 2D world displacement along vehicle heading (tighter radius during Tank Turn pivot)
+        const moveScale = tankPivoting ? 0.36 : 1.0;
         const prevBroncoX = getTrailCenterX(-this.travelZ) + this.manualOffsetX;
-        this.travelZ += this.currentSpeed * Math.cos(this.broncoYaw) * simDt;
-        const nextWorldX = prevBroncoX - Math.sin(this.broncoYaw) * this.currentSpeed * simDt;
+        this.travelZ += this.currentSpeed * moveScale * Math.cos(this.broncoYaw) * simDt;
+        const nextWorldX = prevBroncoX - Math.sin(this.broncoYaw) * this.currentSpeed * moveScale * simDt;
         const nextTrailX = getTrailCenterX(-this.travelZ);
         this.manualOffsetX = THREE.MathUtils.clamp(nextWorldX - nextTrailX, -22, 22);
 
-        // Handbrake drift slip angle & dust boost
+        // Handbrake drift / Tank Turn outer-wheel churn / ATS Sand & Mud wheelspin plume
         const drifting = shift && absSpeed > 2.0 && (Math.abs(steerInput) > 0.05 || throttleInput > 0);
-        this.driftIntensity = THREE.MathUtils.damp(
-          this.driftIntensity,
-          drifting ? 1.0 : 0.0,
-          7.5,
-          simDt,
-        );
-        driftYawOffset = steerInput * 0.28 * this.driftIntensity;
+        let targetDrift = drifting ? 1.0 : 0.0;
+        if (tankPivoting) {
+          targetDrift = Math.max(targetDrift, 0.78);
+        } else if (isDadao) {
+          if (this.dadaoMode === 'snow') {
+            targetDrift *= 0.55;
+          } else if (this.dadaoMode === 'mud' && absSpeed > 1.5 && throttleInput > 0) {
+            targetDrift = Math.max(targetDrift, 0.36);
+          } else if (this.dadaoMode === 'sand' && absSpeed > 3.5 && throttleInput > 0) {
+            targetDrift = Math.max(targetDrift, 0.42);
+          }
+        }
+        this.driftIntensity = THREE.MathUtils.damp(this.driftIntensity, targetDrift, 7.5, simDt);
+        driftYawOffset = steerInput * (tankPivoting ? 0.14 : 0.28) * this.driftIntensity;
       } else {
-        // Autopilot cruising / parked (smoothly returns off-trail offset back to trail centerline)
-        const targetSpeed = this.isCruising ? goat.cruiseSpeed : 0;
+        // Autopilot cruising / Crawl Control / parked (smoothly returns off-trail offset back to trail centerline)
+        const targetSpeed = this.isCruising ? activeCruiseSpeed : 0;
         const prevSpd = this.currentSpeed;
-        this.currentSpeed = THREE.MathUtils.damp(this.currentSpeed, targetSpeed, 3.6, simDt);
+        const speedDamp = crawlActive ? 6.5 : 3.6;
+        this.currentSpeed = THREE.MathUtils.damp(this.currentSpeed, targetSpeed, speedDamp, simDt);
         if (this.currentSpeed < prevSpd - 0.12 && !this.isCruising && this.currentSpeed > 0.4) {
           isBraking = true;
           accelPitchOffset = -0.032;
@@ -1876,16 +2086,29 @@ export class BroncoSceneEngine {
             ? THREE.MathUtils.clamp(-lateralReturnVel / (this.currentSpeed + 2.5), -0.42, 0.42)
             : 0;
         const targetYaw = trailYaw + returnYawBias;
-        this.broncoYaw = THREE.MathUtils.damp(this.broncoYaw, targetYaw, 4.5, simDt);
+        // Shortest angular interpolation ensures clean recovery after a 180-deg Tank Turn
+        const yawDelta = Math.atan2(
+          Math.sin(targetYaw - this.broncoYaw),
+          Math.cos(targetYaw - this.broncoYaw),
+        );
+        this.broncoYaw += yawDelta * (1 - Math.exp(-4.5 * simDt));
 
         const aheadSlope = getTrailSlopeX(wz - 4.5);
         steerAngle = THREE.MathUtils.clamp(
-          (aheadSlope - slopeX) * 2.2 + returnYawBias * 0.85,
-          -0.38,
-          0.38,
+          (aheadSlope - slopeX) * (tankTurnEnabled ? 2.8 : 2.2) + returnYawBias * 0.85,
+          -0.44,
+          0.44,
         );
 
-        this.driftIntensity = THREE.MathUtils.damp(this.driftIntensity, 0, 6.5, simDt);
+        const autoDrift =
+          isDadao && this.isCruising && this.currentSpeed > 2.5
+            ? this.dadaoMode === 'sand'
+              ? 0.22
+              : this.dadaoMode === 'mud'
+                ? 0.18
+                : 0
+            : 0;
+        this.driftIntensity = THREE.MathUtils.damp(this.driftIntensity, autoDrift, 6.5, simDt);
       }
 
       // 2B. Solve Environment Contact Physics & Impulse Solver + decay chassis shock/camera trauma
@@ -1959,7 +2182,7 @@ export class BroncoSceneEngine {
           this.pitchDeg !== this.lastDashPitch ||
           this.rollDeg !== this.lastDashRoll ||
           Math.abs(this.biomeProgress - this.lastDashBiome) > 0.005 ||
-          goat.shortLabel !== this.lastDashGoat ||
+          activeDashLabel !== this.lastDashGoat ||
           this.speedKmh !== this.lastDashSpeed;
         if (dashChanged) {
           this.lastDashTravelZ = this.travelZ;
@@ -1967,7 +2190,7 @@ export class BroncoSceneEngine {
           this.lastDashPitch = this.pitchDeg;
           this.lastDashRoll = this.rollDeg;
           this.lastDashBiome = this.biomeProgress;
-          this.lastDashGoat = goat.shortLabel;
+          this.lastDashGoat = activeDashLabel;
           this.lastDashSpeed = this.speedKmh;
           this.textures.updateDashScreen(
             this.travelZ,
@@ -1975,16 +2198,16 @@ export class BroncoSceneEngine {
             this.pitchDeg,
             this.rollDeg,
             this.biomeProgress,
-            goat.shortLabel,
+            activeDashLabel,
             this.speedKmh,
           );
         }
       }
     }
 
-    // 7. Throttled HUD Telemetry updates (~10 Hz when values change)
+    // 7. Throttled HUD Telemetry updates (~6.7 Hz when values change; never double-fires during transfer)
     this.telemetryTimer += simDt;
-    if (this.telemetryTimer >= 0.1) {
+    if (!this.isTransferring && this.telemetryTimer >= 0.15) {
       this.telemetryTimer = 0;
       if (
         this.speedKmh !== this.lastEmittedSpeed ||
@@ -2073,7 +2296,7 @@ export class BroncoSceneEngine {
       _rearRightPos,
       this.activeRig.root.position.y,
       nightFactor,
-      this.goatMode,
+      activeCompatMode,
       this.driftIntensity,
       snowWeight,
       this.weatherEnabled,
@@ -2082,7 +2305,7 @@ export class BroncoSceneEngine {
     this.audio.update(
       forestNonSnowMix,
       isFrozen ? 0 : this.currentSpeed,
-      this.goatMode,
+      activeCompatMode,
       isFrozen ? 0 : this.driftIntensity,
       this.camp.getDeployProgress(),
       snowWeight,
