@@ -26,12 +26,23 @@ const _fogSunsetLow = new THREE.Color(0x7c5a54);
 const _fogSunsetHigh = new THREE.Color(0xc88d6e);
 const _fogNightLow = new THREE.Color(0x162436);
 const _fogNightHigh = new THREE.Color(0x314a64);
+const _fogSnowDayLow = new THREE.Color(0xb8cfe0);
+const _fogSnowDayHigh = new THREE.Color(0xe6f2fa);
+const _fogSnowSunsetLow = new THREE.Color(0x88728c);
+const _fogSnowSunsetHigh = new THREE.Color(0xdbaaa6);
+const _fogSnowNightLow = new THREE.Color(0x1b2e48);
+const _fogSnowNightHigh = new THREE.Color(0x44688c);
 const _fogCurLow = new THREE.Color();
 const _fogCurHigh = new THREE.Color();
+const _fogSnowCurLow = new THREE.Color();
+const _fogSnowCurHigh = new THREE.Color();
 
 const _rayDayCol = new THREE.Color(0xdcf0c2);
 const _raySunsetCol = new THREE.Color(0xffbe7a);
+const _raySnowDayCol = new THREE.Color(0xcce6ff);
+const _raySnowSunsetCol = new THREE.Color(0xf6bca8);
 const _rayCurCol = new THREE.Color();
+const _raySnowCurCol = new THREE.Color();
 
 const _dustDayGrain = new THREE.Color(0xe6b57e);
 const _dustNightGrain = new THREE.Color(0x4a5568);
@@ -83,6 +94,7 @@ export interface AtmosphericEffectsSystem {
     weatherEnabled: boolean,
     nightFactor: number,
     sunsetFactor: number,
+    snowFactor?: number,
   ) => { sunGlareFactor: number; canopyDappleLight: number };
   dispose: () => void;
 }
@@ -535,12 +547,15 @@ export function createAtmosphericEffects(
       weatherEnabled: boolean,
       nightFactor: number,
       sunsetFactor: number,
+      snowFactor?: number,
     ) => {
       // Smoothly ramp weather intensity when toggled
       weatherScale = THREE.MathUtils.damp(weatherScale, weatherEnabled ? 1.0 : 0.0, 4.5, dt);
 
-      const desertStrength = (1 - biomeProgress) * weatherScale;
-      const forestStrength = biomeProgress * weatherScale;
+      const snow = THREE.MathUtils.clamp(snowFactor ?? 0, 0, 1);
+      const nonSnow = 1 - snow;
+      const desertStrength = (1 - biomeProgress) * nonSnow * weatherScale;
+      const forestStrength = biomeProgress * nonSnow * weatherScale;
       const dayLightFactor = THREE.MathUtils.clamp(1.0 - nightFactor * 1.35, 0, 1);
 
       // -----------------------------------------------------------------------
@@ -687,22 +702,35 @@ export function createAtmosphericEffects(
       }
 
       // -----------------------------------------------------------------------
-      // 3. Update Forest Volumetric Layered Ground Mist & Fog Banks (1 InstancedMesh)
+      // 3. Update Forest & Alpine Snow Volumetric Layered Ground Mist & Fog Banks (1 InstancedMesh)
       // -----------------------------------------------------------------------
-      const anyForestFog = weatherScale > 0.01 && biomeProgress > 0.01;
-      if (!anyForestFog) {
+      const anyMistFog = weatherScale > 0.01 && (biomeProgress > 0.01 || snow > 0.01);
+      if (!anyMistFog) {
         fogInstancedMesh.visible = false;
         fogInstancedMesh.count = 0;
       } else {
         fogUniforms.uTime.value = time;
         _fogCurLow.copy(_fogDayLow).lerp(_fogSunsetLow, sunsetFactor).lerp(_fogNightLow, nightFactor);
         _fogCurHigh.copy(_fogDayHigh).lerp(_fogSunsetHigh, sunsetFactor).lerp(_fogNightHigh, nightFactor);
+        if (snow > 0.005) {
+          _fogSnowCurLow
+            .copy(_fogSnowDayLow)
+            .lerp(_fogSnowSunsetLow, sunsetFactor)
+            .lerp(_fogSnowNightLow, nightFactor);
+          _fogSnowCurHigh
+            .copy(_fogSnowDayHigh)
+            .lerp(_fogSnowSunsetHigh, sunsetFactor)
+            .lerp(_fogSnowNightHigh, nightFactor);
+          _fogCurLow.lerp(_fogSnowCurLow, snow);
+          _fogCurHigh.lerp(_fogSnowCurHigh, snow);
+        }
         fogUniforms.uColorLow.value.copy(_fogCurLow);
         fogUniforms.uColorHigh.value.copy(_fogCurHigh);
 
         const camX = camera.position.x;
         const camZ = camera.position.z;
-        const opacityScale = weatherScale * (0.28 + nightFactor * 0.06);
+        const opacityScale =
+          weatherScale * (THREE.MathUtils.lerp(0.28, 0.23, snow) + nightFactor * 0.06);
         let fogWriteIdx = 0;
 
         for (let i = 0; i < fogSlots.length; i++) {
@@ -721,16 +749,17 @@ export function createAtmosphericEffects(
             waveRadius,
             waveDirection,
           );
+          const localMistFactor = Math.max(localMorph * nonSnow, snow);
 
           // Distance fade so fog sheets never clip harshly right against the lens
           const distToCam = Math.hypot(localX - camX, localZ - camZ);
           const nearFade = THREE.MathUtils.smoothstep(distToCam, 4.5, 13.0);
           const farFade = 1.0 - THREE.MathUtils.smoothstep(distToCam, 42.0, 62.0);
-          const opacity = localMorph * nearFade * farFade * opacityScale;
+          const opacity = localMistFactor * nearFade * farFade * opacityScale;
 
           if (opacity <= 0.005) continue;
 
-          const groundY = getTerrainHeight(localX, localZ, travelZ, localMorph);
+          const groundY = getTerrainHeight(localX, localZ, travelZ, localMorph, snow);
           // Upright yaw-only billboarding toward camera (zero Object3D.lookAt overhead)
           const yaw = Math.atan2(camX - localX, camZ - localZ);
           const halfYaw = yaw * 0.5;
@@ -755,18 +784,22 @@ export function createAtmosphericEffects(
       }
 
       // -----------------------------------------------------------------------
-      // 4. Update Forest Volumetric Diagonal Sunbeam God-Rays (1 InstancedMesh)
+      // 4. Update Forest & Winter Alpine Volumetric Diagonal Sunbeam God-Rays (1 InstancedMesh)
       // -----------------------------------------------------------------------
       const rayDayVis = dayLightFactor * sunAboveFactor;
-      const anyForestRays = anyForestFog && rayDayVis > 0.01;
+      const anyForestRays = anyMistFog && rayDayVis > 0.01;
       if (!anyForestRays) {
         rayInstancedMesh.visible = false;
         rayInstancedMesh.count = 0;
       } else {
         rayUniforms.uTime.value = time;
         _rayCurCol.copy(_rayDayCol).lerp(_raySunsetCol, sunsetFactor);
+        if (snow > 0.005) {
+          _raySnowCurCol.copy(_raySnowDayCol).lerp(_raySnowSunsetCol, sunsetFactor);
+          _rayCurCol.lerp(_raySnowCurCol, snow);
+        }
         rayUniforms.uColor.value.copy(_rayCurCol);
-        // Align sunbeam shaft axis with forest sun direction
+        // Align sunbeam shaft axis with sun direction
         _quat.setFromUnitVectors(_upAxis, _beamDir);
 
         const rayScale = weatherScale * rayDayVis;
@@ -787,11 +820,12 @@ export function createAtmosphericEffects(
             waveRadius,
             waveDirection,
           );
-          const opacity = slot.baseOpacity * localMorph * rayScale;
+          const localRayFactor = Math.max(localMorph * nonSnow, snow * 0.72);
+          const opacity = slot.baseOpacity * localRayFactor * rayScale;
 
           if (opacity <= 0.004) continue;
 
-          const groundY = getTerrainHeight(localX, localZ, travelZ, localMorph);
+          const groundY = getTerrainHeight(localX, localZ, travelZ, localMorph, snow);
           _instPos.set(localX, groundY + 8.5, localZ);
           _instMat.compose(_instPos, _quat, _unitScale);
 

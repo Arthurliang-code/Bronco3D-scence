@@ -6,6 +6,8 @@ export interface ProceduralTexturePack {
   desertBump: THREE.CanvasTexture;
   forestColor: THREE.CanvasTexture;
   forestBump: THREE.CanvasTexture;
+  snowAlbedo: THREE.CanvasTexture;
+  snowBump: THREE.CanvasTexture;
   paintFlakeBump: THREE.CanvasTexture;
   tireTreadBump: THREE.CanvasTexture;
   tireSidewallBump: THREE.CanvasTexture;
@@ -23,6 +25,7 @@ export interface ProceduralTexturePack {
     biomeProgress: number,
     goatShortLabel: string,
     speedKmh: number,
+    snowFactor?: number,
   ) => void;
   dispose: () => void;
 }
@@ -279,6 +282,85 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   forestBump.wrapS = forestBump.wrapT = THREE.RepeatWrapping;
   forestBump.anisotropy = aniso;
 
+  // 2a. Alpine Wind-Packed Snow Albedo + Crystalline Micro-Sparkle Bump (512x512 seamless)
+  const [saCanvas, saCtx] = makeCanvas(512, 512);
+  const [sbCanvas, sbCtx] = makeCanvas(512, 512);
+  {
+    const rand = seededRand(6197);
+    const saImg = saCtx.createImageData(512, 512);
+    const sbImg = sbCtx.createImageData(512, 512);
+    const saData = saImg.data;
+    const sbData = sbImg.data;
+
+    const twoPiOver512 = (Math.PI * 2) / 512;
+    const sinNx2 = new Float32Array(512);
+    const cosNx3 = new Float32Array(512);
+    const sinNx5 = new Float32Array(512);
+    const nx4 = new Float32Array(512);
+    for (let x = 0; x < 512; x++) {
+      const nx = x * twoPiOver512;
+      sinNx2[x] = Math.sin(nx * 2) * 1.15;
+      cosNx3[x] = Math.cos(nx * 3 + 0.6) * 0.72;
+      sinNx5[x] = Math.sin(nx * 5 - 0.4) * 0.35;
+      nx4[x] = nx * 4;
+    }
+
+    for (let y = 0; y < 512; y++) {
+      const ny = y * twoPiOver512;
+      const ny7 = ny * 7;
+      const ny15 = ny * 15;
+      const ny3 = ny * 3;
+      let idx = y * 512 * 4;
+
+      for (let x = 0; x < 512; x++) {
+        // Wind-packed sastrugi snow ripples (seamless periodic in X & Y)
+        const drift =
+          Math.sin(ny7 + sinNx2[x]) * 0.52 +
+          Math.sin(ny15 - cosNx3[x]) * 0.22 +
+          Math.cos(nx4[x] + ny3 + sinNx5[x]) * 0.26;
+        const fineGrain = (rand() - 0.5) * 0.11;
+        const v = Math.max(0, Math.min(1, drift * 0.5 + 0.5 + fineGrain));
+
+        // Subtle cool glacier-blue shadows in drift troughs -> crisp alpine white crests
+        const sparkleRoll = rand();
+        const isGlint = sparkleRoll > 0.968;
+        const isIcePit = sparkleRoll < 0.018;
+        const glintLift = isGlint ? 12 : 0;
+
+        saData[idx] = Math.round(202 + v * 42 + glintLift);
+        saData[idx + 1] = Math.round(216 + v * 32 + glintLift);
+        saData[idx + 2] = Math.round(234 + v * 19 + glintLift * 0.5);
+        saData[idx + 3] = 255;
+
+        // Smooth wind-packed snow height + crisp crystalline ice micro-sparkle facets
+        let bumpVal = Math.round(94 + v * 102);
+        if (isGlint) {
+          bumpVal = Math.round(230 + rand() * 25);
+        } else if (isIcePit) {
+          bumpVal = Math.round(46 + rand() * 26);
+        }
+        sbData[idx] = bumpVal;
+        sbData[idx + 1] = bumpVal;
+        sbData[idx + 2] = bumpVal;
+        sbData[idx + 3] = 255;
+
+        idx += 4;
+      }
+    }
+
+    saCtx.putImageData(saImg, 0, 0);
+    sbCtx.putImageData(sbImg, 0, 0);
+  }
+
+  const snowAlbedo = new THREE.CanvasTexture(saCanvas);
+  snowAlbedo.colorSpace = THREE.SRGBColorSpace;
+  snowAlbedo.wrapS = snowAlbedo.wrapT = THREE.RepeatWrapping;
+  snowAlbedo.anisotropy = aniso;
+
+  const snowBump = new THREE.CanvasTexture(sbCanvas);
+  snowBump.wrapS = snowBump.wrapT = THREE.RepeatWrapping;
+  snowBump.anisotropy = aniso;
+
   // 2b. Automotive Metallic Micro-Flake Roughness Map (128x128 seamless)
   // Values in [198..255] modulate base paint roughness for crisp metallic micro-sparkle
   const [pfCanvas, pfCtx] = makeCanvas(128, 128);
@@ -459,6 +541,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     biomeProgress: number,
     goatShortLabel: string,
     speedKmh: number,
+    snowFactor = 0,
   ) => {
     const w = 512;
     const h = 256;
@@ -479,10 +562,14 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     dsCtx.roundRect(mapX, mapY, mapW, mapH, 10);
     dsCtx.clip();
 
-    // Biome-reactive topo map background (desert umber <-> alpine forest slate)
-    const bgR = Math.round(25 + (13 - 25) * biomeProgress);
-    const bgG = Math.round(20 + (29 - 20) * biomeProgress);
-    const bgB = Math.round(16 + (25 - 16) * biomeProgress);
+    // Biome-reactive topo map background (desert umber <-> alpine forest slate <-> glacial snow indigo)
+    const isSnowDash = snowFactor > 0.5;
+    const baseBgR = 25 + (13 - 25) * biomeProgress;
+    const baseBgG = 20 + (29 - 20) * biomeProgress;
+    const baseBgB = 16 + (25 - 16) * biomeProgress;
+    const bgR = Math.round(baseBgR + (14 - baseBgR) * snowFactor);
+    const bgG = Math.round(baseBgG + (26 - baseBgG) * snowFactor);
+    const bgB = Math.round(baseBgB + (40 - baseBgB) * snowFactor);
     dsCtx.fillStyle = `rgb(${bgR},${bgG},${bgB})`;
     dsCtx.fillRect(mapX, mapY, mapW, mapH);
 
@@ -492,8 +579,11 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     const gridStepPx = gridSpacingM * pxPerMeter;
     const scrollOffsetPx = ((travelZ % gridSpacingM) + gridSpacingM) % gridSpacingM * pxPerMeter;
 
-    dsCtx.strokeStyle =
-      biomeProgress < 0.5 ? 'rgba(218, 162, 98, 0.10)' : 'rgba(110, 206, 162, 0.11)';
+    dsCtx.strokeStyle = isSnowDash
+      ? 'rgba(135, 206, 250, 0.13)'
+      : biomeProgress < 0.5
+        ? 'rgba(218, 162, 98, 0.10)'
+        : 'rgba(110, 206, 162, 0.11)';
     dsCtx.lineWidth = 1;
     dsCtx.beginPath();
     for (let gx = mapX + 24; gx < mapX + mapW; gx += gridStepPx) {
@@ -507,8 +597,11 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     dsCtx.stroke();
 
     // Scrolling topographic contour bands anchored to worldZ
-    const contourColor =
-      biomeProgress < 0.5 ? 'rgba(226, 158, 86, 0.28)' : 'rgba(84, 194, 146, 0.30)';
+    const contourColor = isSnowDash
+      ? 'rgba(148, 212, 248, 0.30)'
+      : biomeProgress < 0.5
+        ? 'rgba(226, 158, 86, 0.28)'
+        : 'rgba(84, 194, 146, 0.30)';
     dsCtx.strokeStyle = contourColor;
     dsCtx.lineWidth = 1.4;
     const centerMapX = mapX + mapW * 0.5;
@@ -548,7 +641,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     }
     dsCtx.stroke();
 
-    dsCtx.strokeStyle = biomeProgress < 0.5 ? '#f0943c' : '#65d6a4';
+    dsCtx.strokeStyle = isSnowDash ? '#7dd3fc' : biomeProgress < 0.5 ? '#f0943c' : '#65d6a4';
     dsCtx.lineWidth = 3;
     dsCtx.stroke();
 
@@ -583,7 +676,11 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     dsCtx.font = '700 12px "JetBrains Mono", monospace';
     dsCtx.textAlign = 'left';
     dsCtx.textBaseline = 'middle';
-    dsCtx.fillText(biomeProgress < 0.5 ? 'TOPO · MOJAVE' : 'TOPO · ALPINE', mapX + 14, mapY + 19);
+    dsCtx.fillText(
+      isSnowDash ? 'TOPO · GLACIER' : biomeProgress < 0.5 ? 'TOPO · MOJAVE' : 'TOPO · ALPINE',
+      mapX + 14,
+      mapY + 19,
+    );
 
     dsCtx.restore();
 
@@ -651,7 +748,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     dsCtx.translate(cx, cy);
     dsCtx.rotate((-rollDeg * Math.PI) / 180);
     const pitchPx = Math.max(-rad * 0.8, Math.min(rad * 0.8, pitchDeg * 1.9));
-    dsCtx.fillStyle = biomeProgress < 0.5 ? '#754723' : '#264f38';
+    dsCtx.fillStyle = isSnowDash ? '#476885' : biomeProgress < 0.5 ? '#754723' : '#264f38';
     dsCtx.fillRect(-rad * 1.6, pitchPx, rad * 3.2, rad * 2);
 
     // Crisp horizon line
@@ -787,6 +884,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     desertBump,
     forestColor,
     forestBump,
+    snowAlbedo,
+    snowBump,
     paintFlakeBump,
     tireTreadBump,
     tireSidewallBump,
@@ -802,6 +901,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       desertBump.dispose();
       forestColor.dispose();
       forestBump.dispose();
+      snowAlbedo.dispose();
+      snowBump.dispose();
       paintFlakeBump.dispose();
       tireTreadBump.dispose();
       tireSidewallBump.dispose();

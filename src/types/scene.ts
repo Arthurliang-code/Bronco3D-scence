@@ -1,6 +1,14 @@
 export type CameraPresetId = 'hero' | 'chase' | 'profile' | 'aerial' | 'cockpit' | 'wheel';
 
-export type BiomeTarget = 'desert' | 'forest';
+export type BiomeTarget = 'desert' | 'forest' | 'snow';
+
+export type VehicleId = 'bronco' | 'dadao';
+
+export interface BiomeWeights {
+  desert: number;
+  forest: number;
+  snow: number;
+}
 
 export type PhotoAspect = 'full' | '16:9' | '21:9';
 
@@ -185,6 +193,57 @@ export const BRONCO_PAINTS: PaintFinish[] = [
   },
 ];
 
+export const DADAO_PAINTS: PaintFinish[] = [
+  {
+    id: 'alpine-white',
+    name: 'Alpine White',
+    hex: '#ECEEEB',
+    roofHex: '#23272C',
+    metalness: 0.26,
+    roughness: 0.22,
+  },
+  {
+    id: 'canyon-copper',
+    name: 'Canyon Copper',
+    hex: '#B85A2B',
+    roofHex: '#23262A',
+    metalness: 0.56,
+    roughness: 0.24,
+  },
+  {
+    id: 'obsidian-black',
+    name: 'Obsidian Black',
+    hex: '#1A1E24',
+    roofHex: '#14171B',
+    metalness: 0.52,
+    roughness: 0.20,
+  },
+  {
+    id: 'glacier-silver',
+    name: 'Glacier Silver',
+    hex: '#AEB9C4',
+    roofHex: '#22262B',
+    metalness: 0.68,
+    roughness: 0.22,
+  },
+  {
+    id: 'desert-sand',
+    name: 'Desert Sand',
+    hex: '#C7B08A',
+    roofHex: '#26292D',
+    metalness: 0.28,
+    roughness: 0.30,
+  },
+  {
+    id: 'forest-moss',
+    name: 'Forest Moss',
+    hex: '#2F4A38',
+    roofHex: '#22262A',
+    metalness: 0.48,
+    roughness: 0.25,
+  },
+];
+
 export interface CameraPresetConfig {
   id: CameraPresetId;
   label: string;
@@ -224,4 +283,7 @@ export interface SceneSnapshot {
   speedKmh: number;
   pitchDeg: number;
   rollDeg: number;
+  activeVehicle?: VehicleId;
+  biomeWeights?: BiomeWeights;
+  lastImpact?: { kind: string; intensity: number; timestamp: number } | null;
 }
