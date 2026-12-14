@@ -42,7 +42,7 @@ const INITIAL_SNAPSHOT: SceneSnapshot = {
 export default function App() {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<BroncoSceneEngine | null>(null);
-  const driveModeRef = useRef<DriveMode>(INITIAL_SNAPSHOT.driveMode);
+  const snapshotRef = useRef<SceneSnapshot>(INITIAL_SNAPSHOT);
   const [snapshot, setSnapshot] = useState<SceneSnapshot>(INITIAL_SNAPSHOT);
   const [collapsed, setCollapsed] = useState(false);
   const [photoUiHidden, setPhotoUiHidden] = useState(false);
@@ -54,8 +54,8 @@ export default function App() {
   const [webglError, setWebglError] = useState<string | null>(null);
 
   useEffect(() => {
-    driveModeRef.current = snapshot.driveMode;
-  }, [snapshot.driveMode]);
+    snapshotRef.current = snapshot;
+  }, [snapshot]);
 
   useEffect(() => {
     const mount = canvasMountRef.current;
@@ -63,6 +63,7 @@ export default function App() {
 
     try {
       const engine = new BroncoSceneEngine(mount, (nextSnap) => {
+        snapshotRef.current = nextSnap;
         setSnapshot(nextSnap);
       });
       engineRef.current = engine;
@@ -110,17 +111,11 @@ export default function App() {
   }, []);
 
   const handleToggleCruise = useCallback(() => {
-    setSnapshot((prev) => {
-      engineRef.current?.setCruising(!prev.isCruising);
-      return prev;
-    });
+    engineRef.current?.setCruising(!snapshotRef.current.isCruising);
   }, []);
 
   const handleToggleCamp = useCallback(() => {
-    setSnapshot((prev) => {
-      engineRef.current?.setCampMode(!prev.campMode);
-      return prev;
-    });
+    engineRef.current?.setCampMode(!snapshotRef.current.campMode);
   }, []);
 
   const handleTriggerHorn = useCallback(() => {
@@ -128,24 +123,15 @@ export default function App() {
   }, []);
 
   const handleToggleLights = useCallback(() => {
-    setSnapshot((prev) => {
-      engineRef.current?.setLights(!prev.lightsOn);
-      return prev;
-    });
+    engineRef.current?.setLights(!snapshotRef.current.lightsOn);
   }, []);
 
   const handleToggleWeather = useCallback(() => {
-    setSnapshot((prev) => {
-      engineRef.current?.setWeather(!prev.weatherEnabled);
-      return prev;
-    });
+    engineRef.current?.setWeather(!snapshotRef.current.weatherEnabled);
   }, []);
 
   const handleToggleAudio = useCallback(() => {
-    setSnapshot((prev) => {
-      engineRef.current?.setAudio(!prev.audioEnabled);
-      return prev;
-    });
+    engineRef.current?.setAudio(!snapshotRef.current.audioEnabled);
   }, []);
 
   const handleSetTimeOfDay = useCallback((hour: number) => {
@@ -153,28 +139,19 @@ export default function App() {
   }, []);
 
   const handleCycleTimePreset = useCallback(() => {
-    setSnapshot((prev) => {
-      // Find next preset strictly ahead in the 24h cycle (with small tolerance)
-      const next =
-        TIME_PRESETS.find((preset) => preset.hour > prev.timeOfDay + 0.35) ??
-        TIME_PRESETS[0];
-      engineRef.current?.setTimeOfDay(next.hour);
-      return prev;
-    });
+    // Find next preset strictly ahead in the 24h cycle (with small tolerance)
+    const next =
+      TIME_PRESETS.find((preset) => preset.hour > snapshotRef.current.timeOfDay + 0.35) ??
+      TIME_PRESETS[0];
+    engineRef.current?.setTimeOfDay(next.hour);
   }, []);
 
   const handleToggleRoof = useCallback(() => {
-    setSnapshot((prev) => {
-      engineRef.current?.setRoofOff(!prev.roofOff);
-      return prev;
-    });
+    engineRef.current?.setRoofOff(!snapshotRef.current.roofOff);
   }, []);
 
   const handleToggleDoors = useCallback(() => {
-    setSnapshot((prev) => {
-      engineRef.current?.setDoorsOff(!prev.doorsOff);
-      return prev;
-    });
+    engineRef.current?.setDoorsOff(!snapshotRef.current.doorsOff);
   }, []);
 
   const handleChangeLicensePlate = useCallback((text: string) => {
@@ -189,21 +166,15 @@ export default function App() {
   }, []);
 
   const handleTogglePhotoMode = useCallback(() => {
-    setSnapshot((prev) => {
-      const next = !prev.photoMode;
-      if (!next) {
-        setPhotoUiHidden(false);
-      }
-      engineRef.current?.setPhotoMode(next);
-      return prev;
-    });
+    const next = !snapshotRef.current.photoMode;
+    if (!next) {
+      setPhotoUiHidden(false);
+    }
+    engineRef.current?.setPhotoMode(next);
   }, []);
 
   const handleTogglePhotoFrozen = useCallback(() => {
-    setSnapshot((prev) => {
-      engineRef.current?.setPhotoFrozen(!prev.photoFrozen);
-      return prev;
-    });
+    engineRef.current?.setPhotoFrozen(!snapshotRef.current.photoFrozen);
   }, []);
 
   const handleChangeCameraFov = useCallback((fov: number) => {
@@ -269,7 +240,7 @@ export default function App() {
         handleToggleLights();
       } else if (e.key === 'e' || e.key === 'E') {
         handleToggleWeather();
-      } else if ((e.key === 'w' || e.key === 'W') && driveModeRef.current === 'autopilot') {
+      } else if ((e.key === 'w' || e.key === 'W') && snapshotRef.current.driveMode === 'autopilot') {
         handleToggleWeather();
       } else if ((e.key === 'b' || e.key === 'B') && !e.repeat) {
         handleTriggerHorn();

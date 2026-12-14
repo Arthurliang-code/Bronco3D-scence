@@ -149,12 +149,20 @@ export function TouchDriveControls({
     commit();
   };
 
+  const capturePointer = (target: HTMLElement, pointerId: number) => {
+    try {
+      target.setPointerCapture(pointerId);
+    } catch {
+      // Ignore DOMException from synthetic events or already-released pointers
+    }
+  };
+
   const handleStickDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (pointerRef.current.stick !== NO_POINTER) return;
     e.preventDefault();
     e.stopPropagation();
     pointerRef.current.stick = e.pointerId;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    capturePointer(e.currentTarget, e.pointerId);
     const rect = e.currentTarget.getBoundingClientRect();
     centerRef.current = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
     // No easing while dragging — the knob must track the thumb 1:1
@@ -190,10 +198,11 @@ export function TouchDriveControls({
   const pressPedal =
     (key: HeldKey) =>
     (e: ReactPointerEvent<HTMLButtonElement>): void => {
+      if (pointerRef.current[key] !== NO_POINTER) return;
       e.preventDefault();
       e.stopPropagation();
       pointerRef.current[key] = e.pointerId;
-      e.currentTarget.setPointerCapture(e.pointerId);
+      capturePointer(e.currentTarget, e.pointerId);
       inputRef.current[key] = true;
       if (key !== 'drift') engageManual();
       setHeld((prev) => ({ ...prev, [key]: true }));
@@ -213,8 +222,10 @@ export function TouchDriveControls({
 
   return (
     <div
-      className="pointer-events-none fixed inset-x-0 z-20 flex items-end justify-between gap-4 px-4 transition-[bottom] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] sm:px-8"
-      style={{ bottom: dockCollapsed ? COLLAPSED_BOTTOM : dockBottom }}
+      className="pointer-events-none fixed inset-x-0 z-20 flex items-end justify-between gap-4 pl-[calc(1rem+env(safe-area-inset-left,0px))] pr-[calc(1rem+env(safe-area-inset-right,0px))] transition-[bottom] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] sm:pl-[calc(2rem+env(safe-area-inset-left,0px))] sm:pr-[calc(2rem+env(safe-area-inset-right,0px))]"
+      style={{
+        bottom: `calc(${dockCollapsed ? COLLAPSED_BOTTOM : dockBottom}px + env(safe-area-inset-bottom, 0px))`,
+      }}
     >
       {/* Left analog virtual joystick — steer (X) + optional analog throttle (Y) */}
       <div className="pointer-events-auto flex flex-col items-center gap-2">
@@ -229,6 +240,7 @@ export function TouchDriveControls({
           onPointerMove={handleStickMove}
           onPointerUp={handleStickEnd}
           onPointerCancel={handleStickEnd}
+          onLostPointerCapture={handleStickEnd}
           aria-label="Virtual joystick — drag left or right to steer, up to accelerate, down to brake or reverse"
           className={`${PAD_BASE} relative h-32 w-32 rounded-full border bg-[#14171a]/[0.88] cursor-grab active:cursor-grabbing ${
             held.stick ? 'border-[#e88a3a]/70' : 'border-white/15'
@@ -263,6 +275,7 @@ export function TouchDriveControls({
           onPointerDown={pressPedal('drift')}
           onPointerUp={releasePedal('drift')}
           onPointerCancel={releasePedal('drift')}
+          onLostPointerCapture={releasePedal('drift')}
           className={`${BUTTON_BASE} h-12 text-sm ${
             held.drift
               ? 'border-[#e88a3a] bg-[#8a5a1e] text-[#ffe3bd] shadow-[0_0_22px_rgba(232,138,58,0.55)]'
@@ -288,6 +301,7 @@ export function TouchDriveControls({
           onPointerDown={pressPedal('brake')}
           onPointerUp={releasePedal('brake')}
           onPointerCancel={releasePedal('brake')}
+          onLostPointerCapture={releasePedal('brake')}
           className={`${BUTTON_BASE} h-[68px] w-[68px] text-base sm:h-20 sm:w-20 ${
             held.brake
               ? 'border-[#e0646c] bg-[#a3272f] text-[#faf7f2] shadow-[0_0_22px_rgba(190,40,48,0.55)]'
@@ -303,6 +317,7 @@ export function TouchDriveControls({
           onPointerDown={pressPedal('gas')}
           onPointerUp={releasePedal('gas')}
           onPointerCancel={releasePedal('gas')}
+          onLostPointerCapture={releasePedal('gas')}
           className={`${BUTTON_BASE} h-[68px] w-[68px] text-base sm:h-20 sm:w-20 ${
             held.gas
               ? 'border-[#f09652] bg-[#c96223] text-[#faf7f2] shadow-[0_0_22px_rgba(201,98,35,0.55)]'

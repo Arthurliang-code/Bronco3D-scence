@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Camera,
   Check,
@@ -147,6 +147,7 @@ export function ControlDock({
   const [activeTab, setActiveTab] = useState<DockTabId>('drive');
   const [photoAspect, setPhotoAspect] = useState<PhotoAspect>('full');
   const [justCaptured, setJustCaptured] = useState(false);
+  const captureTimerRef = useRef<number | null>(null);
   const [viewport, setViewport] = useState(() => ({
     w: typeof window !== 'undefined' ? window.innerWidth : 1280,
     h: typeof window !== 'undefined' ? window.innerHeight : 720,
@@ -158,6 +159,14 @@ export function ControlDock({
     };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (captureTimerRef.current !== null) {
+        window.clearTimeout(captureTimerRef.current);
+      }
+    };
   }, []);
 
   const forestPct = Math.round(snapshot.biomeProgress * 100);
@@ -193,7 +202,13 @@ export function ControlDock({
   const handleCapture = () => {
     onCaptureScreenshot(photoAspect);
     setJustCaptured(true);
-    window.setTimeout(() => setJustCaptured(false), 1200);
+    if (captureTimerRef.current !== null) {
+      window.clearTimeout(captureTimerRef.current);
+    }
+    captureTimerRef.current = window.setTimeout(() => {
+      captureTimerRef.current = null;
+      setJustCaptured(false);
+    }, 1200);
   };
 
   // Compute exact letterbox / pillarbox pixel dimensions for Photo Mode composition guides
@@ -246,7 +261,7 @@ export function ControlDock({
         )}
 
         {photoUiHidden ? (
-          <div className="fixed bottom-4 right-4 z-30">
+          <div className="pointer-events-none fixed bottom-[calc(1rem+env(safe-area-inset-bottom,0px))] right-[calc(1rem+env(safe-area-inset-right,0px))] z-30">
             <button
               type="button"
               onClick={onTogglePhotoUiHidden}
@@ -257,7 +272,7 @@ export function ControlDock({
             </button>
           </div>
         ) : (
-          <div className="fixed bottom-5 left-1/2 z-30 -translate-x-1/2 w-[min(780px,94vw)]">
+          <div className="pointer-events-none fixed bottom-[calc(1.25rem+env(safe-area-inset-bottom,0px))] left-1/2 z-30 -translate-x-1/2 w-[min(780px,calc(100vw-1.5rem-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)))]">
             <div className="pointer-events-auto flex flex-wrap items-center justify-between gap-2.5 rounded-xl bg-[#14171a]/[0.94] border border-white/14 px-3.5 py-2.5 shadow-[0_14px_38px_rgba(0,0,0,0.62)]">
               {/* Freeze / Resume Action Toggle */}
               <button
@@ -382,22 +397,24 @@ export function ControlDock({
   // =========================================================================
   return (
     <>
-      {/* Minimal Top-Left Brand Lockup */}
-      <header className="pointer-events-none fixed top-5 left-6 z-20 flex flex-col gap-0.5">
-        <h1 className="font-display text-2xl sm:text-[26px] font-bold tracking-[0.04em] text-[#f7f4ee] leading-none drop-shadow-[0_2px_8px_rgba(0,0,0,0.55)]">
-          BRONCO OVERLAND
-        </h1>
-        <p className="text-xs font-medium text-[#e8e3d9]/85 tracking-[0.02em] drop-shadow-[0_1px_6px_rgba(0,0,0,0.65)]">
-          {activeBiomeLabel} <span aria-hidden="true">·</span> {formattedTime}{' '}
-          <span aria-hidden="true">·</span> {interactionHint}
-        </p>
-      </header>
+      {/* Top HUD Bar: stacks vertically below sm: to prevent header/telemetry overlap on narrow phones */}
+      <div className="pointer-events-none fixed top-0 inset-x-0 z-20 flex flex-col gap-2 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] pl-[calc(1rem+env(safe-area-inset-left,0px))] pr-[calc(1rem+env(safe-area-inset-right,0px))] sm:flex-row sm:items-start sm:justify-between sm:gap-4 sm:pt-[calc(1.25rem+env(safe-area-inset-top,0px))] sm:pl-[calc(1.5rem+env(safe-area-inset-left,0px))] sm:pr-[calc(1.5rem+env(safe-area-inset-right,0px))]">
+        {/* Minimal Top-Left Brand Lockup */}
+        <header className="flex flex-col gap-0.5 min-w-0">
+          <h1 className="font-display text-xl sm:text-[26px] font-bold tracking-[0.04em] text-[#f7f4ee] leading-none drop-shadow-[0_2px_8px_rgba(0,0,0,0.55)]">
+            BRONCO OVERLAND
+          </h1>
+          <p className="text-[11px] sm:text-xs font-medium text-[#e8e3d9]/85 tracking-[0.02em] drop-shadow-[0_1px_6px_rgba(0,0,0,0.65)] truncate">
+            {activeBiomeLabel} <span aria-hidden="true">·</span> {formattedTime}{' '}
+            <span aria-hidden="true">·</span> {interactionHint}
+          </p>
+        </header>
 
-      {/* Compact Top-Right Telemetry HUD (Zero backdrop-filter over WebGL) */}
-      <aside
-        aria-label="Vehicle telemetry"
-        className="pointer-events-none fixed top-5 right-6 z-20 flex flex-col items-end gap-1.5"
-      >
+        {/* Compact Top-Right Telemetry HUD (Zero backdrop-filter over WebGL) */}
+        <aside
+          aria-label="Vehicle telemetry"
+          className="flex flex-col items-start sm:items-end gap-1.5 shrink-0"
+        >
         <div className="rounded-xl bg-[#14171a]/[0.94] border border-white/12 px-3.5 py-2 shadow-[0_10px_28px_rgba(0,0,0,0.45)] flex items-center gap-3">
           {/* Speed */}
           <div className="flex items-baseline gap-1">
@@ -436,8 +453,8 @@ export function ControlDock({
           </span>
         </div>
 
-        {/* Manual Driving Key Hints */}
-        {snapshot.driveMode === 'manual' && (
+        {/* Manual Driving Key Hints (only relevant in keyboard input mode) */}
+        {snapshot.driveMode === 'manual' && inputControlMode === 'keyboard' && (
           <div className="rounded-lg bg-[#14171a]/[0.94] border border-white/10 px-2.5 py-1 text-[11px] text-[#c8ccd1] flex items-center gap-2 shadow-[0_6px_18px_rgba(0,0,0,0.38)]">
             <span className="font-mono-nums font-semibold text-[#f7f4ee]">WASD</span>
             <span className="text-[#8f969d]">Drive</span>
@@ -456,13 +473,16 @@ export function ControlDock({
             Overland Camp Deployed
           </div>
         )}
-      </aside>
+        </aside>
+      </div>
 
       {/* Unified Collapsible Bottom Control Dock (Solid/RGBA — Zero backdrop-filter over WebGL) */}
       <div
         data-bronco-control-dock
-        className={`fixed bottom-4 left-1/2 z-20 w-[min(980px,95vw)] -translate-x-1/2 transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-          collapsed ? 'translate-y-[calc(100%+18px)]' : 'translate-y-0'
+        className={`pointer-events-none fixed bottom-[calc(1rem+env(safe-area-inset-bottom,0px))] left-1/2 z-20 w-[min(980px,calc(100vw-1.5rem-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)))] -translate-x-1/2 transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+          collapsed
+            ? 'translate-y-[calc(100%+18px+env(safe-area-inset-bottom,0px))]'
+            : 'translate-y-0'
         }`}
       >
         {/* Attached Collapse / Expand Handle */}
@@ -473,7 +493,9 @@ export function ControlDock({
             aria-expanded={!collapsed}
             aria-label={collapsed ? 'Show controls' : 'Hide controls'}
             className={`pointer-events-auto inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-t-lg text-xs font-medium text-[#ece8df] bg-[#14171a]/[0.94] border border-white/12 hover:bg-[#1e2328] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e88a3a] ${
-              collapsed ? '-translate-y-[42px] rounded-lg shadow-lg' : 'border-b-0'
+              collapsed
+                ? '-translate-y-[calc(42px+env(safe-area-inset-bottom,0px))] rounded-lg shadow-lg'
+                : 'border-b-0'
             }`}
           >
             {collapsed ? (
