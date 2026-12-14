@@ -288,7 +288,8 @@ export function TouchDriveControls({
         <button
           type="button"
           onClick={onTriggerHorn}
-          aria-label="Sound Bronco horn"
+          aria-label="Sound JMC offroad horn"
+          title="JMC Dual-Tone Horn (B)"
           className={`${BUTTON_BASE} h-12 gap-1.5 text-sm hover:bg-[#272d34] active:bg-[#2d3339]`}
         >
           <Megaphone className="w-4 h-4" aria-hidden="true" />

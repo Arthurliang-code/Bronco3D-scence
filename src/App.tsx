@@ -7,11 +7,13 @@ import { detectPadOrTouchDevice, type InputControlMode } from './utils/deviceInp
 import {
   BRONCO_PAINTS,
   TIME_PRESETS,
+  type BiomeTarget,
   type CameraPresetId,
   type PhotoAspect,
   type DriveMode,
   type GoatModeId,
   type SceneSnapshot,
+  type VehicleId,
 } from './types/scene';
 
 const INITIAL_SNAPSHOT: SceneSnapshot = {
@@ -37,6 +39,9 @@ const INITIAL_SNAPSHOT: SceneSnapshot = {
   speedKmh: 23,
   pitchDeg: 0,
   rollDeg: 0,
+  activeVehicle: 'bronco',
+  biomeWeights: { desert: 1, forest: 0, snow: 0 },
+  lastImpact: null,
 };
 
 export default function App() {
@@ -81,8 +86,16 @@ export default function App() {
     }
   }, []);
 
-  const handleTriggerTransfer = useCallback(() => {
-    engineRef.current?.triggerTransfer();
+  const handleTriggerTransfer = useCallback((target?: BiomeTarget) => {
+    engineRef.current?.triggerTransfer(target);
+  }, []);
+
+  const handleSelectBiome = useCallback((target: BiomeTarget) => {
+    engineRef.current?.setBiome(target);
+  }, []);
+
+  const handleSelectVehicle = useCallback((id: VehicleId) => {
+    engineRef.current?.setVehicle(id);
   }, []);
 
   const handleScrubBiome = useCallback((value: number) => {
@@ -101,7 +114,7 @@ export default function App() {
     engineRef.current?.setDriveMode(mode);
   }, []);
 
-  // Analog channel from the Pad / Tablet virtual stick and pedals
+  // Analog channel from the Pad / Joystick virtual stick and pedals
   const handleDriveInput = useCallback((throttle: number, steer: number, drift: boolean) => {
     engineRef.current?.setVirtualDriveInput(throttle, steer, drift);
   }, []);
@@ -188,7 +201,7 @@ export default function App() {
   // Keyboard shortcuts:
   // Space (transfer), H (toggle HUD/Photo UI), P (cruise/park or photo freeze),
   // L (lights), E (weather), W (weather ONLY in autopilot — drives forward in manual!),
-  // B (Ford truck horn), C (Photo Mode), T (cycle time presets),
+  // B (JMC dual-tone horn), C (Photo Mode), T (cycle time presets),
   // V (Keys / virtual stick driving input),
   // ? / F1 (Quick Guide modal), Esc (close Guide or exit Photo Mode)
   useEffect(() => {
@@ -268,16 +281,16 @@ export default function App() {
   ]);
 
   return (
-    <main className="relative w-screen h-screen overflow-hidden bg-[#111315]">
+    <main className="relative w-screen h-screen overflow-hidden bg-[#111418]">
       {/* Dedicated isolated WebGL canvas container (never re-mounted by HUD updates) */}
       <div
         ref={canvasMountRef}
         className="fixed inset-0 w-full h-full"
-        aria-label="Interactive 3D Ford Bronco Desert to Forest scene"
+        aria-label="Interactive 3D JMC Offroad Experience — Ford Bronco and Dadao"
       />
 
       {webglError ? (
-        <div className="fixed inset-0 z-30 flex items-center justify-center p-6 bg-[#14171a]">
+        <div className="fixed inset-0 z-30 flex items-center justify-center p-6 bg-[#111418]">
           <div className="max-w-md rounded-xl border border-white/12 bg-[#1c2025] p-6 text-center">
             <h2 className="font-display text-2xl font-bold text-[#f7f4ee] mb-2">
               3D Viewport Unavailable
@@ -295,6 +308,8 @@ export default function App() {
             onToggleCollapse={() => setCollapsed((c) => !c)}
             onTogglePhotoUiHidden={() => setPhotoUiHidden((h) => !h)}
             onTriggerTransfer={handleTriggerTransfer}
+            onSelectBiome={handleSelectBiome}
+            onSelectVehicle={handleSelectVehicle}
             onScrubBiome={handleScrubBiome}
             onSelectPaint={handleSelectPaint}
             onSelectCamera={handleSelectCamera}
