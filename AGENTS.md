@@ -1,4 +1,4 @@
-# AGENTS.md — Bronco3D Overland Scene
+# AGENTS.md — JMC Offroad Experience (Bronco & Dadao 3D)
 
 Project instructions and Standard Operating Procedure (SOP) for all coding agents working in this repository.
 
@@ -6,14 +6,14 @@ Project instructions and Standard Operating Procedure (SOP) for all coding agent
 
 - **Core**: Vanilla Three.js (`three ^0.187.0`), React 19 HUD (`react ^19.0.1`), TypeScript, Tailwind CSS v4, Vite 8.
 - **3D Engine & Procedural Scene** (`src/scene/`):
-  - `BroncoSceneEngine.ts`: Main renderer, PMREM outdoor IBL, `OrbitControls`, `EffectComposer` + half-res `UnrealBloomPass` + `OutputPass`, vehicle physics/G.O.A.T. modes, virtual drive input (`setVirtualDriveInput`), camera presets.
-  - `broncoModel.ts`: Procedural Ford Bronco mesh kit & merged static sub-meshes, metallic clearcoat PBR paint.
-  - `terrain.ts`: Radial Desert ↔ Forest biome morphing terrain (`onBeforeCompile` / `ShaderMaterial`).
-  - `atmosphere.ts`: Sky dome, sun/moon curves, instanced fog banks & god-rays, lens flare.
-  - `biomeProps.ts`: `InstancedMesh` desert/forest props & vectorized matrix updates.
-  - `particles.ts`: Tire dust/mud plumes, rain/snow/embers, shockwave/ring effects.
-  - `textures.ts`: Procedural micro-flake, terrain, and surface textures.
-  - `campMode.ts`, `audio.ts`: Camp mode props/lighting and procedural Web Audio synthesizer.
+  - `BroncoSceneEngine.ts`: Main renderer, PMREM outdoor IBL, `OrbitControls`, 4× MSAA `HalfFloatType` `EffectComposer` + half-res `UnrealBloomPass` + `OutputPass`, vehicle physics/OBB obstacle collision solver, seamless vehicle switching (`setVehicle`), 3-biome radial morphing, virtual drive input (`setVirtualDriveInput`), camera presets.
+  - `vehicleRig.ts`, `broncoModel.ts`, `dadaoModel.ts`: Shared `OverlandVehicleHandle` rig contract, procedural Ford Bronco (default) & JMC Dadao 敢探者 (with factory snorkel, Watt's linkage stance, and animated 大道魔盒 Mobox / tailgate balcony / 220V power).
+  - `terrain.ts`: 3-biome radial morphing terrain (`desert` / `forest` / `snow`) (`onBeforeCompile` / `ShaderMaterial`).
+  - `atmosphere.ts`: Sky dome (including winter alpine sky), sun/moon curves, instanced fog banks & god-rays, lens flare.
+  - `biomeProps.ts`: `InstancedMesh` desert/forest/snow props, count compaction, and zero-alloc `queryNearbyColliders` spatial registry.
+  - `particles.ts`: Tire dust/mud/snow plumes, rain/snowfall/embers, collision burst/shockwave pools.
+  - `textures.ts`: Procedural micro-flake, desert/forest/snow terrain, and surface textures.
+  - `campMode.ts`, `audio.ts`: Vehicle-adapted Camp Mode (Bronco rooftop vs Dadao Mobox bed-top tent & 220V floodlight) and procedural Web Audio synthesizer (engine, horn, collision SFX, visibility suspend).
 - **UI & Controls** (`src/components/`, `src/utils/`, `src/types/`):
   - `App.tsx`, `ControlDock.tsx`, `TouchDriveControls.tsx`, `GuideModal.tsx`, `deviceInput.ts`, `scene.ts`.
 - **Deployment**: Pushing to `main` triggers `.github/workflows/deploy-pages.yml` (`GITHUB_PAGES=true npm run build`) to publish GitHub Pages.

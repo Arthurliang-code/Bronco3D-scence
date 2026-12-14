@@ -1,6 +1,6 @@
-# Bronco Overland — 实用操作手册
+# JMC Offroad Experience — 实用操作手册
 
-**Bronco Overland（Desert to Forest）** 是一款基于 Three.js 与 WebGL 2 构建的实时 3D 越野交互体验。你可以驾驶一辆 2 门版 Ford Bronco Sasquatch 4x4，在 **莫哈韦沙漠（Mojave Desert）** 与 **常绿针叶林（Evergreen Forest）** 之间触发实时径向生态切换波，切换四种 G.O.A.T. 越野模式、切入手动驾驶冲沙漂移、部署车顶露营营地、DIY 敞篷改装与车牌，并使用电影级摄影模式导出高清 PNG 大片。
+**JMC Offroad Experience（江铃越野体验）** 是一款基于 Three.js 与 WebGL 2 构建的实时 3D 越野交互体验。默认驾驶 **江铃福特烈马（Ford Bronco 4x4）**，并支持在车库/控制栏一键无缝切换至 **江铃大道 · 敢探者（JMC Dadao Off-Road）** 越野皮卡；可在 **莫哈韦沙漠（Desert）**、**常绿针叶林（Forest）** 与 **高山雪原（Snow）** 之间触发实时径向生态切换波，体验四种越野模式、真实障碍物碰撞物理反馈、**大道魔盒（Mobox）** 模块化露营、DIY 改装与电影级摄影模式。
 
 > **提示**：在应用内随时按下 `?`（`Shift + /`）或 `F1`，或点击底部控制栏第一行右侧的 **`Guide`** 按钮，即可打开内置快捷指南弹窗。
 
@@ -40,8 +40,8 @@ npm run preview
 整个 3D 视口保持全屏无遮挡设计，所有 HUD 均采用高对比度深色实底面板，分为三个区域：
 
 ### 2.1 左上状态栏（Brand & Live Status）
-显示项目标题 **`BRONCO OVERLAND`**，下方一行实时同步：
-- **当前生态与气候状态**：如 `Mojave Desert · Day`、`Evergreen Forest · Sunset`、切换过程中的 `Desert 45% · Forest 55%`，或关闭天气后的 `Calm`。
+显示项目标题 **`JMC OFFROAD EXPERIENCE`**（副标题实时显示当前车型 **`江铃福特烈马 Bronco`** / **`江铃大道 敢探者`**），下方一行实时同步：
+- **当前生态与气候状态**：如 `Mojave Desert · Day`、`Evergreen Forest · Sunset`、`Alpine Snow · Day`、切换过程中的双生态百分比，或关闭天气后的 `Calm`。
 - **24 小时时钟**：当前场景时间（默认 `14:30`）。
 - **交互提示**：根据当前模式自动切换为 `Drag to orbit`（自由旋转镜头）、`WASD / Arrows to drive`（键盘手动驾驶）、`Virtual stick to drive`（虚拟摇杆手动驾驶）或 `Driver POV`（第一人称驾驶舱）。
 
@@ -52,24 +52,28 @@ npm run preview
 - **G.O.A.T. 徽标**：彩色高亮显示当前激活模式（`NORM` / `BAJA` / `MUD` / `ROCK`）。
 - **状态提示条（按需显示）**：
   - 处于 `Manual` 手动模式时，下方出现快捷驾驶提示：`WASD Drive · Shift Drift · B Horn`。
-  - 部署露营模式时，下方出现琥珀色徽条：`Overland Camp Deployed`。
+  - 撞击石头、松树、仙人掌或灌木时，右上遥测附近会短暂亮起物理碰撞提示条（如 `ROCK IMPACT` / `TREE IMPACT` / `CACTUS HIT`）。
+  - 部署露营模式时，下方出现状态徽条：`Overland Camp Deployed`（Bronco）或 `大道魔盒露营已展开`（江铃大道）。
 
 ### 2.3 底部 3 标签可折叠控制栏（Control Dock）
 点击顶部居中把手 **`Hide Controls` / `Show Controls`**（或按 `H`）可一键收起/展开控制栏：
 
 | 行位 | 区域 | 包含控件 |
 | :--- | :--- | :--- |
-| **第一行** | 生态切换 + 快捷入口 | `Transfer to Forest` / `Transfer to Desert` 主按钮、`Desert` ↔ `Forest` 实时进度滑块（`0%–100%`）、`Photo` 摄影模式按钮、`Guide` 指南按钮 |
-| **第二行** | 3 分类标签页 | **`Drive`**（`Autopilot` / `Manual`、`Keys` / `Pad` 驾驶输入切换、`G.O.A.T.` 四模式、`Horn` 喇叭）<br>**`World`**（24 小时时钟与时间滑块、`Dawn` / `Day` / `Sunset` / `Night` 四时段预设）<br>**`Garage`**（5 款官方车漆、`Roof` / `Roof Off`、`Doors` / `Doors Off`、`Plate` 8 位自定义车牌） |
+| **第一行** | 生态切换 + 快捷入口 | **`Desert` / `Forest` / `Snow`** 三生态径向切换分段器、过渡进度条、`Photo` 摄影模式按钮、`Guide` 指南按钮 |
+| **第二行** | 3 分类标签页 | **`Drive`**（`Autopilot` / `Manual`、`Keys` / `Pad` 驾驶输入切换、`G.O.A.T.` 四模式、`Horn` JMC 双音喇叭）<br>**`World`**（24 小时时钟与时间滑块、`Dawn` / `Day` / `Sunset` / `Night` 四时段预设）<br>**`Garage`**（**`Bronco` / `大道 Dadao`** 无缝车型切换、对应车型官方车漆、Bronco `Roof Off`/`Doors Off` 或 大道 `大道魔盒 Mobox`/`露营尾门阳台`、`Plate` 8 位自定义车牌） |
 | **第三行** | 6 机位 + 常驻开关 | **`Hero 3/4`** / **`Chase`** / **`Profile`** / **`Aerial`** / **`Cockpit`** / **`Wheel`**<br>**`Cruise`/`Parked`**、**`Camp`**、**`Weather`**、**`Lights`**、**`Sound`** |
 
 ---
 
 ## 3. 核心功能使用指南
 
-### 3.1 沙漠 ↔ 森林实时径向生态切换波
-- **一键波浪切换**：点击第一行主按钮 **`Transfer to Forest`** / **`Transfer to Desert`**，或直接按 **`Space`**。一道半径达 `78 m` 的径向生态前锋波将在约 **3.3 秒**内自车身向外席卷地形、植被、地表材质、天空色盘、空气微粒与环境风声。
-- **无级手动擦洗**：拖动 `Desert` ↔ `Forest` 滑块，可将生态进度定格在 `0%–100%` 的任意位置（例如 `50%` 同时欣赏半沙半林的过渡奇观），此时画面会保留生态分界光幕。
+### 3.1 沙漠 / 森林 / 雪地 三生态实时径向切换波
+- **三向波浪切换**：点击第一行 **`Desert`** / **`Forest`** / **`Snow`** 任意目标生态（或按 **`Space`** 轮换），一道半径达 `78 m` 的径向生态前锋波将在约 **3.3 秒**内自车身向外席卷地形、植被（沙漠仙人掌/红岩、森林松林/蕨类、雪地雾凇松/冰川巨石）、地表材质、天空色盘、降雪/沙尘微粒与环境风声。
+
+### 3.1b 车型切换（Bronco ↔ 江铃大道 敢探者）与环境碰撞物理
+- **无缝切车**：在 **`Garage`** 标签页点击 **`Bronco`** 或 **`大道 Dadao`**，引擎以预编译好的双车模型在 `< 1 ms` 内无缝切换，实时保留当前位置、速度、灯光与露营状态。切至 **江铃大道 敢探者** 后可体验 3270 mm 长轴距皮卡姿态、涉水喉、瓦特连杆悬架、**大道魔盒（Mobox）** 模块化货箱、可放平的露营尾门阳台、抽屉边柜及货箱 220V/400W 露营照明。
+- **环境接触与碰撞物理**：在 `Manual` 模式下撞击岩石、松树、仙人掌或台地边缘，车辆会根据障碍物材质产生真实弹开推力、偏航力矩、车身俯仰/侧倾冲击、镜头震动、碎石/松针/雪沫粒子爆破与物理碰撞音效；擦过低矮蕨类/龙舌兰则会触发轻柔的灌木沙沙声与枝叶飞散。
 
 ### 3.2 G.O.A.T. 四种越野模式对比
 在 **`Drive`** 标签页的 **`G.O.A.T.`** 分段拨盘中切换，每种模式都会同步改变巡航速度、手动极速、悬架软硬行程、轮轴交叉幅度、轮胎扬尘密度与 V6 声浪滤镜：
