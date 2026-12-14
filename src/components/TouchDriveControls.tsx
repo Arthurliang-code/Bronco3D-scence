@@ -7,8 +7,10 @@ import {
 } from 'react';
 import { Megaphone } from 'lucide-react';
 import type { DriveMode } from '../types/scene';
+import { getMessages, type Locale } from '../utils/i18n';
 
 interface TouchDriveControlsProps {
+  locale: Locale;
   driveMode: DriveMode;
   /** Bottom Control Dock collapsed state — the rig drops just above its floating handle */
   dockCollapsed: boolean;
@@ -42,12 +44,14 @@ const PAD_BASE =
 const BUTTON_BASE = `${PAD_BASE} inline-flex flex-col items-center justify-center rounded-2xl border border-white/15 bg-[#1d2227] font-display font-bold tracking-[0.08em] text-[#ece8df] transition-colors cursor-pointer`;
 
 export function TouchDriveControls({
+  locale,
   driveMode,
   dockCollapsed,
   onDriveInput,
   onSelectDriveMode,
   onTriggerHorn,
 }: TouchDriveControlsProps) {
+  const msg = getMessages(locale);
   const padRef = useRef<HTMLDivElement>(null);
   const knobRef = useRef<HTMLDivElement>(null);
   const centerRef = useRef({ x: 0, y: 0 });
@@ -231,7 +235,7 @@ export function TouchDriveControls({
       <div className="pointer-events-auto flex flex-col items-center gap-2">
         {driveMode !== 'manual' && (
           <span className="rounded-md border border-white/12 bg-[#14171a]/[0.88] px-2 py-1 text-[11px] font-medium text-[#c8ccd1] whitespace-nowrap">
-            Touch stick to drive
+            {msg.touch.touchStickHint}
           </span>
         )}
         <div
@@ -241,7 +245,7 @@ export function TouchDriveControls({
           onPointerUp={handleStickEnd}
           onPointerCancel={handleStickEnd}
           onLostPointerCapture={handleStickEnd}
-          aria-label="Virtual joystick — drag left or right to steer, up to accelerate, down to brake or reverse"
+          aria-label={msg.touch.stickAria}
           className={`${PAD_BASE} relative h-32 w-32 rounded-full border bg-[#14171a]/[0.88] cursor-grab active:cursor-grabbing ${
             held.stick ? 'border-[#e88a3a]/70' : 'border-white/15'
           }`}
@@ -271,61 +275,83 @@ export function TouchDriveControls({
       <div className="pointer-events-auto grid grid-cols-2 gap-2.5">
         <button
           type="button"
-          aria-label="Handbrake drift (hold)"
+          aria-label={msg.touch.driftAria}
           onPointerDown={pressPedal('drift')}
           onPointerUp={releasePedal('drift')}
           onPointerCancel={releasePedal('drift')}
           onLostPointerCapture={releasePedal('drift')}
-          className={`${BUTTON_BASE} h-12 text-sm ${
+          className={`${BUTTON_BASE} h-12 text-sm leading-tight ${
             held.drift
               ? 'border-[#e88a3a] bg-[#8a5a1e] text-[#ffe3bd] shadow-[0_0_22px_rgba(232,138,58,0.55)]'
               : 'hover:bg-[#272d34]'
           }`}
         >
-          DRIFT
+          <span>{msg.touch.driftLabel}</span>
+          {msg.touch.driftSub && (
+            <span className="text-[9px] tracking-[0.1em] opacity-70 leading-none mt-0.5">
+              {msg.touch.driftSub}
+            </span>
+          )}
         </button>
 
         <button
           type="button"
           onClick={onTriggerHorn}
-          aria-label="Sound JMC offroad horn"
-          title="JMC Dual-Tone Horn (B)"
-          className={`${BUTTON_BASE} h-12 gap-1.5 text-sm hover:bg-[#272d34] active:bg-[#2d3339]`}
+          aria-label={msg.touch.hornAria}
+          title={msg.touch.hornTitle}
+          className={`${BUTTON_BASE} h-12 text-sm leading-tight hover:bg-[#272d34] active:bg-[#2d3339]`}
         >
-          <Megaphone className="w-4 h-4" aria-hidden="true" />
-          HORN
+          <span className="inline-flex items-center gap-1">
+            <Megaphone className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{msg.touch.hornLabel}</span>
+          </span>
+          {msg.touch.hornSub && (
+            <span className="text-[9px] tracking-[0.1em] opacity-70 leading-none mt-0.5">
+              {msg.touch.hornSub}
+            </span>
+          )}
         </button>
 
         <button
           type="button"
-          aria-label="Brake, then reverse (hold)"
+          aria-label={msg.touch.brakeAria}
           onPointerDown={pressPedal('brake')}
           onPointerUp={releasePedal('brake')}
           onPointerCancel={releasePedal('brake')}
           onLostPointerCapture={releasePedal('brake')}
-          className={`${BUTTON_BASE} h-[68px] w-[68px] text-base sm:h-20 sm:w-20 ${
+          className={`${BUTTON_BASE} h-[68px] w-[68px] text-base sm:h-20 sm:w-20 leading-tight ${
             held.brake
               ? 'border-[#e0646c] bg-[#a3272f] text-[#faf7f2] shadow-[0_0_22px_rgba(190,40,48,0.55)]'
               : 'hover:bg-[#272d34]'
           }`}
         >
-          BRAKE
+          <span>{msg.touch.brakeLabel}</span>
+          {msg.touch.brakeSub && (
+            <span className="text-[10px] tracking-[0.1em] opacity-75 leading-none mt-0.5">
+              {msg.touch.brakeSub}
+            </span>
+          )}
         </button>
 
         <button
           type="button"
-          aria-label="Gas (hold to accelerate)"
+          aria-label={msg.touch.gasAria}
           onPointerDown={pressPedal('gas')}
           onPointerUp={releasePedal('gas')}
           onPointerCancel={releasePedal('gas')}
           onLostPointerCapture={releasePedal('gas')}
-          className={`${BUTTON_BASE} h-[68px] w-[68px] text-base sm:h-20 sm:w-20 ${
+          className={`${BUTTON_BASE} h-[68px] w-[68px] text-base sm:h-20 sm:w-20 leading-tight ${
             held.gas
               ? 'border-[#f09652] bg-[#c96223] text-[#faf7f2] shadow-[0_0_22px_rgba(201,98,35,0.55)]'
               : 'hover:bg-[#272d34]'
           }`}
         >
-          GAS
+          <span>{msg.touch.gasLabel}</span>
+          {msg.touch.gasSub && (
+            <span className="text-[10px] tracking-[0.1em] opacity-75 leading-none mt-0.5">
+              {msg.touch.gasSub}
+            </span>
+          )}
         </button>
       </div>
     </div>

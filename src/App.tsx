@@ -5,10 +5,17 @@ import { TouchDriveControls } from './components/TouchDriveControls';
 import { BroncoSceneEngine } from './scene/BroncoSceneEngine';
 import { detectPadOrTouchDevice, type InputControlMode } from './utils/deviceInput';
 import {
+  detectDefaultLocale,
+  getMessages,
+  persistLocale,
+  type Locale,
+} from './utils/i18n';
+import {
   BRONCO_PAINTS,
   TIME_PRESETS,
   type BiomeTarget,
   type CameraPresetId,
+  type DadaoModeId,
   type PhotoAspect,
   type DriveMode,
   type GoatModeId,
@@ -40,6 +47,9 @@ const INITIAL_SNAPSHOT: SceneSnapshot = {
   pitchDeg: 0,
   rollDeg: 0,
   activeVehicle: 'bronco',
+  dadaoMode: 'eco',
+  crawlControl: false,
+  tankTurn: false,
   biomeWeights: { desert: 1, forest: 0, snow: 0 },
   lastImpact: null,
 };
@@ -57,6 +67,15 @@ export default function App() {
   );
   const [guideOpen, setGuideOpen] = useState(false);
   const [webglError, setWebglError] = useState<string | null>(null);
+  const [locale, setLocale] = useState<Locale>(() => detectDefaultLocale());
+  const msg = getMessages(locale);
+
+  useEffect(() => {
+    persistLocale(locale);
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en';
+    }
+  }, [locale]);
 
   useEffect(() => {
     snapshotRef.current = snapshot;
@@ -80,7 +99,7 @@ export default function App() {
       setWebglError(
         err instanceof Error
           ? err.message
-          : 'WebGL is unavailable in this browser context.',
+          : getMessages(detectDefaultLocale()).app.webglUnavailableFallback,
       );
       return undefined;
     }
@@ -121,6 +140,22 @@ export default function App() {
 
   const handleSelectGoatMode = useCallback((mode: GoatModeId) => {
     engineRef.current?.setGoatMode(mode);
+  }, []);
+
+  const handleSelectDadaoMode = useCallback((mode: DadaoModeId) => {
+    engineRef.current?.setDadaoMode(mode);
+  }, []);
+
+  const handleToggleCrawlControl = useCallback(() => {
+    engineRef.current?.setCrawlControl(!snapshotRef.current.crawlControl);
+  }, []);
+
+  const handleToggleTankTurn = useCallback(() => {
+    engineRef.current?.setTankTurn(!snapshotRef.current.tankTurn);
+  }, []);
+
+  const handleToggleLocale = useCallback(() => {
+    setLocale((prev) => (prev === 'zh' ? 'en' : 'zh'));
   }, []);
 
   const handleToggleCruise = useCallback(() => {
@@ -286,14 +321,14 @@ export default function App() {
       <div
         ref={canvasMountRef}
         className="fixed inset-0 w-full h-full"
-        aria-label="Interactive 3D JMC Offroad Experience — Ford Bronco and Dadao"
+        aria-label={msg.app.canvasAriaLabel}
       />
 
       {webglError ? (
         <div className="fixed inset-0 z-30 flex items-center justify-center p-6 bg-[#111418]">
           <div className="max-w-md rounded-xl border border-white/12 bg-[#1c2025] p-6 text-center">
             <h2 className="font-display text-2xl font-bold text-[#f7f4ee] mb-2">
-              3D Viewport Unavailable
+              {msg.app.webglUnavailableTitle}
             </h2>
             <p className="text-sm text-[#c2c6cc] leading-relaxed">{webglError}</p>
           </div>
@@ -301,6 +336,8 @@ export default function App() {
       ) : (
         <>
           <ControlDock
+            locale={locale}
+            onToggleLocale={handleToggleLocale}
             snapshot={snapshot}
             collapsed={collapsed}
             photoUiHidden={photoUiHidden}
@@ -316,6 +353,9 @@ export default function App() {
             onSelectDriveMode={handleSelectDriveMode}
             onSelectInputControlMode={setInputControlMode}
             onSelectGoatMode={handleSelectGoatMode}
+            onSelectDadaoMode={handleSelectDadaoMode}
+            onToggleCrawlControl={handleToggleCrawlControl}
+            onToggleTankTurn={handleToggleTankTurn}
             onToggleCruise={handleToggleCruise}
             onToggleCamp={handleToggleCamp}
             onTriggerHorn={handleTriggerHorn}
@@ -336,6 +376,7 @@ export default function App() {
           {/* Unmounted outside Pad mode / Photo Mode / Guide so its unmount reset never leaves input held */}
           {inputControlMode === 'virtual' && !snapshot.photoMode && !guideOpen && (
             <TouchDriveControls
+              locale={locale}
               driveMode={snapshot.driveMode}
               dockCollapsed={collapsed}
               onDriveInput={handleDriveInput}
@@ -346,7 +387,12 @@ export default function App() {
         </>
       )}
 
-      <GuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
+      <GuideModal
+        open={guideOpen}
+        locale={locale}
+        onToggleLocale={handleToggleLocale}
+        onClose={() => setGuideOpen(false)}
+      />
     </main>
   );
 }
