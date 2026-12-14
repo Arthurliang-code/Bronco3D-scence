@@ -59,32 +59,36 @@ export function createBroncoModel(
   const roofMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: new THREE.Color(initialPaint.roofHex),
-      metalness: 0.06,
-      roughness: 0.72,
+      metalness: 0.04,
+      roughness: 0.84,
+      envMapIntensity: 0.16,
     }),
   );
 
   const mattePlasticMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x1a1d21,
-      metalness: 0.08,
-      roughness: 0.86,
+      color: 0x191c20,
+      metalness: 0.04,
+      roughness: 0.91,
+      envMapIntensity: 0.12,
     }),
   );
 
   const rubberSealMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x121417,
-      metalness: 0.02,
-      roughness: 0.94,
+      metalness: 0.01,
+      roughness: 0.95,
+      envMapIntensity: 0.08,
     }),
   );
 
   const powdercoatSteelMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x24282e,
-      metalness: 0.74,
-      roughness: 0.44,
+      color: 0x22262d,
+      metalness: 0.48,
+      roughness: 0.56,
+      envMapIntensity: 0.34,
     }),
   );
 
@@ -117,9 +121,10 @@ export function createBroncoModel(
 
   const tireTreadMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x191b1e,
-      metalness: 0.02,
-      roughness: 0.92,
+      color: 0x17191c,
+      metalness: 0.01,
+      roughness: 0.94,
+      envMapIntensity: 0.09,
       bumpMap: textures.tireTreadBump,
       bumpScale: 0.06,
     }),
@@ -127,9 +132,10 @@ export function createBroncoModel(
 
   const tireSidewallMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x1d1f23,
-      metalness: 0.03,
-      roughness: 0.88,
+      color: 0x1b1d21,
+      metalness: 0.02,
+      roughness: 0.91,
+      envMapIntensity: 0.11,
       bumpMap: textures.tireSidewallBump,
       bumpScale: 0.032,
     }),
@@ -137,17 +143,19 @@ export function createBroncoModel(
 
   const rimMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x33373e,
-      metalness: 0.88,
-      roughness: 0.24,
+      color: 0x2e333a,
+      metalness: 0.74,
+      roughness: 0.36,
+      envMapIntensity: 0.45,
     }),
   );
 
   const beadlockRingMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xd5dae0,
-      metalness: 0.92,
-      roughness: 0.2,
+      color: 0xaeb6bf,
+      metalness: 0.80,
+      roughness: 0.36,
+      envMapIntensity: 0.46,
     }),
   );
 
@@ -199,16 +207,18 @@ export function createBroncoModel(
   const interiorMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x23211e,
-      metalness: 0.04,
-      roughness: 0.88,
+      metalness: 0.02,
+      roughness: 0.91,
+      envMapIntensity: 0.11,
     }),
   );
 
   const saddleLeatherMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x764b2c,
-      metalness: 0.04,
-      roughness: 0.68,
+      metalness: 0.02,
+      roughness: 0.82,
+      envMapIntensity: 0.14,
     }),
   );
 
@@ -292,16 +302,18 @@ export function createBroncoModel(
   const tractionBoardMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xc59352,
-      roughness: 0.78,
-      metalness: 0.04,
+      roughness: 0.90,
+      metalness: 0.02,
+      envMapIntensity: 0.12,
     }),
   );
 
   const cargoCaseMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x2e342f,
-      roughness: 0.74,
-      metalness: 0.12,
+      roughness: 0.86,
+      metalness: 0.05,
+      envMapIntensity: 0.15,
     }),
   );
 
@@ -1568,8 +1580,16 @@ export function createBroncoModel(
   const sidewallRingGeo = trackGeo(new THREE.RingGeometry(0.29, 0.465, 32));
   sidewallRingGeo.rotateY(Math.PI / 2);
 
-  // Deep-dish forged rim barrel + 6 split-V spokes + beadlock ring + 16 3D beadlock bolts + 6 lug nuts
-  const rimBarrelGeo = trackGeo(new THREE.CylinderGeometry(0.29, 0.29, 0.27, 24));
+  // Watertight deep-dish hollow forged rim barrel + 6 split-V spokes + beadlock ring + 16 3D beadlock bolts + 6 lug nuts
+  const rimBarrelProfile = [
+    new THREE.Vector2(0.04, 0.108),
+    new THREE.Vector2(0.256, 0.108),
+    new THREE.Vector2(0.256, -0.132),
+    new THREE.Vector2(0.29, -0.132),
+    new THREE.Vector2(0.29, 0.130),
+    new THREE.Vector2(0.04, 0.130),
+  ];
+  const rimBarrelGeo = trackGeo(new THREE.LatheGeometry(rimBarrelProfile, 24));
   rimBarrelGeo.rotateZ(Math.PI / 2);
 
   const beadlockRingGeo = trackGeo(new THREE.TorusGeometry(0.285, 0.022, 10, 28));

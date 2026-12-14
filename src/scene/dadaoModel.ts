@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { GOAT_MODE_MAP, type GoatModeId, type PaintFinish } from '../types/scene';
+import {
+  DADAO_MODE_MAP,
+  GOAT_MODE_MAP,
+  type DadaoModeId,
+  type GoatModeId,
+  type PaintFinish,
+} from '../types/scene';
 import type { ProceduralTexturePack } from './textures';
 import {
   DADAO_VEHICLE_META,
@@ -8,6 +14,16 @@ import {
   prepNonIndexed,
   type OverlandVehicleHandle,
 } from './vehicleRig';
+
+export interface DadaoModelHandle extends OverlandVehicleHandle {
+  /** Syncs authentic JMC Dadao ATS mode, Crawl Control, and Tank Turn pivot state */
+  setAtsState: (
+    mode: DadaoModeId,
+    crawlControl: boolean,
+    tankTurn: boolean,
+    tankTurnSteer: number,
+  ) => void;
+}
 
 /**
  * Generates a crisp procedural front grille texture for the JMC Dadao 敢探者
@@ -127,7 +143,7 @@ const _yAxis = new THREE.Vector3(0, 1, 0);
 export function createDadaoModel(
   initialPaint: PaintFinish,
   textures: ProceduralTexturePack,
-): OverlandVehicleHandle {
+): DadaoModelHandle {
   const root = new THREE.Group();
   root.name = 'DadaoRoot';
 
@@ -170,32 +186,44 @@ export function createDadaoModel(
     }),
   );
 
-  // Matte composite dark armor (fender flares, snorkel, bedliner, seals, cabin dash)
+  // Matte composite dark armor (fender flares, snorkel, bedliner, wheel-well liners, seals, cabin dash)
   const darkArmorMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x1a1d21,
-      metalness: 0.08,
-      roughness: 0.86,
+      color: 0x191c20,
+      metalness: 0.04,
+      roughness: 0.91,
+      envMapIntensity: 0.12,
     }),
   );
 
-  // Satin powdercoat off-road steel (frame, bumpers, Watt's linkage, rock sliders, racks)
+  // Satin textured powdercoat off-road steel (frame, bumpers, Watt's linkage, rock sliders, racks)
   const steelMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x24282f,
-      metalness: 0.76,
-      roughness: 0.42,
+      color: 0x22262d,
+      metalness: 0.46,
+      roughness: 0.58,
+      envMapIntensity: 0.30,
     }),
   );
 
-  // Brushed aluminum & machined alloy accents (skid plate, fairlead, drawer deck, hubs/rotors)
+  // Brushed aluminum & machined alloy accents (skid plate, fairlead, drawer deck)
   const aluMat = trackMat(
     new THREE.MeshPhysicalMaterial({
-      color: 0xd0d6dd,
-      metalness: 0.92,
-      roughness: 0.24,
+      color: 0xc2c8d0,
+      metalness: 0.88,
+      roughness: 0.28,
       anisotropy: 0.55,
-      envMapIntensity: 0.98,
+      envMapIntensity: 0.72,
+    }),
+  );
+
+  // Calibrated satin machined wheel alloy (rim lip, lug nuts, hub cap, brake rotor — zero bloom glare)
+  const wheelAlloyMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x9aa3ad,
+      metalness: 0.78,
+      roughness: 0.38,
+      envMapIntensity: 0.42,
     }),
   );
 
@@ -203,8 +231,9 @@ export function createDadaoModel(
   const redAccentMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xc8261e,
-      metalness: 0.44,
-      roughness: 0.30,
+      metalness: 0.36,
+      roughness: 0.36,
+      envMapIntensity: 0.42,
     }),
   );
 
@@ -212,8 +241,9 @@ export function createDadaoModel(
   const seatLeatherMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x72492b,
-      metalness: 0.04,
-      roughness: 0.68,
+      metalness: 0.02,
+      roughness: 0.82,
+      envMapIntensity: 0.14,
     }),
   );
 
@@ -239,8 +269,9 @@ export function createDadaoModel(
   const moboxShellMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: new THREE.Color(initialPaint.roofHex),
-      metalness: 0.14,
-      roughness: 0.64,
+      metalness: 0.05,
+      roughness: 0.84,
+      envMapIntensity: 0.16,
     }),
   );
 
@@ -248,17 +279,19 @@ export function createDadaoModel(
   const tractionBoardMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xc59352,
-      metalness: 0.04,
-      roughness: 0.78,
+      metalness: 0.02,
+      roughness: 0.90,
+      envMapIntensity: 0.12,
     }),
   );
 
-  // All-terrain tire tread & sidewall bump materials
+  // Matte vulcanized all-terrain rubber tire tread & sidewall materials (realistic low IBL reflectance)
   const tireTreadMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x191b1f,
-      metalness: 0.02,
-      roughness: 0.92,
+      color: 0x17191c,
+      metalness: 0.01,
+      roughness: 0.94,
+      envMapIntensity: 0.09,
       bumpMap: textures.tireTreadBump,
       bumpScale: 0.058,
     }),
@@ -266,9 +299,10 @@ export function createDadaoModel(
 
   const tireSidewallMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x1e2024,
-      metalness: 0.03,
-      roughness: 0.88,
+      color: 0x1b1d21,
+      metalness: 0.02,
+      roughness: 0.91,
+      envMapIntensity: 0.11,
       bumpMap: textures.tireSidewallBump,
       bumpScale: 0.03,
     }),
@@ -276,9 +310,10 @@ export function createDadaoModel(
 
   const rimMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x2f343c,
-      metalness: 0.88,
-      roughness: 0.24,
+      color: 0x2c3138,
+      metalness: 0.72,
+      roughness: 0.38,
+      envMapIntensity: 0.42,
     }),
   );
 
@@ -341,8 +376,9 @@ export function createDadaoModel(
   const grilleBadgeMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: dadaoGrilleTex ?? textures.grilleBadge,
-      roughness: 0.52,
-      metalness: 0.34,
+      roughness: 0.62,
+      metalness: 0.24,
+      envMapIntensity: 0.28,
     }),
   );
 
@@ -352,16 +388,18 @@ export function createDadaoModel(
       emissive: new THREE.Color(0xffffff),
       emissiveMap: textures.dashScreen,
       emissiveIntensity: 0.95,
-      roughness: 0.18,
-      metalness: 0.08,
+      roughness: 0.22,
+      metalness: 0.05,
+      envMapIntensity: 0.20,
     }),
   );
 
   const plateMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: textures.licensePlate,
-      roughness: 0.42,
-      metalness: 0.22,
+      roughness: 0.54,
+      metalness: 0.16,
+      envMapIntensity: 0.26,
     }),
   );
 
@@ -699,15 +737,15 @@ export function createDadaoModel(
   addBodyPart(trackGeo(new THREE.BoxGeometry(0.036, 0.12, 0.10)), aluMat, 0.745, 1.11, 2.15, true);
   addBodyPart(trackGeo(new THREE.BoxGeometry(0.04, 0.024, 0.075)), powerLedMat, 0.742, 1.185, 2.15, false);
 
-  // Dark inner wheel-well liners (thin solid arch shells merged cleanly into darkArmorMat)
+  // Dark inner wheel-well liners (covers inner arch bevel cleanly without body paint bleed-through)
   const linerBandShape = new THREE.Shape();
-  linerBandShape.absarc(0, 0, 0.555, 0.12, Math.PI - 0.12, false);
-  linerBandShape.absarc(0, 0, 0.535, Math.PI - 0.12, 0.12, true);
+  linerBandShape.absarc(0, 0, 0.562, 0.08, Math.PI - 0.08, false);
+  linerBandShape.absarc(0, 0, 0.508, Math.PI - 0.08, 0.08, true);
   linerBandShape.closePath();
   const linerArchGeo = trackGeo(
-    new THREE.ExtrudeGeometry(linerBandShape, { depth: 0.42, bevelEnabled: false }),
+    new THREE.ExtrudeGeometry(linerBandShape, { depth: 0.46, bevelEnabled: false }),
   );
-  linerArchGeo.translate(0, 0, -0.21);
+  linerArchGeo.translate(0, 0, -0.23);
   linerArchGeo.rotateY(Math.PI / 2);
 
   for (const [lx, lz] of [
@@ -1685,9 +1723,18 @@ export function createDadaoModel(
   sidewallRingGeo.rotateY(Math.PI / 2);
   sidewallRingGeo.translate(tireHalfW - 0.004, 0, 0);
 
-  // Dark gunmetal forged alloy rim barrel + 6 sculpted split spokes
+  // Watertight deep-dish hollow forged alloy rim barrel + 6 sculpted split spokes
+  // (recessed inner pocket reveals spokes, lug nuts, brake rotor & red calipers instead of flat disc!)
   const rimParts: THREE.BufferGeometry[] = [];
-  const rimBarrel = new THREE.CylinderGeometry(0.278, 0.278, 0.26, 24);
+  const rimBarrelProfile = [
+    new THREE.Vector2(0.04, 0.105),
+    new THREE.Vector2(0.246, 0.105),
+    new THREE.Vector2(0.246, -0.128),
+    new THREE.Vector2(0.278, -0.128),
+    new THREE.Vector2(0.278, 0.125),
+    new THREE.Vector2(0.04, 0.125),
+  ];
+  const rimBarrel = new THREE.LatheGeometry(rimBarrelProfile, 24);
   rimBarrel.rotateZ(Math.PI / 2);
   rimParts.push(prepNonIndexed(rimBarrel));
   for (let i = 0; i < 6; i++) {
@@ -1701,11 +1748,11 @@ export function createDadaoModel(
   }
   const rimCompleteGeo = mergePartsOrThrow(rimParts);
 
-  // Machined aluminum outer lip ring + 6 lug nuts + center hub + inner brake rotor (1 merged geo!)
+  // Satin machined alloy outer lip ring + 6 lug nuts + center hub + inner brake rotor (1 merged geo!)
   const wheelBrightParts: THREE.BufferGeometry[] = [];
-  const lipRing = new THREE.TorusGeometry(0.272, 0.018, 8, 24);
+  const lipRing = new THREE.TorusGeometry(0.268, 0.016, 8, 24);
   lipRing.rotateY(Math.PI / 2);
-  lipRing.translate(0.132, 0, 0);
+  lipRing.translate(0.130, 0, 0);
   wheelBrightParts.push(prepNonIndexed(lipRing, true));
 
   const hubCap = new THREE.CylinderGeometry(0.05, 0.056, 0.085, 14);
@@ -1743,7 +1790,7 @@ export function createDadaoModel(
   rimsInstanced.frustumCulled = false;
   root.add(rimsInstanced);
 
-  const wheelBrightInstanced = new THREE.InstancedMesh(wheelBrightGeo, aluMat, 4);
+  const wheelBrightInstanced = new THREE.InstancedMesh(wheelBrightGeo, wheelAlloyMat, 4);
   wheelBrightInstanced.frustumCulled = false;
   root.add(wheelBrightInstanced);
 
@@ -1758,10 +1805,14 @@ export function createDadaoModel(
     { x: wheelTrackHalf, z: rearAxleZ, isLeft: false, isFront: false },
   ];
 
-  const updateWheelInstances = (spinAngle: number, steer: number) => {
+  // Independent wheel spin angles so Tank Turn (坦克掉头) visibly locks the inner rear wheel
+  const wheelSpinAngles = [0, 0, 0, 0];
+
+  const updateWheelInstances = (steer: number) => {
     for (let i = 0; i < 4; i++) {
       const wd = wheelDefs[i];
       const wheelSteer = wd.isFront ? steer : 0;
+      const spinAngle = wheelSpinAngles[i];
 
       // Right side spins -spinAngle around local X; left side is flipped PI around Y so +spinAngle matches world forward roll
       _steerQuat.setFromAxisAngle(_yAxis, wheelSteer);
@@ -1797,7 +1848,7 @@ export function createDadaoModel(
     wheelBrightInstanced.instanceMatrix.needsUpdate = true;
     calipersInstanced.instanceMatrix.needsUpdate = true;
   };
-  updateWheelInstances(0, 0);
+  updateWheelInstances(0);
 
   // =========================================================================
   // 11. MERGE STATIC SAME-MATERIAL SUB-MESHES ACROSS CONTAINERS (< 40 DRAW CALLS)
@@ -1837,7 +1888,6 @@ export function createDadaoModel(
   // 12. KINEMATICS, LIGHTING & MOBOX / TAILGATE ANIMATION STATE
   // =========================================================================
   let suspTime = 0;
-  let wheelSpinAngle = 0;
   let currentSteer = 0;
   let currentRoll = 0;
   let currentPitch = 0;
@@ -1847,6 +1897,12 @@ export function createDadaoModel(
   let brakeGlow = 0;
   let reverseGlow = 0;
   const telemetryOut = { pitchRad: 0, rollRad: 0 };
+
+  // Authentic JMC Dadao ATS & Off-Road Assist state
+  let activeAtsMode: DadaoModeId | null = null;
+  let atsCrawlControl = false;
+  let atsTankTurn = false;
+  let atsTankTurnSteer = 0;
 
   let targetMoboxOn = false;
   let targetTailgateOpen = false;
@@ -1895,6 +1951,17 @@ export function createDadaoModel(
     meta: DADAO_VEHICLE_META,
     root,
     bodyGroup,
+    setAtsState: (
+      mode: DadaoModeId,
+      crawlControl: boolean,
+      tankTurn: boolean,
+      tankTurnSteer: number,
+    ) => {
+      activeAtsMode = mode;
+      atsCrawlControl = crawlControl;
+      atsTankTurn = tankTurn;
+      atsTankTurnSteer = tankTurnSteer;
+    },
     setPaint: (paint: PaintFinish) => {
       paintMat.color.set(paint.hex);
       paintMat.metalness = paint.metalness;
@@ -1958,19 +2025,36 @@ export function createDadaoModel(
       isReversing: boolean,
       driftYawOffset: number,
     ) => {
-      const goat = GOAT_MODE_MAP[goatMode];
+      const modeCfg = activeAtsMode ? DADAO_MODE_MAP[activeAtsMode] : GOAT_MODE_MAP[goatMode];
+      const wheelspinScale = activeAtsMode ? DADAO_MODE_MAP[activeAtsMode].wheelspinScale : 1.0;
       const absSpeed = Math.abs(speed);
-      suspTime += dt * (1.05 + absSpeed * 0.62) * goat.suspensionFreq;
+      const effectiveFreq = atsCrawlControl ? 0.56 : modeCfg.suspensionFreq;
+      const effectiveTravel = atsCrawlControl ? 1.85 : modeCfg.suspensionTravel;
+      const effectiveArticulation = atsCrawlControl ? 1.72 : modeCfg.articulationScale;
+      suspTime += dt * (1.05 + absSpeed * 0.62) * effectiveFreq;
 
-      // Spin all 4 AT wheels accurately by travel / wheelRadius
-      wheelSpinAngle += (speed * dt) / wheelRadius;
+      // Spin all 4 AT wheels accurately (with ATS wheelspin scaling and Tank Turn inner-rear-wheel lock!)
+      const baseSpinDelta = (speed * dt * (absSpeed > 0.4 ? (0.85 + 0.15 * wheelspinScale) : 1.0)) / wheelRadius;
+      const tankPivotActive = atsTankTurn && Math.abs(atsTankTurnSteer) > 0.08 && absSpeed < 6.8;
+      for (let i = 0; i < 4; i++) {
+        const wd = wheelDefs[i];
+        let spinMult = 1.0;
+        if (tankPivotActive && !wd.isFront) {
+          // Lock inner rear wheel (left rear when steering left > 0; right rear when steering right < 0)
+          const isInnerRear =
+            (atsTankTurnSteer > 0 && wd.isLeft) || (atsTankTurnSteer < 0 && !wd.isLeft);
+          spinMult = isInnerRear ? 0.0 : 1.85;
+        }
+        wheelSpinAngles[i] += baseSpinDelta * spinMult;
+      }
+
       currentSteer = THREE.MathUtils.damp(currentSteer, steerAngle, 9, dt);
       steeringWheelSpin.rotation.z = currentSteer * 3.8;
-      updateWheelInstances(wheelSpinAngle, currentSteer);
+      updateWheelInstances(currentSteer);
 
       // Long-wheelbase 220mm+ Watt's-linkage off-road suspension tuning
       const movingFactor = Math.min(1, absSpeed / 1.4);
-      const travelAmp = goat.suspensionTravel * 1.06;
+      const travelAmp = effectiveTravel * 1.06;
       const driveBounce =
         movingFactor *
         (Math.sin(suspTime * 4.0) * 0.022 + Math.cos(suspTime * 6.8) * 0.011) *
@@ -1979,15 +2063,18 @@ export function createDadaoModel(
       const targetHeave = driveBounce + idleHum + waveBump * 0.072;
 
       const rockCrawlFlex =
-        goatMode === 'rock' && absSpeed > 0.12 ? Math.sin(suspTime * 2.1) * 0.04 : 0;
+        (activeAtsMode === 'rock' || atsCrawlControl || (!activeAtsMode && goatMode === 'rock')) &&
+        absSpeed > 0.12
+          ? Math.sin(suspTime * 2.1) * 0.042
+          : 0;
       const targetRoll =
-        roadRoll * goat.articulationScale * 0.96 +
+        roadRoll * effectiveArticulation * 0.96 +
         Math.sin(suspTime * 2.3) * (movingFactor * 0.018 * travelAmp + 0.002) +
         rockCrawlFlex -
         currentSteer * (0.06 + Math.min(absSpeed, 18) * 0.0042);
 
       const targetPitch =
-        roadPitch * Math.min(1.32, goat.articulationScale) +
+        roadPitch * Math.min(1.32, effectiveArticulation) +
         accelPitchOffset * 0.92 +
         Math.cos(suspTime * 2.9) * (movingFactor * 0.013 * travelAmp + 0.002) -
         waveBump * 0.022;

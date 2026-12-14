@@ -379,31 +379,42 @@ export function createMorphTerrain(textures: ProceduralTexturePack): MorphTerrai
           float trackMask = tt * tt * (3.0 - 2.0 * tt);
 
           float roadUnd = sin(wz * 0.045) * 0.28 + cos(wz * 0.092 + 0.5) * 0.12;
-          float desertH = (
-            sin(xz.x * 0.068 + wz * 0.042) * 1.85 +
-            cos(xz.x * 0.036 - wz * 0.058) * 1.45 +
-            sin(xz.x * 0.14 + wz * 0.09) * 0.35 +
-            1.35
-          ) * trackMask;
+          float biomeH = 0.0;
 
-          float forestH = (
-            sin(xz.x * 0.052 - wz * 0.048) * 2.25 +
-            cos(xz.x * 0.085 + wz * 0.062) * 1.15 +
-            sin(xz.x * 0.16 - wz * 0.12) * 0.28 +
-            1.65
-          ) * trackMask;
+          if (bw.x > 0.001) {
+            float desertH = (
+              sin(xz.x * 0.068 + wz * 0.042) * 1.85 +
+              cos(xz.x * 0.036 - wz * 0.058) * 1.45 +
+              sin(xz.x * 0.14 + wz * 0.09) * 0.35 +
+              1.35
+            ) * trackMask;
+            biomeH += desertH * bw.x;
+          }
 
-          float snowH = (
-            sin(xz.x * 0.058 + wz * 0.054 + 0.8) * 2.15 +
-            cos(xz.x * 0.094 - wz * 0.038) * 1.35 +
-            sin(xz.x * 0.19 + wz * 0.15) * 0.42 +
-            1.85
-          ) * trackMask;
+          if (bw.y > 0.001) {
+            float forestH = (
+              sin(xz.x * 0.052 - wz * 0.048) * 2.25 +
+              cos(xz.x * 0.085 + wz * 0.062) * 1.15 +
+              sin(xz.x * 0.16 - wz * 0.12) * 0.28 +
+              1.65
+            ) * trackMask;
+            biomeH += forestH * bw.y;
+          }
+
+          if (bw.z > 0.001) {
+            float snowH = (
+              sin(xz.x * 0.058 + wz * 0.054 + 0.8) * 2.15 +
+              cos(xz.x * 0.094 - wz * 0.038) * 1.35 +
+              sin(xz.x * 0.19 + wz * 0.15) * 0.42 +
+              1.85
+            ) * trackMask;
+            biomeH += snowH * bw.z;
+          }
 
           float outerDist = max(0.0, abs(xz.x) - 24.0);
           float ridgeLift = outerDist * outerDist * 0.011;
 
-          return roadUnd + desertH * bw.x + forestH * bw.y + snowH * bw.z + ridgeLift;
+          return roadUnd + biomeH + ridgeLift;
         }
         `,
       )
@@ -466,13 +477,13 @@ export function createMorphTerrain(textures: ProceduralTexturePack): MorphTerrai
 
         float sampleBlendedTerrainBump(vec2 uv, vec3 bw) {
           float bSum = 0.0;
-          if (bw.x >= 0.001) {
+          if (bw.x > 0.004) {
             bSum += texture2D(uDesertBump, uv).r * bw.x;
           }
-          if (bw.y >= 0.001) {
+          if (bw.y > 0.004) {
             bSum += texture2D(uForestBump, uv * 1.15).r * bw.y;
           }
-          if (bw.z >= 0.001) {
+          if (bw.z > 0.004) {
             bSum += texture2D(uSnowBump, uv * 1.25).r * bw.z;
           }
           return bSum;
@@ -487,7 +498,7 @@ export function createMorphTerrain(textures: ProceduralTexturePack): MorphTerrai
         float highMask = smoothstep(3.2, 10.5, vWorldPosLocal.y);
         vec3 blended = vec3(0.0);
 
-        if (bw.x >= 0.001) {
+        if (bw.x > 0.004) {
           vec3 desertTex = texture2D(uDesertMap, vWorldTexUv).rgb;
           vec3 desertTrack = vec3(0.56, 0.36, 0.21);
           vec3 desertCol = mix(desertTex * vec3(1.06, 0.96, 0.86), desertTrack, vTrackFactor * 0.48);
@@ -497,7 +508,7 @@ export function createMorphTerrain(textures: ProceduralTexturePack): MorphTerrai
           blended += desertCol * bw.x;
         }
 
-        if (bw.y >= 0.001) {
+        if (bw.y > 0.004) {
           vec3 forestTex = texture2D(uForestMap, vWorldTexUv * 1.15).rgb;
           vec3 forestTrack = vec3(0.24, 0.19, 0.13);
           vec3 forestCol = mix(forestTex * vec3(0.86, 1.04, 0.84), forestTrack, vTrackFactor * 0.72);
@@ -513,7 +524,7 @@ export function createMorphTerrain(textures: ProceduralTexturePack): MorphTerrai
           blended += forestCol * bw.y;
         }
 
-        if (bw.z >= 0.001) {
+        if (bw.z > 0.004) {
           vec3 snowTex = texture2D(uSnowMap, vWorldTexUv * 1.25).rgb;
           vec3 snowTrack = vec3(0.58, 0.68, 0.79);
           vec3 snowCol = mix(snowTex * vec3(0.92, 0.96, 1.02), snowTrack, vTrackFactor * 0.50);
@@ -524,17 +535,20 @@ export function createMorphTerrain(textures: ProceduralTexturePack): MorphTerrai
           blended += snowCol * bw.z;
         }
 
-        // Subtle world-scrolled micro-contrast from blended sand / moss / crystalline snow bump maps
-        // Cached in terrainBumpCenter for reuse in normal_fragment_maps (avoids redundant fetches)
-        float terrainBumpCenter = sampleBlendedTerrainBump(vWorldTexUv, bw);
+        // Distance-culled single-tap blended bump height (skips distant bump fetches > 48m)
+        float terrainViewDistSq = dot(vViewPosition, vViewPosition);
+        float terrainBumpCenter = terrainViewDistSq < 2304.0
+          ? sampleBlendedTerrainBump(vWorldTexUv, bw)
+          : 0.5;
+        float bumpMicroFade = 1.0 - smoothstep(1296.0, 2209.0, terrainViewDistSq);
         float microContrast = mix(0.91, 1.09, terrainBumpCenter);
-        float contrastAmount = bw.x * 0.62 + bw.y * 0.84 + bw.z * 0.56;
+        float contrastAmount = (bw.x * 0.62 + bw.y * 0.84 + bw.z * 0.56) * bumpMicroFade;
         blended *= mix(1.0, microContrast, contrastAmount);
 
-        // Subtle sunlit snow crystal micro-sparkle on high-bump facets
-        if (bw.z >= 0.001) {
+        // Subtle sunlit snow crystal micro-sparkle on near high-bump facets
+        if (bw.z > 0.004 && bumpMicroFade > 0.001) {
           float sparkle = smoothstep(0.86, 0.98, terrainBumpCenter);
-          blended += vec3(0.14, 0.17, 0.21) * sparkle * bw.z;
+          blended += vec3(0.14, 0.17, 0.21) * sparkle * bw.z * bumpMicroFade;
         }
 
         // Elegant warm-gold / sage / glacial-cyan shimmer right on the radial biome frontier
@@ -554,29 +568,29 @@ export function createMorphTerrain(textures: ProceduralTexturePack): MorphTerrai
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
         {
-          // World-scrolled blended bump micro-normal perturbation (reuses terrainBumpCenter)
-          vec2 dUvDx = dFdx(vWorldTexUv);
-          vec2 dUvDy = dFdy(vWorldTexUv);
-          float bumpScaleBlended =
-            (bw.x * 0.14 + bw.y * 0.19 + bw.z * 0.16) * (1.0 - vTrackFactor * 0.35);
-          float hC = terrainBumpCenter;
-          float hDx = sampleBlendedTerrainBump(vWorldTexUv + dUvDx, bw);
-          float hDy = sampleBlendedTerrainBump(vWorldTexUv + dUvDy, bw);
-          vec2 dHdxy = vec2(hDx - hC, hDy - hC) * bumpScaleBlended;
-
+          // Single-sample screen-space derivative bump perturbation (0 extra texture fetches;
+          // skips distant bump perturbation beyond 45m with smooth 32m->45m fade)
+          float dHx = dFdx(terrainBumpCenter);
+          float dHy = dFdy(terrainBumpCenter);
           vec3 surfPos = -vViewPosition;
           vec3 vSigmaX = dFdx(surfPos);
           vec3 vSigmaY = dFdy(surfPos);
-          float lenX = length(vSigmaX);
-          float lenY = length(vSigmaY);
-          if (lenX > 1e-6 && lenY > 1e-6) {
-            vSigmaX /= lenX;
-            vSigmaY /= lenY;
-            vec3 R1 = cross(vSigmaY, normal);
-            vec3 R2 = cross(normal, vSigmaX);
-            float fDet = dot(vSigmaX, R1) * faceDirection;
-            vec3 vGrad = sign(fDet) * (dHdxy.x * R1 + dHdxy.y * R2);
-            normal = normalize(abs(fDet) * normal - vGrad + vec3(1e-6));
+          float bumpDistFade = 1.0 - smoothstep(1024.0, 2025.0, terrainViewDistSq);
+          if (bumpDistFade > 0.001) {
+            float bumpScaleBlended =
+              (bw.x * 0.14 + bw.y * 0.19 + bw.z * 0.16) * (1.0 - vTrackFactor * 0.35) * bumpDistFade;
+            vec2 dHdxy = vec2(dHx, dHy) * bumpScaleBlended;
+            float lenX = length(vSigmaX);
+            float lenY = length(vSigmaY);
+            if (lenX > 1e-5 && lenY > 1e-5) {
+              vSigmaX /= lenX;
+              vSigmaY /= lenY;
+              vec3 R1 = cross(vSigmaY, normal);
+              vec3 R2 = cross(normal, vSigmaX);
+              float fDet = dot(vSigmaX, R1) * faceDirection;
+              vec3 vGrad = sign(fDet) * (dHdxy.x * R1 + dHdxy.y * R2);
+              normal = normalize(abs(fDet) * normal - vGrad + vec3(1e-5));
+            }
           }
         }
         `,
