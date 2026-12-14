@@ -210,20 +210,21 @@ export function createAtmosphericEffects(
           float r = length(p);
           if (r > 1.0) discard;
 
-          float ang = atan(p.y, p.x);
+          float ang = atan(p.y, p.x + 1e-6);
 
           // Intense solar core + wide golden atmospheric bloom
           float core = exp(-r * r * 38.0) * 1.45;
           float innerHalo = exp(-r * 5.2) * 0.78;
-          float outerGlare = pow(max(0.0, 1.0 - r), 2.8) * 0.34;
+          float outerGlare = pow(max(1e-4, 1.0 - r), 2.8) * 0.34;
 
           // Sharp 6-spike optical starburst + subtle anamorphic horizontal streak
-          float rays6 = pow(abs(cos(ang * 3.0 + 0.25)), 14.0) * exp(-r * 3.4) * 0.55;
-          float rays12 = pow(abs(cos(ang * 6.0 - uTime * 0.18)), 22.0) * exp(-r * 5.0) * 0.32;
+          float rays6 = pow(max(1e-4, abs(cos(ang * 3.0 + 0.25))), 14.0) * exp(-r * 3.4) * 0.55;
+          float rays12 = pow(max(1e-4, abs(cos(ang * 6.0 - uTime * 0.18))), 22.0) * exp(-r * 5.0) * 0.32;
           float anamorphic = exp(-abs(p.y) * 26.0) * exp(-abs(p.x) * 2.4) * 0.42;
 
           // Faint chromatic outer diffraction ring
-          float ring = exp(-pow((r - 0.56) * 18.0, 2.0)) * 0.12;
+          float ringDelta = (r - 0.56) * 18.0;
+          float ring = exp(-(ringDelta * ringDelta)) * 0.12;
 
           vec3 coreCol = vec3(1.0, 0.98, 0.90);
           vec3 glareCol = vec3(1.0, 0.78, 0.42);
@@ -322,7 +323,7 @@ export function createAtmosphericEffects(
     new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
-      side: THREE.DoubleSide,
+      side: THREE.FrontSide,
       fog: false,
       uniforms: fogUniforms,
       vertexShader: `
@@ -436,6 +437,7 @@ export function createAtmosphericEffects(
       transparent: true,
       depthWrite: false,
       side: THREE.DoubleSide,
+      forceSinglePass: true,
       blending: THREE.AdditiveBlending,
       fog: false,
       uniforms: rayUniforms,
@@ -452,8 +454,8 @@ export function createAtmosphericEffects(
           vPhase = aPhase;
           vOpacity = aOpacity;
           vec4 mvPos = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
-          vNormalView = normalize(normalMatrix * mat3(instanceMatrix) * normal);
-          vViewDir = normalize(-mvPos.xyz);
+          vNormalView = normalize(normalMatrix * mat3(instanceMatrix) * normal + vec3(1e-6));
+          vViewDir = normalize(-mvPos.xyz + vec3(1e-6));
           gl_Position = projectionMatrix * mvPos;
         }
       `,
@@ -469,7 +471,7 @@ export function createAtmosphericEffects(
         void main() {
           if (vOpacity < 0.003) discard;
           // Soft cylindrical edge falloff (thickest through center, zero at silhouette edge)
-          float edgeSoft = pow(abs(dot(vNormalView, vViewDir)), 1.6);
+          float edgeSoft = pow(max(1e-4, abs(dot(vNormalView, vViewDir))), 1.6);
           // Smooth top & bottom longitudinal fade
           float vFade = smoothstep(0.0, 0.30, vUv.y) * smoothstep(1.0, 0.12, vUv.y);
           // Shimmering dappled canopy striations streaming along the light shaft
@@ -821,6 +823,8 @@ export function createAtmosphericEffects(
       return _atmoResult;
     },
     dispose: () => {
+      fogInstancedMesh.dispose();
+      rayInstancedMesh.dispose();
       for (const g of geometries) g.dispose();
       for (const m of materials) m.dispose();
     },

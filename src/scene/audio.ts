@@ -5,6 +5,7 @@ export class OverlandAudioEngine {
   private masterGain: GainNode | null = null;
 
   // Ambient wind
+  private windSrc: AudioBufferSourceNode | null = null;
   private windFilter: BiquadFilterNode | null = null;
   private windGain: GainNode | null = null;
 
@@ -16,20 +17,25 @@ export class OverlandAudioEngine {
   private engineGain: GainNode | null = null;
 
   // Road surface tire & drift noise
+  private tireSrc: AudioBufferSourceNode | null = null;
   private tireFilter: BiquadFilterNode | null = null;
   private tireGain: GainNode | null = null;
 
   // Campfire crackle loop
+  private campSrc: AudioBufferSourceNode | null = null;
   private campfireGain: GainNode | null = null;
 
   private enabled = false;
+  private paused = false;
+  private ambientInitialized = false;
   private lastHornTime = 0;
 
   public setEnabled(on: boolean): void {
     this.enabled = on;
     if (on) {
-      this.ensureInitialized();
-      if (this.ctx && this.ctx.state === 'suspended') {
+      this.ensureContext();
+      this.ensureAmbientLoops();
+      if (this.ctx && !this.paused && this.ctx.state === 'suspended') {
         void this.ctx.resume();
       }
       if (this.masterGain && this.ctx) {
@@ -40,7 +46,19 @@ export class OverlandAudioEngine {
     }
   }
 
-  private ensureInitialized(): void {
+  public setPaused(paused: boolean): void {
+    this.paused = paused;
+    if (!this.ctx) return;
+    if (paused) {
+      if (this.ctx.state === 'running') {
+        void this.ctx.suspend();
+      }
+    } else if (this.enabled && this.ctx.state === 'suspended') {
+      void this.ctx.resume();
+    }
+  }
+
+  private ensureContext(): void {
     if (this.ctx) return;
     const AudioCtx =
       window.AudioContext ||
@@ -54,6 +72,13 @@ export class OverlandAudioEngine {
     master.gain.value = 0;
     master.connect(ctx.destination);
     this.masterGain = master;
+  }
+
+  private ensureAmbientLoops(): void {
+    if (this.ambientInitialized || !this.ctx || !this.masterGain) return;
+    this.ambientInitialized = true;
+    const ctx = this.ctx;
+    const master = this.masterGain;
 
     // 1. Procedural pink-ish noise buffer shared by ambient wind & road tire rumble
     const bufferLen = ctx.sampleRate * 3;
@@ -89,6 +114,7 @@ export class OverlandAudioEngine {
     windFilter.connect(windGain);
     windGain.connect(master);
     windSrc.start();
+    this.windSrc = windSrc;
 
     // 2. Road surface tire / sand / mud / drift slide noise channel
     const tireSrc = ctx.createBufferSource();
@@ -109,6 +135,7 @@ export class OverlandAudioEngine {
     tireFilter.connect(tireGain);
     tireGain.connect(master);
     tireSrc.start();
+    this.tireSrc = tireSrc;
 
     // 3. Bronco V6 engine synth (fundamental + sub torque + throaty 5th harmonic)
     const engGain = ctx.createGain();
@@ -189,6 +216,7 @@ export class OverlandAudioEngine {
     campFilter.connect(campGain);
     campGain.connect(master);
     campSrc.start();
+    this.campSrc = campSrc;
   }
 
   public update(
@@ -263,11 +291,13 @@ export class OverlandAudioEngine {
    * Authentic dual-tone North American Ford truck horn (400 Hz + 500 Hz harmonic brass blast).
    */
   public triggerHorn(): void {
+    if (this.paused) return;
     const nowMs = performance.now();
     if (nowMs - this.lastHornTime < 180) return;
     this.lastHornTime = nowMs;
 
-    this.ensureInitialized();
+    // Only initialize AudioContext — never spin up continuous ambient loops while muted
+    this.ensureContext();
     if (!this.ctx) return;
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
@@ -301,6 +331,15 @@ export class OverlandAudioEngine {
 
     filter.connect(hornGain);
     hornGain.connect(ctx.destination);
+
+    oscs[oscs.length - 1].onended = () => {
+      try {
+        filter.disconnect();
+        hornGain.disconnect();
+      } catch {
+        // Ignore if context already closed
+      }
+    };
 
     for (let i = 0; i < oscs.length; i++) {
       oscs[i].start(t);
@@ -348,6 +387,46 @@ export class OverlandAudioEngine {
   }
 
   public dispose(): void {
+    this.enabled = false;
+    this.paused = false;
+    this.ambientInitialized = false;
+
+    const stopNode = (node: AudioScheduledSourceNode | null) => {
+      if (!node) return;
+      try {
+        node.stop();
+      } catch {
+        // Ignore already-stopped nodes
+      }
+      try {
+        node.disconnect();
+      } catch {
+        // Ignore disconnect errors
+      }
+    };
+
+    stopNode(this.windSrc);
+    stopNode(this.tireSrc);
+    stopNode(this.campSrc);
+    stopNode(this.engineOsc);
+    stopNode(this.engineSub);
+    stopNode(this.engineHarm);
+
+    this.windSrc = null;
+    this.windFilter = null;
+    this.windGain = null;
+    this.engineOsc = null;
+    this.engineSub = null;
+    this.engineHarm = null;
+    this.engineFilter = null;
+    this.engineGain = null;
+    this.tireSrc = null;
+    this.tireFilter = null;
+    this.tireGain = null;
+    this.campSrc = null;
+    this.campfireGain = null;
+    this.masterGain = null;
+
     if (this.ctx) {
       void this.ctx.close();
       this.ctx = null;
