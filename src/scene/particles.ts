@@ -391,6 +391,8 @@ export function createSceneParticles(textures: ProceduralTexturePack): ScenePart
   let prevMoteSnow = Number.NaN;
   let prevMoteWaveRadius = Number.NaN;
   let prevMoteWaveIntensity = Number.NaN;
+  let prevMoteTransition = false;
+  let moteColorTick = 0;
 
   const emitCollisionBurst = (
     pos: THREE.Vector3,
@@ -525,7 +527,15 @@ export function createSceneParticles(textures: ProceduralTexturePack): ScenePart
         const hasWave = waveIntensity > 0.005;
         const isNight = nightFactor > 0.01;
         const isMidBiome = biomeProgress > 0.0005 && biomeProgress < 0.9995;
-        const updateColors = moteAppearanceChanged || isNight || hasWave || isMidBiome;
+        const transitionActive = hasWave || isMidBiome;
+        const transitionEnded = prevMoteTransition && !transitionActive;
+        moteColorTick = (moteColorTick + 1) & 1023;
+        // Mid-transfer the mote tint only needs refreshing every other frame; the settled
+        // biome colors are always flushed on the frame the transfer ends.
+        const throttledColors = transitionActive && moveMotes && (moteColorTick & 1) === 1;
+        const updateColors =
+          (moteAppearanceChanged || isNight || transitionActive || transitionEnded) &&
+          !throttledColors;
 
         for (let i = 0; i < moteCount; i++) {
           const i3 = i * 3;
@@ -618,6 +628,7 @@ export function createSceneParticles(textures: ProceduralTexturePack): ScenePart
         prevMoteSnow = snow;
         prevMoteWaveRadius = waveRadius;
         prevMoteWaveIntensity = waveIntensity;
+        prevMoteTransition = transitionActive;
       }
 
       // 2. Update rear tire dust/mud/snow-powder kickup (G.O.A.T. + Drift + Snow + Night reactive)

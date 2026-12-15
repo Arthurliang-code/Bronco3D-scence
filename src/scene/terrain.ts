@@ -41,7 +41,19 @@ export function getLocalBiomeWeights(
   }
 
   const dx = localX - centerX;
-  const dist = Math.hypot(dx, localZ);
+  const distSq = dx * dx + localZ * localZ;
+  // Max edge wobble (2.2 + 1.4 = 3.6) + band half-width 7.5 = 11.5: beyond this the
+  // smoothstep is saturated, so skip hypot/atan2/sin/cos entirely.
+  const outer = waveRadius + 11.5;
+  if (distSq >= outer * outer) {
+    return out.copy(fromBiome);
+  }
+  const inner = Math.max(0, waveRadius - 11.5);
+  if (inner > 0 && distSq <= inner * inner) {
+    return out.copy(toBiome);
+  }
+
+  const dist = Math.sqrt(distSq);
   const angle = Math.atan2(localZ, dx);
   const edgeWobble =
     Math.sin(angle * 5.0 + waveProgress * 4.0) * 2.2 + Math.cos(angle * 3.0) * 1.4;
@@ -114,7 +126,22 @@ export function getLocalBiomeFactor(
   }
 
   const dx = localX - centerX;
-  const dist = Math.hypot(dx, localZ);
+  const distSq = dx * dx + localZ * localZ;
+  // Same saturated-smoothstep bounds as getLocalBiomeWeights: exact outside the wobbled band.
+  const outer = waveRadius + 11.5;
+  if (distSq >= outer * outer) {
+    const f = waveDirection >= 0 ? 0 : 1;
+    if (outWeights) outWeights.set(1 - f, f, 0);
+    return f;
+  }
+  const inner = Math.max(0, waveRadius - 11.5);
+  if (inner > 0 && distSq <= inner * inner) {
+    const f = waveDirection >= 0 ? 1 : 0;
+    if (outWeights) outWeights.set(1 - f, f, 0);
+    return f;
+  }
+
+  const dist = Math.sqrt(distSq);
   // Subtle organic undulation on the wave edge so it feels alive, not a rigid compass circle
   const angle = Math.atan2(localZ, dx);
   const edgeWobble = Math.sin(angle * 5.0 + biomeProgress * 4.0) * 2.2 + Math.cos(angle * 3.0) * 1.4;
@@ -264,7 +291,7 @@ export interface MorphTerrainSystem {
 
 export function createMorphTerrain(textures: ProceduralTexturePack): MorphTerrainSystem {
   const size = 160;
-  const segments = 128;
+  const segments = 96;
   const geometry = new THREE.PlaneGeometry(size, size, segments, segments);
   geometry.rotateX(-Math.PI / 2);
 
@@ -346,11 +373,17 @@ export function createMorphTerrain(textures: ProceduralTexturePack): MorphTerrai
 
         vec3 computeLocalWeights(vec2 xz) {
           float threeBiomeActive = step(0.001, dot(uFromBiome + uToBiome, vec3(1.0)));
+          vec2 rel = vec2(xz.x - uBroncoX, xz.y);
+          float dSq = dot(rel, rel);
           if (threeBiomeActive > 0.5) {
             if (uWaveProgress <= 0.0005) return normalizeWeights(uFromBiome);
             if (uWaveProgress >= 0.9995) return normalizeWeights(uToBiome);
-            vec2 rel = vec2(xz.x - uBroncoX, xz.y);
-            float d = length(rel);
+            // Wobble (max 3.6) + band half-width 7.5 = 11.5: saturated smoothstep, skip atan/sin/cos
+            float outer = uWaveRadius + 11.5;
+            if (dSq >= outer * outer) return normalizeWeights(uFromBiome);
+            float inner = max(0.0, uWaveRadius - 11.5);
+            if (inner > 0.0 && dSq <= inner * inner) return normalizeWeights(uToBiome);
+            float d = sqrt(dSq);
             float ang = atan(rel.y, rel.x + 1e-6);
             float wobble = sin(ang * 5.0 + uWaveProgress * 4.0) * 2.2 + cos(ang * 3.0) * 1.4;
             float edge = clamp((d + wobble - uWaveRadius) / 7.5 * 0.5 + 0.5, 0.0, 1.0);
@@ -361,13 +394,16 @@ export function createMorphTerrain(textures: ProceduralTexturePack): MorphTerrai
 
           if (uBiomeProgress <= 0.0005) return vec3(1.0, 0.0, 0.0);
           if (uBiomeProgress >= 0.9995) return vec3(0.0, 1.0, 0.0);
-          vec2 rel = vec2(xz.x - uBroncoX, xz.y);
-          float d = length(rel);
-          float ang = atan(rel.y, rel.x + 1e-6);
-          float wobble = sin(ang * 5.0 + uBiomeProgress * 4.0) * 2.2 + cos(ang * 3.0) * 1.4;
-          float edge = clamp((d + wobble - uWaveRadius) / 7.5 * 0.5 + 0.5, 0.0, 1.0);
-          float sm = edge * edge * (3.0 - 2.0 * edge);
-          float lm = uWaveDirection >= 0.0 ? (1.0 - sm) : sm;
+          float outerL = uWaveRadius + 11.5;
+          if (dSq >= outerL * outerL) return uWaveDirection >= 0.0 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+          float innerL = max(0.0, uWaveRadius - 11.5);
+          if (innerL > 0.0 && dSq <= innerL * innerL) return uWaveDirection >= 0.0 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+          float dL = sqrt(dSq);
+          float angL = atan(rel.y, rel.x + 1e-6);
+          float wobbleL = sin(angL * 5.0 + uBiomeProgress * 4.0) * 2.2 + cos(angL * 3.0) * 1.4;
+          float edgeL = clamp((dL + wobbleL - uWaveRadius) / 7.5 * 0.5 + 0.5, 0.0, 1.0);
+          float smL = edgeL * edgeL * (3.0 - 2.0 * edgeL);
+          float lm = uWaveDirection >= 0.0 ? (1.0 - smL) : smL;
           return vec3(1.0 - lm, lm, 0.0);
         }
 
@@ -425,8 +461,10 @@ export function createMorphTerrain(textures: ProceduralTexturePack): MorphTerrai
         vec3 bwC = computeLocalWeights(pXZ);
         float hC = evalTerrainH(pXZ, bwC);
         float eps = 0.65;
-        float hX = evalTerrainH(pXZ + vec2(eps, 0.0), computeLocalWeights(pXZ + vec2(eps, 0.0)));
-        float hZ = evalTerrainH(pXZ + vec2(0.0, eps), computeLocalWeights(pXZ + vec2(0.0, eps)));
+        // Reuse the center weights for both finite-difference taps: the weights vary far slower
+        // than the height field, so the normals stay visually identical at 1/3 the weight cost.
+        float hX = evalTerrainH(pXZ + vec2(eps, 0.0), bwC);
+        float hZ = evalTerrainH(pXZ + vec2(0.0, eps), bwC);
         objectNormal = normalize(vec3(hC - hX, eps, hC - hZ) + vec3(1e-6));
         `,
       )
@@ -437,10 +475,14 @@ export function createMorphTerrain(textures: ProceduralTexturePack): MorphTerrai
         float activeWaveProg = threeBiomeFlag > 0.5 ? uWaveProgress : uBiomeProgress;
         vec2 relWave = vec2(pXZ.x - uBroncoX, pXZ.y);
         float dWave = length(relWave);
-        float angWave = atan(relWave.y, relWave.x + 1e-6);
-        float wobbleWave = sin(angWave * 5.0 + activeWaveProg * 4.0) * 2.2 + cos(angWave * 3.0) * 1.4;
-        float distToFront = abs(dWave + wobbleWave - uWaveRadius);
-        float ribbon = exp(-distToFront * distToFront * 0.085);
+        float ribbon = 0.0;
+        // Beyond 14m of the nominal frontier the ribbon is < 1e-4: skip atan/sin/cos per vertex
+        if (abs(dWave - uWaveRadius) < 14.0) {
+          float angWave = atan(relWave.y, relWave.x + 1e-6);
+          float wobbleWave = sin(angWave * 5.0 + activeWaveProg * 4.0) * 2.2 + cos(angWave * 3.0) * 1.4;
+          float distToFront = abs(dWave + wobbleWave - uWaveRadius);
+          ribbon = exp(-distToFront * distToFront * 0.085);
+        }
 
         // Subtle seismic ripple lift right along the active transfer wave
         transformed.y = hC + ribbon * 0.32 * sin(activeWaveProg * 3.14159265);

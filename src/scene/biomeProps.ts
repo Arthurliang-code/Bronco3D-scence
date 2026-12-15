@@ -11,11 +11,6 @@ const SPAN_Z = 144;
 const HALF_SPAN_Z = SPAN_Z * 0.5;
 
 // Pre-allocated scratch objects — zero GC inside update loop
-const _pos = new THREE.Vector3();
-const _quat = new THREE.Quaternion();
-const _scale = new THREE.Vector3();
-const _euler = new THREE.Euler();
-const _mat4 = new THREE.Matrix4();
 const _localWeights = new THREE.Vector3(1, 0, 0);
 
 // Frost-dusted alpine blue-spruce target RGB (linear-ish tint applied to instanceColor in Snow)
@@ -40,6 +35,8 @@ interface PropSlot {
   baseZ: number; // initial world Z in [0, SPAN_Z)
   scaleBase: number;
   rotY: number;
+  cosRotY: number; // cached cos(rotY) for the fully-emerged fast path
+  sinRotY: number; // cached sin(rotY) for the fully-emerged fast path
   swayPhase: number;
 }
 
@@ -351,12 +348,15 @@ function generateSlots(
     const baseZ = ((i + rand() * 0.85) / count) * SPAN_Z;
     const trailOffset = minOffset + Math.pow(rand(), 1.15) * (maxOffset - minOffset);
     const scaleBase = minScale + rand() * (maxScale - minScale);
+    const rotY = rand() * Math.PI * 2;
     slots.push({
       side,
       trailOffset,
       baseZ,
       scaleBase,
-      rotY: rand() * Math.PI * 2,
+      rotY,
+      cosRotY: Math.cos(rotY),
+      sinRotY: Math.sin(rotY),
       swayPhase: rand() * Math.PI * 2,
     });
   }
@@ -560,6 +560,8 @@ export function createBiomePropsSystem(): BiomePropsSystem {
   interface ColoredInstanced {
     mesh: THREE.InstancedMesh;
     slotColors: Float32Array;
+    /** Signature of the slot order + frost tint last written into instanceColor. */
+    colorSig: number;
   }
 
   const buildSlotColors = (count: number, palette: number[], seed: number): Float32Array => {
@@ -590,6 +592,7 @@ export function createBiomePropsSystem(): BiomePropsSystem {
     im.frustumCulled = false;
     im.count = 0;
     im.visible = false;
+    im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     const col = new THREE.Color();
     for (let i = 0; i < count; i++) {
       col.setRGB(slotColors[i * 3], slotColors[i * 3 + 1], slotColors[i * 3 + 2]);
@@ -601,11 +604,11 @@ export function createBiomePropsSystem(): BiomePropsSystem {
     }
     group.add(im);
     instancedMeshes.push(im);
-    return { mesh: im, slotColors };
+    return { mesh: im, slotColors, colorSig: -1 };
   };
 
-  // Shadow-frustum radius around vehicle (sun shadow camera is ±14m; 22m keeps long sunset shadows seamless)
-  const SHADOW_FRUSTUM_HALF = 22;
+  // Shadow-frustum radius around vehicle (sun shadow camera is ±14m; 18m keeps long sunset shadows seamless)
+  const SHADOW_FRUSTUM_HALF = 18;
 
   const saguaroColors = buildSlotColors(
     saguaroSlots.length,
@@ -657,6 +660,7 @@ export function createBiomePropsSystem(): BiomePropsSystem {
   pineTrunkMesh.frustumCulled = false;
   pineTrunkMesh.count = 0;
   pineTrunkMesh.visible = false;
+  pineTrunkMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   group.add(pineTrunkMesh);
   instancedMeshes.push(pineTrunkMesh);
 
@@ -667,6 +671,7 @@ export function createBiomePropsSystem(): BiomePropsSystem {
   pineSnowCapMesh.frustumCulled = false;
   pineSnowCapMesh.count = 0;
   pineSnowCapMesh.visible = false;
+  pineSnowCapMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   group.add(pineSnowCapMesh);
   instancedMeshes.push(pineSnowCapMesh);
 
@@ -721,6 +726,21 @@ export function createBiomePropsSystem(): BiomePropsSystem {
     buildSlotColors(snowdriftSlots.length, [0xeaf4fc, 0xdfeef9, 0xf4faff, 0xd4e6f5], 1009),
   );
 
+  // Zero-GC scratch for the deferred instanceColor rewrite (sized to the largest layer)
+  const maxSlotCount = Math.max(
+    saguaroSlots.length,
+    mesaSlots.length,
+    agaveSlots.length,
+    desertRockSlots.length,
+    pineSlots.length,
+    fernSlots.length,
+    forestRockSlots.length,
+    glacialRockSlots.length,
+    snowdriftSlots.length,
+  );
+  const slotBucketScratch = new Uint8Array(maxSlotCount);
+  const slotFrostScratch = new Float32Array(maxSlotCount);
+
   function wrapLocalZ(baseZ: number, travelZ: number): number {
     // Seamless wrap into [-HALF_SPAN_Z, +HALF_SPAN_Z)
     const shifted = (((baseZ + travelZ) % SPAN_Z) + SPAN_Z) % SPAN_Z;
@@ -733,7 +753,8 @@ export function createBiomePropsSystem(): BiomePropsSystem {
     localX: number,
     posY: number,
     localZ: number,
-    yaw: number,
+    cosY: number,
+    sinY: number,
     finalScale: number,
     yScale: number,
     hasSway: boolean,
@@ -744,33 +765,62 @@ export function createBiomePropsSystem(): BiomePropsSystem {
   ): void {
     if (!hasSway) {
       // Fast direct yaw-only transform for static mesas, boulders & snowdrifts (no Euler/Quaternion overhead)
-      const cy = Math.cos(yaw);
-      const sy = Math.sin(yaw);
-      arr[o] = cy * finalScale;
+      arr[o] = cosY * finalScale;
       arr[o + 1] = 0;
-      arr[o + 2] = -sy * finalScale;
+      arr[o + 2] = -sinY * finalScale;
       arr[o + 3] = 0;
       arr[o + 4] = 0;
       arr[o + 5] = yScale;
       arr[o + 6] = 0;
       arr[o + 7] = 0;
-      arr[o + 8] = sy * finalScale;
+      arr[o + 8] = sinY * finalScale;
       arr[o + 9] = 0;
-      arr[o + 10] = cy * finalScale;
+      arr[o + 10] = cosY * finalScale;
       arr[o + 11] = 0;
       arr[o + 12] = localX;
       arr[o + 13] = posY;
       arr[o + 14] = localZ;
       arr[o + 15] = 1;
     } else {
+      // Analytic column-major form of Euler XYZ (rx = sway * 0.55, ry = yaw, rz = sway) using the
+      // small-angle cos/sin of the sway tilt (|sway| <= ~0.05 rad): no Euler/Quaternion/Matrix4.
       const sway = Math.sin(timeFreq + swayPhase) * windSwayAmp * pop;
-      _pos.set(localX, posY, localZ);
-      _euler.set(sway * 0.55, yaw, sway);
-      _quat.setFromEuler(_euler);
-      _scale.set(finalScale, yScale, finalScale);
-      _mat4.compose(_pos, _quat, _scale);
-      const e = _mat4.elements;
-      for (let k = 0; k < 16; k++) arr[o + k] = e[k];
+      const sx = sway * 0.55;
+      const sz = sway;
+      arr[o] = cosY * finalScale;
+      arr[o + 1] = (sz + sx * sinY) * finalScale;
+      arr[o + 2] = (sx * sz - sinY) * finalScale;
+      arr[o + 3] = 0;
+      arr[o + 4] = -cosY * sz * yScale;
+      arr[o + 5] = (1 - sx * sz * sinY) * yScale;
+      arr[o + 6] = (sx + sz * sinY) * yScale;
+      arr[o + 7] = 0;
+      arr[o + 8] = sinY * finalScale;
+      arr[o + 9] = -sx * cosY * finalScale;
+      arr[o + 10] = cosY * finalScale;
+      arr[o + 11] = 0;
+      arr[o + 12] = localX;
+      arr[o + 13] = posY;
+      arr[o + 14] = localZ;
+      arr[o + 15] = 1;
+    }
+  }
+
+  function writeInstanceColor(
+    dst: Float32Array,
+    dstC: number,
+    slotColors: Float32Array,
+    ci: number,
+    frostMix: number,
+  ): void {
+    if (frostMix > 0.004) {
+      dst[dstC] = slotColors[ci] + (_ALPINE_FROST_R - slotColors[ci]) * frostMix;
+      dst[dstC + 1] = slotColors[ci + 1] + (_ALPINE_FROST_G - slotColors[ci + 1]) * frostMix;
+      dst[dstC + 2] = slotColors[ci + 2] + (_ALPINE_FROST_B - slotColors[ci + 2]) * frostMix;
+    } else {
+      dst[dstC] = slotColors[ci];
+      dst[dstC + 1] = slotColors[ci + 1];
+      dst[dstC + 2] = slotColors[ci + 2];
     }
   }
 
@@ -845,13 +895,20 @@ export function createBiomePropsSystem(): BiomePropsSystem {
     const twistDir = presenceMode === 'desert' ? 0.45 : -0.45;
     const hasSway = windSwayAmp > 0;
     const timeFreq = time * 1.45;
+    const waveProg = waveProgress ?? biomeProgress;
+    // Mid-transfer: emerging/shrinking props must not double the shadow-pass instance count
+    const activeWave = waveProg > 0.001 && waveProg < 0.999;
 
     let primaryCount = 0;
     let farCount = 0;
     let coupledCount = 0;
     let snowCapCount = 0;
     let colCount = 0;
+    let primarySig = 0;
+    let farSig = 0;
 
+    const bucketScratch = slotBucketScratch;
+    const frostScratch = slotFrostScratch;
     const colXs = colliderSlice.xs;
     const colZs = colliderSlice.zs;
     const colRs = colliderSlice.rs;
@@ -890,14 +947,16 @@ export function createBiomePropsSystem(): BiomePropsSystem {
       const pop = springEmerge(rawPresence);
 
       // Compact out hidden instances instead of submitting degenerate zero-scale matrices
-      if (pop <= 0.002) continue;
+      if (pop <= 0.002) {
+        bucketScratch[i] = 0;
+        continue;
+      }
 
       const groundY = getTerrainHeight(localX, localZ, travelZ, w.y, w);
       const clampedPop = pop < 1 ? pop : 1;
       const invPop = 1 - clampedPop;
       // Graceful rise from earth as the biome wave passes over this prop
       const emergeLift = invPop * -sinkOffset;
-      const yaw = s.rotY + invPop * twistDir;
       const finalScale = s.scaleBase * pop;
       // Subtle vertical stretch during emergence makes sprouting trees & cacti feel magical
       const yScale = finalScale * (0.85 + 0.15 * clampedPop);
@@ -917,26 +976,43 @@ export function createBiomePropsSystem(): BiomePropsSystem {
           ? Math.min(1, w.z / rawPresence)
           : 0;
       const frostMix = snowRatio * 0.56;
+      const frostQ = frostMix > 0.004 ? Math.round(frostMix * 255) | 0 : 0;
+
+      // Only the twist during emergence needs fresh trig; settled props reuse the cached yaw
+      let cosY: number;
+      let sinY: number;
+      if (invPop < 0.0005) {
+        cosY = s.cosRotY;
+        sinY = s.sinRotY;
+      } else {
+        const yaw = s.rotY + invPop * twistDir;
+        cosY = Math.cos(yaw);
+        sinY = Math.sin(yaw);
+      }
 
       const isNearShadow =
         !farArr ||
         (Math.abs(localX - broncoX) <= SHADOW_FRUSTUM_HALF &&
-          Math.abs(localZ) <= SHADOW_FRUSTUM_HALF);
+          Math.abs(localZ) <= SHADOW_FRUSTUM_HALF &&
+          (!activeWave || pop > 0.35));
 
-      const ci = i * 3;
+      frostScratch[i] = frostMix;
       let srcArr: Float32Array;
       let srcOffset: number;
 
       if (isNearShadow) {
         srcOffset = primaryCount * 16;
         srcArr = primaryArr;
+        bucketScratch[i] = 1;
+        primarySig = (Math.imul(primarySig, 31) + (i + 1) + frostQ * 131) | 0;
         writeTransform(
           primaryArr,
           srcOffset,
           localX,
           posY,
           localZ,
-          yaw,
+          cosY,
+          sinY,
           finalScale,
           yScale,
           hasSway,
@@ -945,31 +1021,20 @@ export function createBiomePropsSystem(): BiomePropsSystem {
           windSwayAmp,
           pop,
         );
-        if (primaryCol) {
-          const dstC = primaryCount * 3;
-          if (frostMix > 0.004) {
-            primaryCol[dstC] = slotColors[ci] + (_ALPINE_FROST_R - slotColors[ci]) * frostMix;
-            primaryCol[dstC + 1] =
-              slotColors[ci + 1] + (_ALPINE_FROST_G - slotColors[ci + 1]) * frostMix;
-            primaryCol[dstC + 2] =
-              slotColors[ci + 2] + (_ALPINE_FROST_B - slotColors[ci + 2]) * frostMix;
-          } else {
-            primaryCol[dstC] = slotColors[ci];
-            primaryCol[dstC + 1] = slotColors[ci + 1];
-            primaryCol[dstC + 2] = slotColors[ci + 2];
-          }
-        }
         primaryCount++;
       } else {
         srcOffset = farCount * 16;
         srcArr = farArr;
+        bucketScratch[i] = 2;
+        farSig = (Math.imul(farSig, 31) + (i + 1) + frostQ * 131) | 0;
         writeTransform(
           farArr,
           srcOffset,
           localX,
           posY,
           localZ,
-          yaw,
+          cosY,
+          sinY,
           finalScale,
           yScale,
           hasSway,
@@ -978,20 +1043,6 @@ export function createBiomePropsSystem(): BiomePropsSystem {
           windSwayAmp,
           pop,
         );
-        if (farCol) {
-          const dstC = farCount * 3;
-          if (frostMix > 0.004) {
-            farCol[dstC] = slotColors[ci] + (_ALPINE_FROST_R - slotColors[ci]) * frostMix;
-            farCol[dstC + 1] =
-              slotColors[ci + 1] + (_ALPINE_FROST_G - slotColors[ci + 1]) * frostMix;
-            farCol[dstC + 2] =
-              slotColors[ci + 2] + (_ALPINE_FROST_B - slotColors[ci + 2]) * frostMix;
-          } else {
-            farCol[dstC] = slotColors[ci];
-            farCol[dstC + 1] = slotColors[ci + 1];
-            farCol[dstC + 2] = slotColors[ci + 2];
-          }
-        }
         farCount++;
       }
 
@@ -1014,7 +1065,8 @@ export function createBiomePropsSystem(): BiomePropsSystem {
             localX,
             posY,
             localZ,
-            yaw,
+            cosY,
+            sinY,
             capScaleXZ,
             capScaleY,
             hasSway,
@@ -1030,11 +1082,39 @@ export function createBiomePropsSystem(): BiomePropsSystem {
 
     colliderSlice.count = colCount;
 
+    // Deferred instanceColor rewrite: only when the compacted slot order or frost tint changed,
+    // so steady-state layers stop re-uploading the whole color buffer every frame.
+    const primaryColorsChanged = primaryCol !== null && primarySig !== layer.colorSig;
+    const farColorsChanged = farCol !== null && farLayer !== undefined && farSig !== farLayer.colorSig;
+    if (primaryColorsChanged || farColorsChanged) {
+      let pIdx = 0;
+      let fIdx = 0;
+      for (let i = 0; i < slots.length; i++) {
+        const bucket = bucketScratch[i];
+        if (bucket === 0) continue;
+        if (bucket === 1) {
+          if (primaryCol) {
+            writeInstanceColor(primaryCol, pIdx * 3, slotColors, i * 3, frostScratch[i]);
+          }
+          pIdx++;
+        } else {
+          if (farCol) {
+            writeInstanceColor(farCol, fIdx * 3, slotColors, i * 3, frostScratch[i]);
+          }
+          fIdx++;
+        }
+      }
+      if (primaryColorsChanged) layer.colorSig = primarySig;
+      if (farColorsChanged && farLayer) farLayer.colorSig = farSig;
+    }
+
     primaryMesh.count = primaryCount;
     primaryMesh.visible = primaryCount > 0;
     if (primaryCount > 0) {
       primaryMesh.instanceMatrix.needsUpdate = true;
-      if (primaryMesh.instanceColor) primaryMesh.instanceColor.needsUpdate = true;
+      if (primaryColorsChanged && primaryMesh.instanceColor) {
+        primaryMesh.instanceColor.needsUpdate = true;
+      }
     }
 
     if (farMesh) {
@@ -1042,7 +1122,9 @@ export function createBiomePropsSystem(): BiomePropsSystem {
       farMesh.visible = farCount > 0;
       if (farCount > 0) {
         farMesh.instanceMatrix.needsUpdate = true;
-        if (farMesh.instanceColor) farMesh.instanceColor.needsUpdate = true;
+        if (farColorsChanged && farMesh.instanceColor) {
+          farMesh.instanceColor.needsUpdate = true;
+        }
       }
     }
 

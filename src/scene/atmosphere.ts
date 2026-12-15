@@ -16,7 +16,6 @@ const _beamDir = new THREE.Vector3();
 const _upAxis = new THREE.Vector3(0, 1, 0);
 const _quat = new THREE.Quaternion();
 const _instPos = new THREE.Vector3();
-const _instScale = new THREE.Vector3();
 const _instMat = new THREE.Matrix4();
 const _unitScale = new THREE.Vector3(1, 1, 1);
 
@@ -402,6 +401,7 @@ export function createAtmosphericEffects(
   fogInstancedMesh.renderOrder = 5;
   fogInstancedMesh.visible = false;
   fogInstancedMesh.count = 0;
+  fogInstancedMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   group.add(fogInstancedMesh);
 
   const fogSlots: FogPatchSlot[] = [];
@@ -503,6 +503,7 @@ export function createAtmosphericEffects(
   rayInstancedMesh.renderOrder = 6;
   rayInstancedMesh.visible = false;
   rayInstancedMesh.count = 0;
+  rayInstancedMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   group.add(rayInstancedMesh);
 
   const raySlots: GodRaySlot[] = [];
@@ -731,6 +732,7 @@ export function createAtmosphericEffects(
         const camZ = camera.position.z;
         const opacityScale =
           weatherScale * (THREE.MathUtils.lerp(0.28, 0.23, snow) + nightFactor * 0.06);
+        const fogMatArr = fogInstancedMesh.instanceMatrix.array as Float32Array;
         let fogWriteIdx = 0;
 
         for (let i = 0; i < fogSlots.length; i++) {
@@ -740,6 +742,13 @@ export function createAtmosphericEffects(
           const trailX = getTrailCenterX(wz);
           const driftX = Math.sin(time * slot.driftSpeed + slot.phase) * 2.2;
           const localX = trailX + (slot.side === 0 ? slot.trailOffset : slot.side * slot.trailOffset) + driftX;
+
+          // Distance-cull first: sheets that are fully faded by the near/far fades skip the
+          // trig-heavy biome and terrain evaluation entirely
+          const camDx = localX - camX;
+          const camDz = localZ - camZ;
+          const distToCamSq = camDx * camDx + camDz * camDz;
+          if (distToCamSq < 20.25 || distToCamSq > 3844) continue;
 
           const localMorph = getLocalBiomeFactor(
             localX,
@@ -752,7 +761,7 @@ export function createAtmosphericEffects(
           const localMistFactor = Math.max(localMorph * nonSnow, snow);
 
           // Distance fade so fog sheets never clip harshly right against the lens
-          const distToCam = Math.hypot(localX - camX, localZ - camZ);
+          const distToCam = Math.sqrt(distToCamSq);
           const nearFade = THREE.MathUtils.smoothstep(distToCam, 4.5, 13.0);
           const farFade = 1.0 - THREE.MathUtils.smoothstep(distToCam, 42.0, 62.0);
           const opacity = localMistFactor * nearFade * farFade * opacityScale;
@@ -760,15 +769,29 @@ export function createAtmosphericEffects(
           if (opacity <= 0.005) continue;
 
           const groundY = getTerrainHeight(localX, localZ, travelZ, localMorph, snow);
-          // Upright yaw-only billboarding toward camera (zero Object3D.lookAt overhead)
+          // Upright yaw-only billboarding toward camera written straight into the instance
+          // matrix (zero Object3D.lookAt / Quaternion / Matrix4.compose overhead)
           const yaw = Math.atan2(camX - localX, camZ - localZ);
-          const halfYaw = yaw * 0.5;
-          _quat.set(0, Math.sin(halfYaw), 0, Math.cos(halfYaw));
-          _instPos.set(localX, groundY + slot.baseY, localZ);
-          _instScale.set(slot.scaleX, slot.scaleY, 1);
-          _instMat.compose(_instPos, _quat, _instScale);
+          const cosY = Math.cos(yaw);
+          const sinY = Math.sin(yaw);
+          const m = fogWriteIdx * 16;
+          fogMatArr[m] = cosY * slot.scaleX;
+          fogMatArr[m + 1] = 0;
+          fogMatArr[m + 2] = -sinY * slot.scaleX;
+          fogMatArr[m + 3] = 0;
+          fogMatArr[m + 4] = 0;
+          fogMatArr[m + 5] = slot.scaleY;
+          fogMatArr[m + 6] = 0;
+          fogMatArr[m + 7] = 0;
+          fogMatArr[m + 8] = sinY;
+          fogMatArr[m + 9] = 0;
+          fogMatArr[m + 10] = cosY;
+          fogMatArr[m + 11] = 0;
+          fogMatArr[m + 12] = localX;
+          fogMatArr[m + 13] = groundY + slot.baseY;
+          fogMatArr[m + 14] = localZ;
+          fogMatArr[m + 15] = 1;
 
-          fogInstancedMesh.setMatrixAt(fogWriteIdx, _instMat);
           fogPhases[fogWriteIdx] = slot.phase;
           fogOpacities[fogWriteIdx] = opacity;
           fogWriteIdx++;
