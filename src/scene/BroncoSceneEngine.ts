@@ -172,6 +172,17 @@ function detectSoftwareGl(): boolean {
   }
 }
 
+function pngBlobFromDataUrl(dataUrl: string): Blob {
+  const comma = dataUrl.indexOf(',');
+  const base64 = dataUrl.slice(comma + 1);
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: 'image/png' });
+}
+
 /**
  * Builds a procedural Outdoor Overland IBL environment scene for PMREMGenerator.
  * Produces smooth cobalt-sky zenith -> luminous soft horizon -> warm earth ground bounce
@@ -1256,7 +1267,9 @@ export class BroncoSceneEngine {
   public captureScreenshot(aspect: PhotoAspect = 'full'): void {
     if (this.disposed) return;
 
-    // Render a fresh frame synchronously before reading the WebGL drawing buffer
+    // Render and copy out of the WebGL drawing buffer inside this same task: the renderer keeps
+    // preserveDrawingBuffer=false, so the buffer is cleared as soon as the browser composites and
+    // any later readback (rAF, toBlob callback) would capture a blank frame.
     this.renderFrame();
 
     const src = this.renderer.domElement;
@@ -1292,27 +1305,28 @@ export class BroncoSceneEngine {
 
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     const aspectSlug = aspect === 'full' ? 'full' : aspect.replace(':', 'x');
-    const filename = `bronco-overland-${aspectSlug}-${stamp}.png`;
+    const filename = `${this.activeVehicle}-overland-${aspectSlug}-${stamp}.png`;
 
-    const triggerDownload = (url: string, revoke: boolean) => {
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      if (revoke) {
-        window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-      }
-    };
+    // Encode and click synchronously so the whole chain stays inside the capture click's user
+    // activation: an async toBlob callback can outlive the gesture and Safari then drops the download.
+    let href = outCanvas.toDataURL('image/png');
+    let revoke = false;
+    try {
+      href = URL.createObjectURL(pngBlobFromDataUrl(href));
+      revoke = true;
+    } catch {
+      // Blob URL unavailable — download the data URL directly
+    }
 
-    if (typeof outCanvas.toBlob === 'function') {
-      outCanvas.toBlob((blob) => {
-        if (!blob) return;
-        triggerDownload(URL.createObjectURL(blob), true);
-      }, 'image/png');
-    } else {
-      triggerDownload(outCanvas.toDataURL('image/png'), false);
+    const a = document.createElement('a');
+    a.href = href;
+    a.download = filename;
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    if (revoke) {
+      window.setTimeout(() => URL.revokeObjectURL(href), 10000);
     }
   }
 
