@@ -7,7 +7,7 @@ import { BRONCO_VEHICLE_META, type VehicleSpecMeta } from './vehicleRig';
 const _campWeights = new THREE.Vector3(1, 0, 0);
 
 export interface CampModeSystem {
-  /** Attached to active vehicle bodyGroup (tent + awning + lantern + Dadao balcony/220V light) */
+  /** Permanently attached to the scene root; follows the active vehicle body only while deploying */
   vehicleGroup: THREE.Group;
   /** Attached to scene root (terrain-grounded stone-ring campfire + embers) */
   worldGroup: THREE.Group;
@@ -28,6 +28,7 @@ export interface CampModeSystem {
     fromBiome?: THREE.Vector3,
     toBiome?: THREE.Vector3,
     waveProgress?: number,
+    vehicleBodyGroup?: THREE.Object3D,
   ) => void;
   dispose: () => void;
 }
@@ -876,6 +877,7 @@ export function createCampModeSystem(textures: ProceduralTexturePack): CampModeS
       fromBiome?: THREE.Vector3,
       toBiome?: THREE.Vector3,
       waveProgress?: number,
+      vehicleBodyGroup?: THREE.Object3D,
     ) => {
       const target = campActive ? 1 : 0;
       const rate = campActive ? 0.78 : 1.15;
@@ -893,6 +895,17 @@ export function createCampModeSystem(textures: ProceduralTexturePack): CampModeS
         power220Light.intensity = 0;
         fireLight.intensity = 0;
         return;
+      }
+
+      // vehicleGroup lives permanently on the scene root (never re-parented on a vehicle swap),
+      // so it only follows the active sprung body while the camp rig is actually deploying.
+      if (vehicleBodyGroup) {
+        vehicleBodyGroup.updateWorldMatrix(true, false);
+        vehicleBodyGroup.matrixWorld.decompose(
+          vehicleGroup.position,
+          vehicleGroup.quaternion,
+          vehicleGroup.scale,
+        );
       }
 
       const p = easeOutCubic(deployProgress);

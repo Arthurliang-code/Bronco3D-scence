@@ -382,7 +382,6 @@ export class BroncoSceneEngine {
   private doorsOff = false;
   private broncoLicensePlate = 'BRN 066';
   private dadaoLicensePlate = 'JMC DAO';
-  private appliedPlateText = 'BRN 066';
   private photoMode = false;
   private photoFrozen = false;
   private cameraFov = 44;
@@ -420,7 +419,7 @@ export class BroncoSceneEngine {
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
-    const initialDpr = this.getTargetPixelRatio();
+    const initialDpr = this.getTargetPixelRatio(width, height);
 
     // 1. Renderer configured to Studio PBR standards
     this.renderer = new THREE.WebGLRenderer({
@@ -523,7 +522,9 @@ export class BroncoSceneEngine {
 
     this.camp = createCampModeSystem(this.textures);
     this.camp.setVehicleMeta(this.activeRig.meta);
-    this.activeRig.bodyGroup.add(this.camp.vehicleGroup);
+    // camp.vehicleGroup stays permanently on the scene root: a vehicle swap must never mutate
+    // the scene graph or move its 2 PointLights between subtrees.
+    this.scene.add(this.camp.vehicleGroup);
     this.scene.add(this.camp.worldGroup);
 
     this.biomeProps = createBiomePropsSystem();
@@ -646,10 +647,21 @@ export class BroncoSceneEngine {
     }
   }
 
-  private getTargetPixelRatio(): number {
+  /**
+   * Effective DPR is capped by a crisp ~2K pixel budget: on large Retina / 4K panels a full 2x
+   * HalfFloat MSAA + Bloom + volumetric overdraw target saturates integrated GPUs at 120 Hz.
+   */
+  private getTargetPixelRatio(width: number, height: number): number {
     if (this.isSoftwareGl) return 1;
     const rawDpr = window.devicePixelRatio || 1;
-    return Math.min(rawDpr, this.isTouchDevice ? 1.5 : 2);
+    const maxPixels = this.isTouchDevice ? 1_600_000 : 2_400_000;
+    const area = Math.max(1, width * height);
+    const areaCapDpr = Math.sqrt(maxPixels / area);
+    return THREE.MathUtils.clamp(
+      Math.min(rawDpr, this.isTouchDevice ? 1.5 : 1.75, areaCapDpr),
+      1,
+      2,
+    );
   }
 
   private async warmupAndStart(): Promise<void> {
@@ -804,13 +816,6 @@ export class BroncoSceneEngine {
     }
   }
 
-  private applyActiveLicensePlate(): void {
-    const plate = this.activeVehicle === 'dadao' ? this.dadaoLicensePlate : this.broncoLicensePlate;
-    if (plate === this.appliedPlateText) return;
-    this.appliedPlateText = plate;
-    this.textures.updateLicensePlate(plate);
-  }
-
   private getNonSnowForestMix(): number {
     const nonSnow = this.currentBiomeVec.x + this.currentBiomeVec.y;
     return nonSnow > 1e-4 ? THREE.MathUtils.clamp(this.currentBiomeVec.y / nonSnow, 0, 1) : 0;
@@ -843,13 +848,11 @@ export class BroncoSceneEngine {
     this.activeVehicle = id;
     this.activeRig = nextRig;
 
-    // Re-parent camp vehicle rig into newly active vehicle's sprung bodyGroup
     this.camp.setVehicleMeta(nextRig.meta);
-    nextRig.bodyGroup.add(this.camp.vehicleGroup);
 
-    // Sync per-vehicle paint, license plate, lighting, open-air, and audio profile onto newly active rig
+    // Sync per-vehicle paint, lighting, open-air, and audio profile onto newly active rig
+    // (license plates are pre-baked per vehicle, so a swap uploads ZERO textures)
     nextRig.setPaint(id === 'dadao' ? this.dadaoPaint : this.broncoPaint);
-    this.applyActiveLicensePlate();
     const { nightFactor } = this.computeTimeFactors();
     nextRig.setLights(this.lightsOn, this.getNonSnowForestMix(), nightFactor, this.weatherMix);
     this.applyActiveOpenAir();
@@ -969,6 +972,10 @@ export class BroncoSceneEngine {
       this.controls.enabled = false;
       this.cameraTransitionActive = false;
       this.cockpitSnapPending = true;
+      // Entering the cockpit repaints the 12" screen on the very next frame
+      this.dashBlockTimer = 0;
+      this.dashUpdateTimer = 0;
+      this.dashDirty = true;
     } else {
       if (wasCockpit) {
         this.camera.up.set(0, 1, 0);
@@ -976,9 +983,6 @@ export class BroncoSceneEngine {
       this.controls.enabled = true;
       this.controls.minDistance = preset === 'wheel' ? 1.4 : 4.2;
       this.cameraTransitionActive = true;
-    }
-    if (preset !== 'aerial' && preset !== 'wheel') {
-      this.dashDirty = true;
     }
     this.emitSnapshot();
   }
@@ -1214,7 +1218,7 @@ export class BroncoSceneEngine {
     };
   }
 
-  /** Sets the ACTIVE vehicle's license plate (Bronco & Dadao keep separate plates) */
+  /** Sets the ACTIVE vehicle's license plate (Bronco & Dadao keep separate pre-baked plates) */
   public setLicensePlate(text: string): void {
     const sanitized = text.toUpperCase().slice(0, 8);
     if (this.activeVehicle === 'dadao') {
@@ -1222,7 +1226,7 @@ export class BroncoSceneEngine {
     } else {
       this.broncoLicensePlate = sanitized;
     }
-    this.applyActiveLicensePlate();
+    this.textures.updateVehicleLicensePlate(this.activeVehicle, sanitized);
     this.emitSnapshot();
   }
 
@@ -1367,7 +1371,7 @@ export class BroncoSceneEngine {
     if (this.disposed) return;
     const width = this.container.clientWidth || window.innerWidth;
     const height = this.container.clientHeight || window.innerHeight;
-    const dpr = this.getTargetPixelRatio();
+    const dpr = this.getTargetPixelRatio(width, height);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setPixelRatio(dpr);
@@ -2329,16 +2333,17 @@ export class BroncoSceneEngine {
       this.fromBiomeVec,
       this.toBiomeVec,
       this.waveProgress,
+      this.activeRig.bodyGroup,
     );
 
-    // 6. Smartly throttled live 12" Cabin Infotainment Screen redraws by camera visibility & value delta
-    //    (cockpit 10 Hz, external hero/chase/profile 2 Hz, aerial/wheel skipped, never on a swap/transfer frame)
+    // 6. Live 12" Cabin Infotainment Screen redraws ONLY in the cockpit camera.
+    //    In external hero/chase/profile views the screen is tiny behind tinted glass, so skipping
+    //    those redraws removes the periodic gl.texImage2D upload that micro-stutters cruising.
     if (this.dashBlockTimer > 0) {
       this.dashBlockTimer -= dt;
-    } else if (this.cameraPreset !== 'aerial' && this.cameraPreset !== 'wheel') {
-      const dashInterval = this.cameraPreset === 'cockpit' ? 0.1 : 0.5;
+    } else if (this.cameraPreset === 'cockpit') {
       this.dashUpdateTimer += dt;
-      if (this.dashDirty || this.dashUpdateTimer >= dashInterval) {
+      if (this.dashDirty || this.dashUpdateTimer >= 0.1) {
         this.dashUpdateTimer = 0;
         this.dashDirty = false;
         const dashChanged =

@@ -401,7 +401,7 @@ export function createDadaoModel(
 
   const plateMat = trackMat(
     new THREE.MeshStandardMaterial({
-      map: textures.licensePlate,
+      map: textures.dadaoLicensePlate,
       roughness: 0.54,
       metalness: 0.16,
       envMapIntensity: 0.26,

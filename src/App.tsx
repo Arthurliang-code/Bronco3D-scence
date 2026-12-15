@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { startTransition, useCallback, useEffect, useRef, useState } from 'react';
 import { ControlDock } from './components/ControlDock';
 import { GuideModal } from './components/GuideModal';
 import { TouchDriveControls } from './components/TouchDriveControls';
@@ -98,7 +98,10 @@ export default function App() {
     try {
       const engine = new BroncoSceneEngine(mount, (nextSnap) => {
         snapshotRef.current = nextSnap;
-        setSnapshot(nextSnap);
+        // Yield to the WebGL requestAnimationFrame instead of blocking it on telemetry ticks
+        startTransition(() => {
+          setSnapshot(nextSnap);
+        });
       });
       engineRef.current = engine;
       return () => {

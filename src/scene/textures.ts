@@ -14,7 +14,10 @@ export interface ProceduralTexturePack {
   grilleBadge: THREE.CanvasTexture;
   dashScreen: THREE.CanvasTexture;
   licensePlate: THREE.CanvasTexture;
+  broncoLicensePlate: THREE.CanvasTexture;
+  dadaoLicensePlate: THREE.CanvasTexture;
   updateLicensePlate: (text: string) => void;
+  updateVehicleLicensePlate: (vehicle: 'bronco' | 'dadao', text: string) => void;
   contactShadow: THREE.CanvasTexture;
   particleSprite: THREE.CanvasTexture;
   updateDashScreen: (
@@ -824,33 +827,46 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   // Draw initial frame immediately
   updateDashScreen(0, 0, 0, 0, 0, 'NORM', 23);
 
-  // 5. Rear License Plate ("OUTLAND 4X4" with dynamic custom text)
-  const [lpCanvas, lpCtx] = makeCanvas(256, 128);
-  const licensePlate = new THREE.CanvasTexture(lpCanvas);
-  licensePlate.colorSpace = THREE.SRGBColorSpace;
-  licensePlate.anisotropy = aniso;
+  // 5. Rear License Plates — one pre-baked CanvasTexture per vehicle so a vehicle swap never
+  //    redraws a 2D canvas and never triggers a gl.texImage2D + mipmap upload mid-cruise.
+  const makeLicensePlate = (initialText: string) => {
+    const [plateCanvas, plateCtx] = makeCanvas(256, 128);
+    const texture = new THREE.CanvasTexture(plateCanvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = aniso;
 
-  const updateLicensePlate = (text: string) => {
-    const clean = text.toUpperCase().slice(0, 8);
-    lpCtx.fillStyle = '#ece6d8';
-    lpCtx.fillRect(0, 0, 256, 128);
-    lpCtx.strokeStyle = '#2c3d35';
-    lpCtx.lineWidth = 8;
-    lpCtx.strokeRect(8, 8, 240, 112);
+    const draw = (text: string) => {
+      const clean = text.toUpperCase().slice(0, 8);
+      plateCtx.fillStyle = '#ece6d8';
+      plateCtx.fillRect(0, 0, 256, 128);
+      plateCtx.strokeStyle = '#2c3d35';
+      plateCtx.lineWidth = 8;
+      plateCtx.strokeRect(8, 8, 240, 112);
 
-    lpCtx.fillStyle = '#c45b28';
-    lpCtx.font = '600 18px "Plus Jakarta Sans", sans-serif';
-    lpCtx.textAlign = 'center';
-    lpCtx.textBaseline = 'alphabetic';
-    lpCtx.fillText('OUTLAND 4X4', 128, 34);
+      plateCtx.fillStyle = '#c45b28';
+      plateCtx.font = '600 18px "Plus Jakarta Sans", sans-serif';
+      plateCtx.textAlign = 'center';
+      plateCtx.textBaseline = 'alphabetic';
+      plateCtx.fillText('OUTLAND 4X4', 128, 34);
 
-    lpCtx.fillStyle = '#1d2724';
-    const fontSize = clean.length >= 8 ? 40 : clean.length === 7 ? 43 : 46;
-    lpCtx.font = `700 ${fontSize}px "Barlow Condensed", sans-serif`;
-    lpCtx.fillText(clean, 128, 88);
-    licensePlate.needsUpdate = true;
+      plateCtx.fillStyle = '#1d2724';
+      const fontSize = clean.length >= 8 ? 40 : clean.length === 7 ? 43 : 46;
+      plateCtx.font = `700 ${fontSize}px "Barlow Condensed", sans-serif`;
+      plateCtx.fillText(clean, 128, 88);
+      texture.needsUpdate = true;
+    };
+    draw(initialText);
+    return { texture, draw };
   };
-  updateLicensePlate('BRN 066');
+
+  const broncoPlate = makeLicensePlate('BRN 066');
+  const dadaoPlate = makeLicensePlate('JMC DAO');
+  const licensePlate = broncoPlate.texture;
+
+  const updateVehicleLicensePlate = (vehicle: 'bronco' | 'dadao', text: string) => {
+    (vehicle === 'dadao' ? dadaoPlate : broncoPlate).draw(text);
+  };
+  const updateLicensePlate = (text: string) => updateVehicleLicensePlate('bronco', text);
 
   // 6. Soft Radial Contact Shadow Plane (256x256)
   const [csCanvas, csCtx] = makeCanvas(256, 256);
@@ -892,7 +908,10 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     grilleBadge,
     dashScreen,
     licensePlate,
+    broncoLicensePlate: broncoPlate.texture,
+    dadaoLicensePlate: dadaoPlate.texture,
     updateLicensePlate,
+    updateVehicleLicensePlate,
     contactShadow,
     particleSprite,
     updateDashScreen,
@@ -909,6 +928,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       grilleBadge.dispose();
       dashScreen.dispose();
       licensePlate.dispose();
+      dadaoPlate.texture.dispose();
       contactShadow.dispose();
       particleSprite.dispose();
     },
