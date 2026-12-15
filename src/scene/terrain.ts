@@ -558,8 +558,7 @@ export function createMorphTerrain(textures: ProceduralTexturePack): MorphTerrai
           vec2 swayUv = vWorldTexUv * 2.6 + vec2(sin(uTime * 0.55 + vWorldTexUv.y * 2.2) * 0.09, cos(uTime * 0.45 + vWorldTexUv.x * 2.0) * 0.09);
           float canopy1 = sin(swayUv.x * 3.1 + cos(swayUv.y * 2.7)) * 0.5 + 0.5;
           float canopy2 = cos(swayUv.x * 5.8 - swayUv.y * 4.9 + sin(swayUv.x * 2.1)) * 0.5 + 0.5;
-          float canopy3 = sin(swayUv.x * 9.4 + swayUv.y * 8.2) * 0.5 + 0.5;
-          float sunGap = smoothstep(0.36, 0.76, canopy1 * 0.52 + canopy2 * 0.33 + canopy3 * 0.15);
+          float sunGap = smoothstep(0.36, 0.76, canopy1 * 0.61 + canopy2 * 0.39);
           vec3 forestShade = forestCol * vec3(0.58, 0.68, 0.66);
           vec3 forestSunlit = forestCol * vec3(1.42, 1.38, 1.12);
           forestCol = mix(forestCol, mix(forestShade, forestSunlit, sunGap), uWeatherIntensity);
@@ -577,9 +576,9 @@ export function createMorphTerrain(textures: ProceduralTexturePack): MorphTerrai
           blended += snowCol * bw.z;
         }
 
-        // Distance-culled single-tap blended bump height (skips distant bump fetches > 48m)
+        // Distance-culled single-tap blended bump height (skips distant bump fetches > 38m)
         float terrainViewDistSq = dot(vViewPosition, vViewPosition);
-        float terrainBumpCenter = terrainViewDistSq < 2304.0
+        float terrainBumpCenter = terrainViewDistSq < 1444.0
           ? sampleBlendedTerrainBump(vWorldTexUv, bw)
           : 0.5;
         float bumpMicroFade = 1.0 - smoothstep(1296.0, 2209.0, terrainViewDistSq);
@@ -611,13 +610,13 @@ export function createMorphTerrain(textures: ProceduralTexturePack): MorphTerrai
         `#include <normal_fragment_maps>
         {
           // Single-sample screen-space derivative bump perturbation (0 extra texture fetches;
-          // skips distant bump perturbation beyond 45m with smooth 32m->45m fade)
+          // skips distant bump perturbation beyond 38m with smooth 28m->38m fade)
           float dHx = dFdx(terrainBumpCenter);
           float dHy = dFdy(terrainBumpCenter);
           vec3 surfPos = -vViewPosition;
           vec3 vSigmaX = dFdx(surfPos);
           vec3 vSigmaY = dFdy(surfPos);
-          float bumpDistFade = 1.0 - smoothstep(1024.0, 2025.0, terrainViewDistSq);
+          float bumpDistFade = 1.0 - smoothstep(784.0, 1444.0, terrainViewDistSq);
           if (bumpDistFade > 0.001) {
             float bumpScaleBlended =
               (bw.x * 0.14 + bw.y * 0.19 + bw.z * 0.16) * (1.0 - vTrackFactor * 0.35) * bumpDistFade;

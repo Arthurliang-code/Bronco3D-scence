@@ -155,7 +155,7 @@ export function createAtmosphericEffects(
   group.add(dustGrains);
 
   // Low-altitude swirling desert sand haze clouds (large soft warm puffs)
-  const hazeCount = 54;
+  const hazeCount = 28;
   const hazePos = new Float32Array(hazeCount * 3);
   const hazeSeeds = new Float32Array(hazeCount * 2);
 
@@ -173,7 +173,7 @@ export function createAtmosphericEffects(
 
   const hazeMat = trackMat(
     new THREE.PointsMaterial({
-      size: 6.2,
+      size: 5.4,
       map: textures.particleSprite,
       color: 0xd9a166,
       transparent: true,
@@ -313,7 +313,7 @@ export function createAtmosphericEffects(
   // =========================================================================
   // 3. FOREST: VOLUMETRIC LAYERED GROUND MIST & CANOPY FOG BANKS (INSTANCED)
   // =========================================================================
-  const fogCount = 36;
+  const fogCount = 18;
   const fogBankGeo = trackGeo(new THREE.PlaneGeometry(1, 1));
   const fogPhases = new Float32Array(fogCount);
   const fogOpacities = new Float32Array(fogCount);
@@ -572,7 +572,11 @@ export function createAtmosphericEffects(
         grainMat.color.copy(_dustDayGrain).lerp(_dustNightGrain, nightFactor * 0.85);
         hazeMat.color.copy(_dustDayHaze).lerp(_dustNightHaze, nightFactor * 0.88);
         grainMat.opacity = 0.68 * desertStrength * (0.8 + 0.2 * gust) * (0.45 + 0.55 * dayLightFactor);
-        hazeMat.opacity = 0.19 * desertStrength * (0.82 + 0.18 * gust) * (0.35 + 0.65 * dayLightFactor);
+        // Squared strength clears the huge haze quads out early in a transfer so they never
+        // stack on top of the forest mist / god-ray sheets at full opacity
+        hazeMat.opacity =
+          0.22 * desertStrength * desertStrength * (0.82 + 0.18 * gust) * (0.35 + 0.65 * dayLightFactor);
+        desertHaze.visible = hazeMat.opacity > 0.004;
 
         // Skip particle advection and GPU buffer uploads when frozen (dt === 0)
         if (dt > 0) {
@@ -731,7 +735,7 @@ export function createAtmosphericEffects(
         const camX = camera.position.x;
         const camZ = camera.position.z;
         const opacityScale =
-          weatherScale * (THREE.MathUtils.lerp(0.28, 0.23, snow) + nightFactor * 0.06);
+          weatherScale * (THREE.MathUtils.lerp(0.31, 0.26, snow) + nightFactor * 0.07);
         const fogMatArr = fogInstancedMesh.instanceMatrix.array as Float32Array;
         let fogWriteIdx = 0;
 
@@ -759,12 +763,14 @@ export function createAtmosphericEffects(
             waveDirection,
           );
           const localMistFactor = Math.max(localMorph * nonSnow, snow);
+          // Squared so emerging mist never stacks at full opacity on top of the desert haze quads
+          const mistShaped = localMistFactor * localMistFactor;
 
           // Distance fade so fog sheets never clip harshly right against the lens
           const distToCam = Math.sqrt(distToCamSq);
           const nearFade = THREE.MathUtils.smoothstep(distToCam, 4.5, 13.0);
           const farFade = 1.0 - THREE.MathUtils.smoothstep(distToCam, 42.0, 62.0);
-          const opacity = localMistFactor * nearFade * farFade * opacityScale;
+          const opacity = mistShaped * nearFade * farFade * opacityScale;
 
           if (opacity <= 0.005) continue;
 
@@ -800,8 +806,14 @@ export function createAtmosphericEffects(
         fogInstancedMesh.count = fogWriteIdx;
         fogInstancedMesh.visible = fogWriteIdx > 0;
         if (fogWriteIdx > 0) {
+          fogInstancedMesh.instanceMatrix.clearUpdateRanges();
+          fogInstancedMesh.instanceMatrix.addUpdateRange(0, fogWriteIdx * 16);
           fogInstancedMesh.instanceMatrix.needsUpdate = true;
+          fogPhaseAttr.clearUpdateRanges();
+          fogPhaseAttr.addUpdateRange(0, fogWriteIdx);
           fogPhaseAttr.needsUpdate = true;
+          fogOpacityAttr.clearUpdateRanges();
+          fogOpacityAttr.addUpdateRange(0, fogWriteIdx);
           fogOpacityAttr.needsUpdate = true;
         }
       }
@@ -861,8 +873,14 @@ export function createAtmosphericEffects(
         rayInstancedMesh.count = rayWriteIdx;
         rayInstancedMesh.visible = rayWriteIdx > 0;
         if (rayWriteIdx > 0) {
+          rayInstancedMesh.instanceMatrix.clearUpdateRanges();
+          rayInstancedMesh.instanceMatrix.addUpdateRange(0, rayWriteIdx * 16);
           rayInstancedMesh.instanceMatrix.needsUpdate = true;
+          rayPhaseAttr.clearUpdateRanges();
+          rayPhaseAttr.addUpdateRange(0, rayWriteIdx);
           rayPhaseAttr.needsUpdate = true;
+          rayOpacityAttr.clearUpdateRanges();
+          rayOpacityAttr.addUpdateRange(0, rayWriteIdx);
           rayOpacityAttr.needsUpdate = true;
         }
       }

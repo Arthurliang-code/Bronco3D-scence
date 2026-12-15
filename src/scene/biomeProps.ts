@@ -10,6 +10,11 @@ import {
 const SPAN_Z = 144;
 const HALF_SPAN_Z = SPAN_Z * 0.5;
 
+// Props farther behind the vehicle than this (localZ > 0 is behind; the vehicle drives toward -Z)
+// sit outside every camera preset (Chase +7.6, Aerial +12.2) and outside every collider query
+// window (±14m), so their per-frame work can be skipped entirely. Distant mesas are exempt.
+const BEHIND_CULL_Z = 32;
+
 // Pre-allocated scratch objects — zero GC inside update loop
 const _localWeights = new THREE.Vector3(1, 0, 0);
 
@@ -898,6 +903,8 @@ export function createBiomePropsSystem(): BiomePropsSystem {
     const waveProg = waveProgress ?? biomeProgress;
     // Mid-transfer: emerging/shrinking props must not double the shadow-pass instance count
     const activeWave = waveProg > 0.001 && waveProg < 0.999;
+    // Mesas stay visible at any distance; every other family culls far-behind-camera props
+    const cullBehind = colliderSlice.kind !== 'mesa';
 
     let primaryCount = 0;
     let farCount = 0;
@@ -917,6 +924,12 @@ export function createBiomePropsSystem(): BiomePropsSystem {
     for (let i = 0; i < slots.length; i++) {
       const s = slots[i];
       const localZ = wrapLocalZ(s.baseZ, travelZ);
+      // Far-behind-camera cull: these props are invisible from every camera preset and are never
+      // reached by the ±14m collider queries, so skip biome/terrain evaluation and matrix writing
+      if (cullBehind && localZ > BEHIND_CULL_Z) {
+        bucketScratch[i] = 0;
+        continue;
+      }
       const wz = localZ - travelZ;
       const trailX = getTrailCenterX(wz);
       const localX = trailX + s.side * s.trailOffset;
@@ -1111,8 +1124,12 @@ export function createBiomePropsSystem(): BiomePropsSystem {
     primaryMesh.count = primaryCount;
     primaryMesh.visible = primaryCount > 0;
     if (primaryCount > 0) {
+      primaryMesh.instanceMatrix.clearUpdateRanges();
+      primaryMesh.instanceMatrix.addUpdateRange(0, primaryCount * 16);
       primaryMesh.instanceMatrix.needsUpdate = true;
       if (primaryColorsChanged && primaryMesh.instanceColor) {
+        primaryMesh.instanceColor.clearUpdateRanges();
+        primaryMesh.instanceColor.addUpdateRange(0, primaryCount * 3);
         primaryMesh.instanceColor.needsUpdate = true;
       }
     }
@@ -1121,8 +1138,12 @@ export function createBiomePropsSystem(): BiomePropsSystem {
       farMesh.count = farCount;
       farMesh.visible = farCount > 0;
       if (farCount > 0) {
+        farMesh.instanceMatrix.clearUpdateRanges();
+        farMesh.instanceMatrix.addUpdateRange(0, farCount * 16);
         farMesh.instanceMatrix.needsUpdate = true;
         if (farColorsChanged && farMesh.instanceColor) {
+          farMesh.instanceColor.clearUpdateRanges();
+          farMesh.instanceColor.addUpdateRange(0, farCount * 3);
           farMesh.instanceColor.needsUpdate = true;
         }
       }
@@ -1132,6 +1153,8 @@ export function createBiomePropsSystem(): BiomePropsSystem {
       coupledMesh.count = coupledCount;
       coupledMesh.visible = coupledCount > 0;
       if (coupledCount > 0) {
+        coupledMesh.instanceMatrix.clearUpdateRanges();
+        coupledMesh.instanceMatrix.addUpdateRange(0, coupledCount * 16);
         coupledMesh.instanceMatrix.needsUpdate = true;
       }
     }
@@ -1140,6 +1163,8 @@ export function createBiomePropsSystem(): BiomePropsSystem {
       snowCapMesh.count = snowCapCount;
       snowCapMesh.visible = snowCapCount > 0;
       if (snowCapCount > 0) {
+        snowCapMesh.instanceMatrix.clearUpdateRanges();
+        snowCapMesh.instanceMatrix.addUpdateRange(0, snowCapCount * 16);
         snowCapMesh.instanceMatrix.needsUpdate = true;
       }
     }

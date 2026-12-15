@@ -89,7 +89,7 @@ export function createSceneParticles(textures: ProceduralTexturePack): ScenePart
   group.name = 'SceneParticlesSystem';
 
   // --- 1. Atmospheric Floating Motes (Desert Sand Dust <-> Forest Pollen & Fireflies) ---
-  const moteCount = 260;
+  const moteCount = 180;
   const motePositions = new Float32Array(moteCount * 3);
   const moteColors = new Float32Array(moteCount * 3);
   const moteSeeds = new Float32Array(moteCount * 3);
@@ -110,12 +110,13 @@ export function createSceneParticles(textures: ProceduralTexturePack): ScenePart
 
   const moteGeo = new THREE.BufferGeometry();
   const motePosAttr = new THREE.BufferAttribute(motePositions, 3);
+  motePosAttr.setUsage(THREE.DynamicDrawUsage);
   const moteColAttr = new THREE.BufferAttribute(moteColors, 3);
   moteGeo.setAttribute('position', motePosAttr);
   moteGeo.setAttribute('color', moteColAttr);
 
   const moteMat = new THREE.PointsMaterial({
-    size: 0.36,
+    size: 0.4,
     map: textures.particleSprite,
     vertexColors: true,
     transparent: true,
@@ -146,6 +147,7 @@ export function createSceneParticles(textures: ProceduralTexturePack): ScenePart
 
   const dustGeo = new THREE.BufferGeometry();
   const dustPosAttr = new THREE.BufferAttribute(dustPositions, 3);
+  dustPosAttr.setUsage(THREE.DynamicDrawUsage);
   dustGeo.setAttribute('position', dustPosAttr);
 
   const dustMat = new THREE.PointsMaterial({
@@ -164,7 +166,7 @@ export function createSceneParticles(textures: ProceduralTexturePack): ScenePart
   group.add(dustPoints);
 
   // --- 3. Volumetric Radial Biome Transfer Frontier Veil (Cylindrical Atmospheric Curtain) ---
-  const ringGeo = new THREE.CylinderGeometry(1, 1, 5.2, 64, 1, true);
+  const ringGeo = new THREE.CylinderGeometry(1, 1, 5.2, 40, 1, true);
   ringGeo.translate(0, 2.3, 0);
 
   const ringUniforms = {
@@ -223,7 +225,7 @@ export function createSceneParticles(textures: ProceduralTexturePack): ScenePart
   group.add(frontierRing);
 
   // --- 4. Alpine Snowfall Particle System (Zero-alloc volume around vehicle) ---
-  const snowCount = 460;
+  const snowCount = 300;
   const snowPositions = new Float32Array(snowCount * 3);
   const snowSeeds = new Float32Array(snowCount * 3);
   const snowRand = seededRand(9317);
@@ -244,7 +246,7 @@ export function createSceneParticles(textures: ProceduralTexturePack): ScenePart
   snowGeo.setAttribute('position', snowPosAttr);
 
   const snowMat = new THREE.PointsMaterial({
-    size: 0.28,
+    size: 0.32,
     map: textures.particleSprite,
     color: _snowDayColor.clone(),
     transparent: true,
@@ -510,7 +512,7 @@ export function createSceneParticles(textures: ProceduralTexturePack): ScenePart
       const snow = THREE.MathUtils.clamp(snowFactor ?? 0, 0, 1);
 
       // 1. Update floating atmospheric motes (morph into warm pulsing fireflies or winter glints at night!)
-      moteMat.size = THREE.MathUtils.lerp(0.36, 0.52, nightFactor) * THREE.MathUtils.lerp(1.0, 0.85, snow);
+      moteMat.size = THREE.MathUtils.lerp(0.4, 0.52, nightFactor) * THREE.MathUtils.lerp(1.0, 0.85, snow);
       moteMat.opacity = THREE.MathUtils.lerp(0.72, 0.96, nightFactor) * THREE.MathUtils.lerp(1.0, 0.78, snow);
 
       const moteAppearanceChanged =
