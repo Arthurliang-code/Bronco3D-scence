@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import {
   Camera,
   Compass,
@@ -6,6 +6,7 @@ import {
   Gauge,
   Keyboard,
   RotateCcw,
+  Settings2,
   Sparkles,
   Tent,
   Volume2,
@@ -30,7 +31,12 @@ function Keycap({ label }: { label: string }) {
   );
 }
 
-export function GuideModal({ open, locale, onToggleLocale, onClose }: GuideModalProps) {
+export const GuideModal = memo(function GuideModal({
+  open,
+  locale,
+  onToggleLocale,
+  onClose,
+}: GuideModalProps) {
   const [activeTab, setActiveTab] = useState<GuideTabId>('quickstart');
 
   if (!open) return null;
@@ -155,6 +161,7 @@ export function GuideModal({ open, locale, onToggleLocale, onClose }: GuideModal
                   ))}
                 </ul>
                 <p className="text-[#9ea4ab]">{g.quickstart.vehiclesPaintNote}</p>
+                <p className="text-[#9ea4ab]">{g.quickstart.vehiclesDadaoNote}</p>
               </section>
 
               <section className="rounded-lg bg-[#1a1e23] border border-white/10 p-3.5 space-y-1.5">
@@ -319,6 +326,17 @@ export function GuideModal({ open, locale, onToggleLocale, onClose }: GuideModal
                 </div>
               </section>
 
+              {/* Dadao Factory Powertrain, Dampers & Kit */}
+              <section className="rounded-lg bg-[#1a1e23] border border-white/10 p-3.5 space-y-1.5">
+                <div className="font-semibold text-[#f7f4ee] flex items-center gap-1.5">
+                  <Settings2 className="w-3.5 h-3.5 text-[#e88a3a]" aria-hidden="true" />
+                  <span>{g.offroad.dadaoFactoryTitle}</span>
+                </div>
+                <p className="text-[#b8bec5]">{g.offroad.dadaoFactoryPowertrain}</p>
+                <p className="text-[#b8bec5]">{g.offroad.dadaoFactoryDamper}</p>
+                <p className="text-[#b8bec5]">{g.offroad.dadaoFactoryKit}</p>
+              </section>
+
               {/* Manual Driving + Camp / Collision */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <section className="rounded-lg bg-[#1a1e23] border border-white/10 p-3.5 space-y-1.5">
@@ -385,4 +403,4 @@ export function GuideModal({ open, locale, onToggleLocale, onClose }: GuideModal
       </div>
     </div>
   );
-}
+});

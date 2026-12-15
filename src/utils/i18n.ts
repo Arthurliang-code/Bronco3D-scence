@@ -1,7 +1,9 @@
 import type {
   BiomeTarget,
   CameraPresetId,
+  DadaoDamperModeId,
   DadaoModeId,
+  DadaoPowertrainId,
   DriveMode,
   GoatModeId,
   PhotoAspect,
@@ -84,11 +86,9 @@ export interface I18nDict {
     ambientName: Record<BiomeTarget, string>;
     weightPrefix: Record<BiomeTarget, string>;
     selectorAria: string;
-    weightsAria: string;
     transferringTo: (biomeName: string) => string;
     transferTo: (biomeName: string) => string;
-    cycleLabel: string;
-    cycleTitle: string;
+    spaceHint: string;
     calmWeather: string;
   };
   time: {
@@ -96,6 +96,7 @@ export interface I18nDict {
     sliderAria: string;
     presetsAria: string;
     presetTitle: (label: string, formatted: string) => string;
+    cycleHint: string;
   };
   hints: {
     manualVirtual: string;
@@ -122,12 +123,14 @@ export interface I18nDict {
   tabs: {
     ariaLabel: string;
     drive: string;
-    world: string;
-    garage: string;
+    vehicle: string;
+    time: string;
   };
   drive: {
     modeAria: string;
     mode: Record<DriveMode, string>;
+    coreGroupLabel: string;
+    systemGroupLabel: string;
     inputLabel: string;
     inputAria: string;
     inputKeys: string;
@@ -154,8 +157,20 @@ export interface I18nDict {
     paintNames: Record<string, string>;
     broncoRoof: { on: string; off: string; titleOn: string; titleOff: string };
     broncoDoors: { on: string; off: string; titleOn: string; titleOff: string };
+    dadaoPowertrain: {
+      label: string;
+      aria: string;
+      options: Record<DadaoPowertrainId, { full: string; compact: string }>;
+    };
+    dadaoDamper: {
+      label: string;
+      aria: string;
+      options: Record<DadaoDamperModeId, string>;
+    };
+    dadaoKitLabel: string;
     dadaoMobox: { on: string; off: string; titleOn: string; titleOff: string };
     dadaoTailgate: { on: string; off: string; titleOn: string; titleOff: string };
+    dadaoSnorkel: { on: string; off: string; titleOn: string; titleOff: string };
     plateLabel: string;
     plateAria: string;
   };
@@ -234,6 +249,7 @@ export interface I18nDict {
       vehiclesTitle: string;
       vehiclesBullets: [string, string, string];
       vehiclesPaintNote: string;
+      vehiclesDadaoNote: string;
       cameraTitle: string;
       cameraBodyPrefix: string;
       cameraBodyMid: string;
@@ -261,6 +277,10 @@ export interface I18nDict {
       dadaoAssistTitle: string;
       crawlDesc: string;
       tankTurnDesc: string;
+      dadaoFactoryTitle: string;
+      dadaoFactoryPowertrain: string;
+      dadaoFactoryDamper: string;
+      dadaoFactoryKit: string;
       manualCollisionTitle: string;
       manualCollisionBody: string;
       manualTouchNote: string;
@@ -293,7 +313,7 @@ export const I18N: Record<Locale, I18nDict> = {
       },
       vehicleButton: {
         bronco: { full: '烈马 Bronco', compact: '烈马' },
-        dadao: { full: '大道 Dadao', compact: '大道' },
+        dadao: { full: '大道 敢探者', compact: '大道' },
       },
       vehicleSwitcherAria: '车型切换',
     },
@@ -306,12 +326,10 @@ export const I18N: Record<Locale, I18nDict> = {
       short: { desert: '沙漠', forest: '森林', snow: '雪地' },
       ambientName: { desert: '莫哈韦沙漠', forest: '常绿森林', snow: '高山雪原' },
       weightPrefix: { desert: '沙', forest: '林', snow: '雪' },
-      selectorAria: '生态场景选择',
-      weightsAria: '三生态混合权重',
+      selectorAria: '地形场景切换',
       transferringTo: (name) => `正在切换至${name}…`,
       transferTo: (name) => `切换至${name}`,
-      cycleLabel: '循环',
-      cycleTitle: '循环切换 沙漠 → 森林 → 雪地 (Space)',
+      spaceHint: 'Space 循环切换',
       calmWeather: '晴朗',
     },
     time: {
@@ -319,6 +337,7 @@ export const I18N: Record<Locale, I18nDict> = {
       sliderAria: '24 小时昼夜时间',
       presetsAria: '时段预设',
       presetTitle: (label, formatted) => `${label} (${formatted}) · 按 T 循环切换`,
+      cycleHint: '按 T 快速切换时段',
     },
     hints: {
       manualVirtual: '拖动摇杆驾驶',
@@ -354,8 +373,8 @@ export const I18N: Record<Locale, I18nDict> = {
     tabs: {
       ariaLabel: '控制分类',
       drive: '驾驶',
-      world: '环境',
-      garage: '车库',
+      vehicle: '车辆配置',
+      time: '昼夜时间',
     },
     drive: {
       modeAria: '驾驶模式',
@@ -363,12 +382,14 @@ export const I18N: Record<Locale, I18nDict> = {
         autopilot: '自动巡航',
         manual: '手动驾驶',
       },
+      coreGroupLabel: '基础操控',
+      systemGroupLabel: '车型专属越野系统',
       inputLabel: '操控',
       inputAria: '驾驶操控方式',
       inputKeys: '键鼠',
       inputPad: '摇杆',
       inputToggleTitle: '切换 键鼠 / 摇杆 (V)',
-      goatLabel: 'G.O.A.T.',
+      goatLabel: '烈马 G.O.A.T.',
       goatAria: '烈马 G.O.A.T. 全地形模式',
       goatModes: {
         normal: { label: '标准', badge: '标准' },
@@ -376,7 +397,7 @@ export const I18N: Record<Locale, I18nDict> = {
         mud: { label: '泥地', badge: '泥地' },
         rock: { label: '岩石', badge: '岩石' },
       },
-      atsLabel: 'ATS 全地形',
+      atsLabel: '大道 ATS',
       atsAria: '大道 ATS 全地形驾驶模式',
       dadaoModes: {
         eco: { label: '经济', badge: '经济' },
@@ -404,12 +425,13 @@ export const I18N: Record<Locale, I18nDict> = {
         'area-51': '51区蓝灰',
         'cactus-gray': '仙人掌灰',
         'race-red': '竞速红',
-        'alpine-white': '雪山白',
-        'canyon-copper': '峡谷铜',
-        'obsidian-black': '曜石黑',
-        'glacier-silver': '冰川银',
-        'desert-sand': '大漠沙',
-        'forest-moss': '林苔绿',
+        'pearl-white': '珠光白',
+        'silver-sand-black': '银砂黑',
+        'quicksand-brown': '流沙棕',
+        'yujing-gray': '宇境灰',
+        'amber-yellow': '琥珀黄',
+        'shining-silver': '闪耀银',
+        'mica-green': '云母绿',
       },
       broncoRoof: {
         on: '已拆顶',
@@ -423,17 +445,41 @@ export const I18N: Record<Locale, I18nDict> = {
         titleOn: '装回前车门',
         titleOff: '拆卸前车门（敞篷越野）',
       },
+      dadaoPowertrain: {
+        label: '动力',
+        aria: '大道原厂动力总成',
+        options: {
+          'diesel-25t': { full: '2.5T柴油 510N·m', compact: '2.5T柴油' },
+          'gas-23t': { full: '2.3T汽油 450N·m', compact: '2.3T汽油' },
+        },
+      },
+      dadaoDamper: {
+        label: 'K-Man 氮气减振',
+        aria: 'K-Man 氮气减振预设',
+        options: {
+          comfort: '舒适',
+          overland: '穿越',
+          extreme: '极限升高',
+        },
+      },
+      dadaoKitLabel: '原厂拓展套件',
       dadaoMobox: {
-        on: '魔盒已开',
-        off: '大道魔盒',
-        titleOn: '收起大道魔盒 Mobox',
-        titleOff: '展开大道魔盒 Mobox',
+        on: '大道魔盒',
+        off: '龙门架',
+        titleOn: '换回原厂龙门架开放货箱',
+        titleOff: '加装大道魔盒模块化封闭货箱',
       },
       dadaoTailgate: {
-        on: '阳台已开',
-        off: '尾门阳台',
-        titleOn: '收起露营尾门阳台',
-        titleOff: '展开露营尾门阳台',
+        on: '抽屉已开',
+        off: '尾门抽屉',
+        titleOn: '收起尾门抽屉与 220V 电源',
+        titleOff: '平放尾门、滑出抽屉并点亮 220V 电源',
+      },
+      dadaoSnorkel: {
+        on: '高位涉水喉',
+        off: '涉水喉已拆',
+        titleOn: '拆卸原厂高位涉水喉（对比）',
+        titleOff: '装回原厂高位涉水喉（900mm 涉水深度）',
       },
       plateLabel: '车牌',
       plateAria: '自定义车尾车牌',
@@ -513,37 +559,39 @@ export const I18N: Record<Locale, I18nDict> = {
         recipes: '精选组合',
       },
       quickstart: {
-        biomesTitle: '三生态径向切换（沙漠 / 森林 / 雪地）',
-        biomesBodyPrefix: '顶部控制条或「环境」页的',
-        biomesBodyMid: '分段可一键直达莫哈韦沙漠、常绿森林或高山雪原；按',
-        biomesBodySuffix: '依次循环三生态，进度条实时呈现三生态混合比例。',
+        biomesTitle: '地形场景切换（沙漠 / 森林 / 雪地）',
+        biomesBodyPrefix: '底部控制栏顶部的',
+        biomesBodyMid: '三段地形按钮是唯一入口，点击即直达莫哈韦沙漠、常绿森林或高山雪原，目标地形立即高亮；按',
+        biomesBodySuffix: '可依次循环三生态。切换过程中地形胶囊底边会亮起进度光条，完成后自动隐去。',
         biomesOrbitNote: '除「驾驶舱」外，均支持鼠标左键拖拽旋转、滚轮缩放镜头。',
         vehiclesTitle: '双车无缝切换：烈马 ↔ 大道敢探者',
         vehiclesBullets: [
-          '底部首行或「车库」一键切换 烈马 Bronco / 大道 Dadao，位姿与车速无缝延续',
+          '控制栏顶部「车型切换」是唯一入口：烈马 Bronco / 大道 敢探者，位姿与车速无缝延续',
           '江铃福特烈马：专属 G.O.A.T. 四模式 + 拆硬顶 / 拆车门敞篷越野',
-          '江铃大道 敢探者：专属 ATS 六模式 + 蠕行 + 坦克掉头 + 大道魔盒 Mobox / 尾门阳台',
+          '江铃大道 敢探者：专属 ATS 六模式 + 蠕行 + 坦克掉头',
         ],
-        vehiclesPaintNote: '车库漆面自动随车型切换：烈马 5 色官方漆 / 大道 6 色原厂漆。',
+        vehiclesPaintNote: '「车辆配置」页只展示当前车型：烈马 5 色官方漆 / 大道 7 色原厂官方漆（珠光白 · 银砂黑 · 流沙棕 · 宇境灰 · 琥珀黄 · 闪耀银 · 云母绿）。',
+        vehiclesDadaoNote:
+          '大道「车辆配置」还可切换 蓝焰 MAX 2.5T 柴油 / 2.3T 汽油 动力、K-Man 氮气减振（舒适 / 穿越 / 极限升高）以及 大道魔盒、尾门抽屉、高位涉水喉 原厂拓展套件。',
         cameraTitle: '6 大机位与电影摄影模式',
-        cameraBodyPrefix: '底行提供 主视角 · 追尾 · 侧面 · 航拍 · 驾驶舱 · 悬架 六大机位；点击',
+        cameraBodyPrefix: '底行提供 主视角 · 追尾 · 侧面 · 航拍 · 驾驶舱 · 悬架 六大机位；点击右上',
         cameraBodyMid: '或按',
         cameraBodySuffix: '进入摄影模式，支持定格画面、24°–72° FOV 变焦与 全屏 / 16:9 / 21:9 PNG 导出。',
         audioTitle: '音效、遥测与物理碰撞反馈',
         audioBodyPrefix: '点击右下「音效」解锁引擎、风雪与篝火声；按',
         audioBodySuffix: '随时鸣响江铃双音越野喇叭。',
         audioTelemetryNote:
-          '右上遥测显示车速、俯仰/侧倾角及当前车型专属模式；擦碰岩石、树木、仙人掌、灌木时会弹出中文碰撞强度条与粒子冲击波。',
+          '右上遥测显示车速、俯仰/侧倾角及当前车型专属模式（烈马 G.O.A.T. / 大道 ATS + 蠕行 + 掉头 + 动力）；擦碰岩石、树木、仙人掌、灌木时会弹出中文碰撞强度条与粒子冲击波。',
       },
       shortcuts: {
         plateBannerPrefix: '在「',
-        plateBannerHighlight: '车库 → 车牌',
+        plateBannerHighlight: '车辆配置 → 车牌',
         plateBannerSuffix: '」输入自定义车牌时，单键快捷键会自动暂停响应，避免误触。',
         items: [
           {
             keys: ['Space'],
             action: '沙漠 → 森林 → 雪地 三生态循环',
-            note: '也可点击分段按钮直达目标生态',
+            note: '也可点击控制栏顶部地形按钮直达目标地形',
           },
           {
             keys: ['W', 'A', 'S', 'D'],
@@ -703,6 +751,13 @@ export const I18N: Record<Locale, I18nDict> = {
           '蠕行模式 (Crawl Control)：开启后自动以极低恒速稳定翻越沙丘与碎石，自动退出露营状态，并在遥测栏亮起「蠕行」徽标。',
         tankTurnDesc:
           '坦克掉头 (Tank Turn)：低速手动转向时锁止内侧后轮作为支点，大幅缩小转弯半径实现原地小圈掉头，遥测栏显示「掉头」徽标。',
+        dadaoFactoryTitle: '江铃大道 敢探者 · 原厂动力与底盘配置',
+        dadaoFactoryPowertrain:
+          '动力：蓝焰 MAX 2.5T 柴油（157kW / 510N·m，低扭更猛、声浪更低沉）与 2.3T 汽油（190kW / 450N·m，高速更轻快）均匹配 ZF 8AT。',
+        dadaoFactoryDamper:
+          'K-Man 8 段氮气减振：舒适 / 穿越 / 极限升高 三档预设，分别对应城市公路、全地形穿越与极限越野升高。',
+        dadaoFactoryKit:
+          '原厂拓展套件：大道魔盒模块化封闭货箱（可换回龙门架开放货箱）、尾门抽屉 + 220V 电源、高位涉水喉（900mm 涉水深度）。',
         manualCollisionTitle: '手动越野与物理碰撞系统',
         manualCollisionBody:
           '在「驾驶 → 手动驾驶」下用 WASD / 方向键自由冲出主道探索沙丘、密林与雪原。撞击岩石、树木、仙人掌、岩壁或灌木时，将触发车身弹性反弹、碎屑粒子、碰撞音效及右上中文碰撞强度提示。',
@@ -712,7 +767,7 @@ export const I18N: Record<Locale, I18nDict> = {
         campBroncoDesc:
           '江铃福特烈马：点击「露营」展开车顶帐篷、侧边天幕与石圈篝火，状态条提示「车顶露营营地已展开」。',
         campDadaoDesc:
-          '江铃大道 敢探者：可在「车库」独立展开 大道魔盒 Mobox 与 露营尾门阳台；点击「露营」联动开启货箱帐篷、220V 外放电泛光灯与雪地/林间营火。',
+          '江铃大道 敢探者：可在「车辆配置」独立切换 大道魔盒 / 龙门架 与 尾门抽屉；点击「露营」联动开启货箱帐篷、220V 外放电泛光灯与雪地/林间营火。',
         campRoofNote:
           '提示：烈马开启露营时会自动装回硬顶；大道开启「蠕行」时会自动收起露营恢复行驶。',
       },
@@ -721,8 +776,8 @@ export const I18N: Record<Locale, I18nDict> = {
           title: '大道魔盒高山雪原露营',
           tag: '大道敢探者',
           steps: [
-            '切换至「大道 Dadao」，生态选择「雪地」，时段选「日落」或「夜晚」',
-            '在「车库」展开 大道魔盒 与 尾门阳台，车漆选 冰川银 或 峡谷铜',
+            '切换至「大道 敢探者」，地形选择「雪地」，「昼夜时间」选「日落」或「夜晚」',
+            '在「车辆配置」加装 大道魔盒、打开 尾门抽屉，车漆选 闪耀银 或 流沙棕',
             '点击「露营」并开启「天气」「灯光」「音效」，切「主视角」欣赏风雪与 220V 营地灯光',
           ],
         },
@@ -730,7 +785,7 @@ export const I18N: Record<Locale, I18nDict> = {
           title: '大道沙地冲沙 + 坦克掉头',
           tag: 'ATS 全地形',
           steps: [
-            '保持「大道 Dadao」与「沙漠」生态，切至「手动驾驶」与「追尾」机位',
+            '保持「大道 敢探者」与「沙漠」地形，切至「手动驾驶」与「追尾」机位',
             'ATS 模式选「沙地」冲上沙丘，随后开启「坦克掉头」在沙脊低速完成极限小半径转向',
             '爬越岩石障碍时可开启「蠕行」体验低速恒定控速，注意右上「岩石撞击」反馈',
           ],
@@ -739,7 +794,7 @@ export const I18N: Record<Locale, I18nDict> = {
           title: '烈马敞篷巴哈沙丘漂移',
           tag: 'G.O.A.T. 越野',
           steps: [
-            '切换至「烈马 Bronco」+「沙漠」，车库选 赛博橙 并开启「拆硬顶」+「拆车门」',
+            '切换至「烈马 Bronco」+「沙漠」地形，「车辆配置」选 赛博橙 并开启「拆硬顶」+「拆车门」',
             '驾驶模式切「手动驾驶」，G.O.A.T. 选「巴哈」，开启「音效」听高亢声浪',
             '按 W 冲上沙丘，配合 Shift + A/D 拉起手刹漂移，感受漫天沙雾与障碍碰撞物理',
           ],
@@ -748,8 +803,8 @@ export const I18N: Record<Locale, I18nDict> = {
           title: '黄金日落 21:9 电影大片',
           tag: '摄影出片',
           steps: [
-            '点击「森林」或「雪地」在三生态过渡瞬间按下「摄影」(C)',
-            '时段调至「日落 (18:12)」，车库自定义 8 位车牌并开启「灯光」',
+            '点击「森林」或「雪地」在地形过渡瞬间按下「摄影」(C)',
+            '「昼夜时间」调至「日落 (18:12)」，在「车辆配置」自定义 8 位车牌并开启「灯光」',
             '按 P 冻结动作 → 调 FOV 至 32°、比例选 21:9 → 点击「保存 PNG」导出高清大片',
           ],
         },
@@ -774,8 +829,8 @@ export const I18N: Record<Locale, I18nDict> = {
         dadao: 'JMC Dadao Explorer',
       },
       vehicleButton: {
-        bronco: { full: 'Bronco', compact: 'Bronco' },
-        dadao: { full: '大道 Dadao', compact: 'Dadao' },
+        bronco: { full: 'Ford Bronco', compact: 'Bronco' },
+        dadao: { full: 'JMC Dadao', compact: 'Dadao' },
       },
       vehicleSwitcherAria: 'Vehicle switcher',
     },
@@ -792,12 +847,10 @@ export const I18N: Record<Locale, I18nDict> = {
         snow: 'Alpine Snow',
       },
       weightPrefix: { desert: 'D', forest: 'F', snow: 'S' },
-      selectorAria: 'Biome selector',
-      weightsAria: 'Biome transfer weights',
+      selectorAria: 'Terrain selector',
       transferringTo: (name) => `Transferring to ${name}…`,
       transferTo: (name) => `Transfer to ${name}`,
-      cycleLabel: 'Cycle',
-      cycleTitle: 'Cycle Desert → Forest → Snow (Space)',
+      spaceHint: 'Space cycles',
       calmWeather: 'Calm',
     },
     time: {
@@ -805,6 +858,7 @@ export const I18N: Record<Locale, I18nDict> = {
       sliderAria: 'Time of day (24-hour cycle)',
       presetsAria: 'Time of day presets',
       presetTitle: (label, formatted) => `${label} (${formatted}) · Press T to cycle`,
+      cycleHint: 'Press T to cycle',
     },
     hints: {
       manualVirtual: 'Virtual stick to drive',
@@ -840,8 +894,8 @@ export const I18N: Record<Locale, I18nDict> = {
     tabs: {
       ariaLabel: 'Control categories',
       drive: 'Drive',
-      world: 'World',
-      garage: 'Garage',
+      vehicle: 'Vehicle',
+      time: 'Time',
     },
     drive: {
       modeAria: 'Drive mode',
@@ -849,12 +903,14 @@ export const I18N: Record<Locale, I18nDict> = {
         autopilot: 'Autopilot',
         manual: 'Manual',
       },
+      coreGroupLabel: 'Core Driving',
+      systemGroupLabel: 'Vehicle-Exclusive Off-Road System',
       inputLabel: 'Input',
       inputAria: 'Driving input',
       inputKeys: 'Keys',
       inputPad: 'Pad',
       inputToggleTitle: 'Toggle Keys / Pad (V)',
-      goatLabel: 'G.O.A.T.',
+      goatLabel: 'Bronco G.O.A.T.',
       goatAria: 'Bronco G.O.A.T. terrain mode',
       goatModes: {
         normal: { label: 'Normal', badge: 'NORM' },
@@ -862,7 +918,7 @@ export const I18N: Record<Locale, I18nDict> = {
         mud: { label: 'Mud', badge: 'MUD' },
         rock: { label: 'Rock', badge: 'ROCK' },
       },
-      atsLabel: 'ATS',
+      atsLabel: 'Dadao ATS',
       atsAria: 'JMC Dadao ATS All-Terrain System mode',
       dadaoModes: {
         eco: { label: 'Eco', badge: 'ECO' },
@@ -890,12 +946,13 @@ export const I18N: Record<Locale, I18nDict> = {
         'area-51': 'Area 51',
         'cactus-gray': 'Cactus Gray',
         'race-red': 'Race Red',
-        'alpine-white': 'Alpine White',
-        'canyon-copper': 'Canyon Copper',
-        'obsidian-black': 'Obsidian Black',
-        'glacier-silver': 'Glacier Silver',
-        'desert-sand': 'Desert Sand',
-        'forest-moss': 'Forest Moss',
+        'pearl-white': 'Pearl White',
+        'silver-sand-black': 'Silver Sand Black',
+        'quicksand-brown': 'Quicksand Brown',
+        'yujing-gray': 'Yujing Gray',
+        'amber-yellow': 'Amber Yellow',
+        'shining-silver': 'Shining Silver',
+        'mica-green': 'Mica Green',
       },
       broncoRoof: {
         on: 'Roof Off',
@@ -909,17 +966,41 @@ export const I18N: Record<Locale, I18nDict> = {
         titleOn: 'Re-attach front doors',
         titleOff: 'Remove front doors (Open-Air)',
       },
+      dadaoPowertrain: {
+        label: 'Powertrain',
+        aria: 'Dadao factory powertrain',
+        options: {
+          'diesel-25t': { full: '2.5T Diesel 510 N·m', compact: '2.5T Diesel' },
+          'gas-23t': { full: '2.3T Gas 450 N·m', compact: '2.3T Gas' },
+        },
+      },
+      dadaoDamper: {
+        label: 'K-Man Nitrogen Dampers',
+        aria: 'K-Man nitrogen damper preset',
+        options: {
+          comfort: 'Comfort',
+          overland: 'Overland',
+          extreme: 'Extreme Lift',
+        },
+      },
+      dadaoKitLabel: 'Factory Kit',
       dadaoMobox: {
-        on: 'Mobox Open',
-        off: 'Mobox',
-        titleOn: 'Stow Dadao Mobox',
-        titleOff: 'Deploy Dadao Mobox bed canopy',
+        on: 'Dadao Mobox',
+        off: 'Roll Bar',
+        titleOn: 'Switch back to the factory roll-bar open bed',
+        titleOff: 'Fit the modular Dadao Mobox enclosed bed',
       },
       dadaoTailgate: {
-        on: 'Tailgate Open',
-        off: 'Tailgate',
-        titleOn: 'Close camp tailgate balcony',
-        titleOff: 'Open camp tailgate balcony',
+        on: 'Drawers Out',
+        off: 'Tailgate Drawers',
+        titleOn: 'Stow tailgate drawers and 220V bed power',
+        titleOff: 'Fold down tailgate, slide out drawers, light 220V power',
+      },
+      dadaoSnorkel: {
+        on: 'Raised Snorkel',
+        off: 'Snorkel Off',
+        titleOn: 'Remove factory raised snorkel (compare)',
+        titleOff: 'Refit factory raised snorkel (900 mm wading depth)',
       },
       plateLabel: 'Plate',
       plateAria: 'Custom rear license plate text',
@@ -999,37 +1080,39 @@ export const I18N: Record<Locale, I18nDict> = {
         recipes: 'Scene Recipes',
       },
       quickstart: {
-        biomesTitle: '3-Biome Radial Transfer (Desert / Forest / Snow)',
-        biomesBodyPrefix: 'Use the dock or World tab',
-        biomesBodyMid: 'buttons to jump straight to Mojave Desert, Evergreen Forest, or Alpine Snow; press',
-        biomesBodySuffix: 'to cycle all three while watching live biome blend weights.',
+        biomesTitle: 'Terrain Selector (Desert / Forest / Snow)',
+        biomesBodyPrefix: 'The three terrain buttons at the top of the bottom dock are the',
+        biomesBodyMid: 'single entry point: tap one to morph straight to Mojave Desert, Evergreen Forest, or Alpine Snow with the destination highlighted instantly; press',
+        biomesBodySuffix: 'to cycle all three. A glowing progress line under the terrain pill tracks the morph and fades out when it completes.',
         biomesOrbitNote: 'Drag to orbit and scroll to zoom in every camera preset except Cockpit.',
         vehiclesTitle: 'Seamless Swap: Ford Bronco ↔ JMC Dadao',
         vehiclesBullets: [
-          'Switch between Bronco and 大道 Dadao from the dock or Garage without losing speed or pose',
+          'The Vehicle selector at the top of the dock is the single entry point: Ford Bronco / JMC Dadao without losing speed or pose',
           'Ford Bronco: exclusive 4-mode G.O.A.T. dial + modular Roof Off / Doors Off open-air kit',
-          'JMC Dadao Explorer: exclusive 6-mode ATS + Crawl Control + Tank Turn + Mobox & Tailgate balcony',
+          'JMC Dadao Explorer: exclusive 6-mode ATS + Crawl Control + Tank Turn',
         ],
-        vehiclesPaintNote: 'Garage swatches adapt automatically: 5 Bronco finishes or 6 JMC Dadao paints.',
+        vehiclesPaintNote: 'The Vehicle tab only shows the active truck: 5 Bronco finishes or the 7 official JMC Dadao paints (Pearl White · Silver Sand Black · Quicksand Brown · Yujing Gray · Amber Yellow · Shining Silver · Mica Green).',
+        vehiclesDadaoNote:
+          'On the Dadao Vehicle tab you can also pick the 2.5T Diesel / 2.3T Gas powertrain, K-Man nitrogen dampers (Comfort / Overland / Extreme Lift), and the Dadao Mobox, tailgate drawers, and raised snorkel factory kit.',
         cameraTitle: '6 Camera Presets & Photo Mode',
-        cameraBodyPrefix: 'Switch Hero 3/4 · Chase · Profile · Aerial · Cockpit · Wheel on the bottom row; tap',
+        cameraBodyPrefix: 'Switch Hero 3/4 · Chase · Profile · Aerial · Cockpit · Wheel on the bottom row; tap Photo in the top-right strip',
         cameraBodyMid: 'or press',
         cameraBodySuffix: 'for Photo Mode with Freeze, 24°–72° FOV, and Full / 16:9 / 21:9 PNG export.',
         audioTitle: 'Audio, Telemetry & Collision Physics',
         audioBodyPrefix: 'Toggle Sound to unlock synthesized engine, wind/snow, and campfire audio; press',
         audioBodySuffix: 'anytime for the JMC dual-tone horn.',
         audioTelemetryNote:
-          'Top-right telemetry tracks speed, Pitch/Roll, and vehicle-specific drive modes. Hitting rocks, trees, cacti, or brush triggers collision physics, debris bursts, and an impact meter.',
+          'Top-right telemetry tracks speed, Pitch/Roll, and vehicle-specific drive modes (Bronco G.O.A.T. / Dadao ATS + Crawl + Tank Turn + powertrain). Hitting rocks, trees, cacti, or brush triggers collision physics, debris bursts, and an impact meter.',
       },
       shortcuts: {
         plateBannerPrefix: 'Single-key shortcuts pause automatically while typing in ',
-        plateBannerHighlight: 'Garage → Plate',
+        plateBannerHighlight: 'Vehicle → Plate',
         plateBannerSuffix: ' so editing your license plate never triggers scene actions.',
         items: [
           {
             keys: ['Space'],
             action: 'Cycle Desert → Forest → Snow biomes',
-            note: 'Or click any biome segment to morph directly',
+            note: 'Or tap any terrain button at the top of the dock to morph directly',
           },
           {
             keys: ['W', 'A', 'S', 'D'],
@@ -1189,6 +1272,13 @@ export const I18N: Record<Locale, I18nDict> = {
           'Crawl Control: maintains steady ultra-low autonomous speed over dunes and rocks, exits Camp automatically, and illuminates the CRAWL telemetry badge.',
         tankTurnDesc:
           'Tank Turn: locks the inner rear wheel during low-speed steering to pivot tightly in narrow clearings, showing the TANK telemetry badge.',
+        dadaoFactoryTitle: 'JMC Dadao Explorer · Factory Powertrain & Chassis',
+        dadaoFactoryPowertrain:
+          'Powertrain: 2.5T diesel (157 kW / 510 N·m, stronger low-end shove and a deeper note) or 2.3T gasoline (190 kW / 450 N·m, brisker at speed), both paired with the ZF 8AT.',
+        dadaoFactoryDamper:
+          'K-Man 8-stage nitrogen dampers: Comfort / Overland / Extreme Lift presets for city roads, all-terrain travel, and maximum off-road ride height.',
+        dadaoFactoryKit:
+          'Factory kit: modular Dadao Mobox enclosed bed (swap back to the roll-bar open bed), tailgate drawers with 220V bed power, and the raised snorkel (900 mm wading depth).',
         manualCollisionTitle: 'Manual Driving & Obstacle Collision Physics',
         manualCollisionBody:
           'Select Drive → Manual and use WASD / Arrow keys to venture off-trail across dunes, forest ridges, and snowfields. Contact with rocks, trees, cacti, mesas, or brush triggers bounce response, burst VFX, collision audio, and a live impact meter.',
@@ -1198,7 +1288,7 @@ export const I18N: Record<Locale, I18nDict> = {
         campBroncoDesc:
           'Ford Bronco: Camp deploys the rooftop tent, awning, and stone campfire ring (Overland Camp Deployed).',
         campDadaoDesc:
-          'JMC Dadao Explorer: toggle Mobox and Tailgate balcony independently in Garage, or hit Camp for the bed-top tent, 220V external power floodlight, and campfire.',
+          'JMC Dadao Explorer: switch Mobox / Roll Bar and Tailgate drawers independently in the Vehicle tab, or hit Camp for the bed-top tent, 220V external power floodlight, and campfire.',
         campRoofNote:
           'Note: Bronco Camp automatically re-attaches the hardtop roof; enabling Dadao Crawl Control automatically stows Camp to resume driving.',
       },
@@ -1207,8 +1297,8 @@ export const I18N: Record<Locale, I18nDict> = {
           title: 'Alpine Snow Mobox Camp',
           tag: 'JMC Dadao',
           steps: [
-            'Switch to 大道 Dadao, select Snow biome, and set World time to Sunset or Night',
-            'Open Mobox & Tailgate in Garage and pick Glacier Silver or Canyon Copper paint',
+            'Switch to JMC Dadao, select the Snow terrain, and set Time to Sunset or Night',
+            'In the Vehicle tab fit the Dadao Mobox, open the Tailgate drawers, and pick Shining Silver or Quicksand Brown paint',
             'Tap Camp with Weather, Lights, and Sound on to view the 220V floodlight in snowfall',
           ],
         },
@@ -1216,7 +1306,7 @@ export const I18N: Record<Locale, I18nDict> = {
           title: 'Dadao Sand Run + Tank Turn',
           tag: 'ATS System',
           steps: [
-            'Stay on 大道 Dadao in Desert, switch Drive to Manual, and pick Chase camera',
+            'Stay on JMC Dadao in the Desert terrain, switch Drive to Manual, and pick Chase camera',
             'Select ATS Sand to blast across dunes, then toggle Tank Turn to pivot tightly at low speed',
             'Enable Crawl Control over boulders and watch the top-right collision & assist telemetry',
           ],
@@ -1225,7 +1315,7 @@ export const I18N: Record<Locale, I18nDict> = {
           title: 'Open-Air Bronco Baja Drift',
           tag: 'G.O.A.T. Drive',
           steps: [
-            'Pick Bronco in Desert, select Cyber Orange, and toggle Roof Off + Doors Off in Garage',
+            'Pick Bronco with the Desert terrain, select Cyber Orange, and toggle Roof Off + Doors Off in the Vehicle tab',
             'Switch Drive to Manual + G.O.A.T. Baja and turn on Sound for the V6 exhaust note',
             'Charge up side dunes with W, then hold Shift + A/D to drift and kick up desert plumes',
           ],
@@ -1234,8 +1324,8 @@ export const I18N: Record<Locale, I18nDict> = {
           title: 'Golden Sunset 21:9 Cinema Shot',
           tag: 'Photo Mode',
           steps: [
-            'Trigger a Desert / Forest / Snow transition and hit Photo (C) mid-morph',
-            'Set World time to Sunset (18:12), customize an 8-char Plate, and turn on Lights',
+            'Trigger a Desert / Forest / Snow terrain morph and hit Photo (C) mid-transition',
+            'Set Time to Sunset (18:12), customize an 8-char Plate in the Vehicle tab, and turn on Lights',
             'Press P to freeze motion, set FOV to 32°, pick 21:9 framing, and click Capture PNG',
           ],
         },

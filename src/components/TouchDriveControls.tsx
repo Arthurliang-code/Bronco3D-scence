@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useRef,
@@ -43,7 +44,7 @@ const PAD_BASE =
 
 const BUTTON_BASE = `${PAD_BASE} inline-flex flex-col items-center justify-center rounded-2xl border border-white/15 bg-[#1d2227] font-display font-bold tracking-[0.08em] text-[#ece8df] transition-colors cursor-pointer`;
 
-export function TouchDriveControls({
+export const TouchDriveControls = memo(function TouchDriveControls({
   locale,
   driveMode,
   dockCollapsed,
@@ -356,4 +357,4 @@ export function TouchDriveControls({
       </div>
     </div>
   );
-}
+});

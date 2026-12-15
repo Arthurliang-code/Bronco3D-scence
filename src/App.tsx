@@ -12,10 +12,13 @@ import {
 } from './utils/i18n';
 import {
   BRONCO_PAINTS,
+  DEFAULT_DADAO_PAINT_ID,
   TIME_PRESETS,
   type BiomeTarget,
   type CameraPresetId,
+  type DadaoDamperModeId,
   type DadaoModeId,
+  type DadaoPowertrainId,
   type PhotoAspect,
   type DriveMode,
   type GoatModeId,
@@ -52,6 +55,13 @@ const INITIAL_SNAPSHOT: SceneSnapshot = {
   tankTurn: false,
   biomeWeights: { desert: 1, forest: 0, snow: 0 },
   lastImpact: null,
+  dadaoPowertrain: 'diesel-25t',
+  dadaoDamper: 'overland',
+  dadaoMobox: false,
+  dadaoTailgateOpen: false,
+  dadaoSnorkel: true,
+  broncoPaintId: BRONCO_PAINTS[0].id,
+  dadaoPaintId: DEFAULT_DADAO_PAINT_ID,
 };
 
 export default function App() {
@@ -105,20 +115,12 @@ export default function App() {
     }
   }, []);
 
-  const handleTriggerTransfer = useCallback((target?: BiomeTarget) => {
-    engineRef.current?.triggerTransfer(target);
-  }, []);
-
   const handleSelectBiome = useCallback((target: BiomeTarget) => {
     engineRef.current?.setBiome(target);
   }, []);
 
   const handleSelectVehicle = useCallback((id: VehicleId) => {
     engineRef.current?.setVehicle(id);
-  }, []);
-
-  const handleScrubBiome = useCallback((value: number) => {
-    engineRef.current?.setBiomeProgress(value);
   }, []);
 
   const handleSelectPaint = useCallback((paintId: string) => {
@@ -154,8 +156,44 @@ export default function App() {
     engineRef.current?.setTankTurn(!snapshotRef.current.tankTurn);
   }, []);
 
+  const handleSelectDadaoPowertrain = useCallback((pt: DadaoPowertrainId) => {
+    engineRef.current?.setDadaoPowertrain(pt);
+  }, []);
+
+  const handleSelectDadaoDamper = useCallback((damper: DadaoDamperModeId) => {
+    engineRef.current?.setDadaoDamper(damper);
+  }, []);
+
+  const handleToggleDadaoMobox = useCallback(() => {
+    engineRef.current?.setDadaoMobox(!snapshotRef.current.dadaoMobox);
+  }, []);
+
+  const handleToggleDadaoTailgate = useCallback(() => {
+    engineRef.current?.setDadaoTailgateOpen(!snapshotRef.current.dadaoTailgateOpen);
+  }, []);
+
+  const handleToggleDadaoSnorkel = useCallback(() => {
+    engineRef.current?.setDadaoSnorkel(!(snapshotRef.current.dadaoSnorkel ?? true));
+  }, []);
+
   const handleToggleLocale = useCallback(() => {
     setLocale((prev) => (prev === 'zh' ? 'en' : 'zh'));
+  }, []);
+
+  const handleToggleCollapse = useCallback(() => {
+    setCollapsed((c) => !c);
+  }, []);
+
+  const handleTogglePhotoUiHidden = useCallback(() => {
+    setPhotoUiHidden((hidden) => !hidden);
+  }, []);
+
+  const handleOpenGuide = useCallback(() => {
+    setGuideOpen(true);
+  }, []);
+
+  const handleCloseGuide = useCallback(() => {
+    setGuideOpen(false);
   }, []);
 
   const handleToggleCruise = useCallback(() => {
@@ -342,12 +380,10 @@ export default function App() {
             collapsed={collapsed}
             photoUiHidden={photoUiHidden}
             inputControlMode={inputControlMode}
-            onToggleCollapse={() => setCollapsed((c) => !c)}
-            onTogglePhotoUiHidden={() => setPhotoUiHidden((h) => !h)}
-            onTriggerTransfer={handleTriggerTransfer}
+            onToggleCollapse={handleToggleCollapse}
+            onTogglePhotoUiHidden={handleTogglePhotoUiHidden}
             onSelectBiome={handleSelectBiome}
             onSelectVehicle={handleSelectVehicle}
-            onScrubBiome={handleScrubBiome}
             onSelectPaint={handleSelectPaint}
             onSelectCamera={handleSelectCamera}
             onSelectDriveMode={handleSelectDriveMode}
@@ -356,6 +392,11 @@ export default function App() {
             onSelectDadaoMode={handleSelectDadaoMode}
             onToggleCrawlControl={handleToggleCrawlControl}
             onToggleTankTurn={handleToggleTankTurn}
+            onSelectDadaoPowertrain={handleSelectDadaoPowertrain}
+            onSelectDadaoDamper={handleSelectDadaoDamper}
+            onToggleDadaoMobox={handleToggleDadaoMobox}
+            onToggleDadaoTailgate={handleToggleDadaoTailgate}
+            onToggleDadaoSnorkel={handleToggleDadaoSnorkel}
             onToggleCruise={handleToggleCruise}
             onToggleCamp={handleToggleCamp}
             onTriggerHorn={handleTriggerHorn}
@@ -370,7 +411,7 @@ export default function App() {
             onTogglePhotoFrozen={handleTogglePhotoFrozen}
             onChangeCameraFov={handleChangeCameraFov}
             onCaptureScreenshot={handleCaptureScreenshot}
-            onOpenGuide={() => setGuideOpen(true)}
+            onOpenGuide={handleOpenGuide}
           />
 
           {/* Unmounted outside Pad mode / Photo Mode / Guide so its unmount reset never leaves input held */}
@@ -391,7 +432,7 @@ export default function App() {
         open={guideOpen}
         locale={locale}
         onToggleLocale={handleToggleLocale}
-        onClose={() => setGuideOpen(false)}
+        onClose={handleCloseGuide}
       />
     </main>
   );
