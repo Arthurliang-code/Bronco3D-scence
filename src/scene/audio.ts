@@ -1,6 +1,8 @@
 import {
+  DADAO_POWERTRAIN_MAP,
   GOAT_MODE_MAP,
   type BiomeTarget,
+  type DadaoPowertrainId,
   type GoatModeId,
 } from '../types/scene';
 import type { PropColliderKind } from './biomeProps';
@@ -36,12 +38,18 @@ export class OverlandAudioEngine {
   private paused = false;
   private ambientInitialized = false;
   private vehicleProfile: VehicleRigId = 'bronco';
+  private dadaoPowertrain: DadaoPowertrainId = 'diesel-25t';
   private lastHornTime = 0;
   private lastSolidCollisionTime = 0;
   private lastBrushCollisionTime = 0;
 
   public setVehicleProfile(id: VehicleRigId): void {
     this.vehicleProfile = id;
+  }
+
+  /** Tunes the Dadao engine synth between 蓝焰 MAX 2.5T 柴油 and 2.3T 汽油 */
+  public setDadaoPowertrain(pt: DadaoPowertrainId): void {
+    this.dadaoPowertrain = pt;
   }
 
   public setEnabled(on: boolean): void {
@@ -277,7 +285,9 @@ export class OverlandAudioEngine {
       this.engineFilter &&
       this.engineGain
     ) {
-      const profilePitch = this.vehicleProfile === 'dadao' ? 0.91 : 1.0;
+      const isDadao = this.vehicleProfile === 'dadao';
+      const powertrain = DADAO_POWERTRAIN_MAP[this.dadaoPowertrain];
+      const profilePitch = isDadao ? 0.91 * powertrain.enginePitchScale : 1.0;
       const baseIdleHz = 42 * profilePitch * (goatMode === 'rock' ? 0.86 : 1.0);
       const revHz =
         baseIdleHz + (absSpeed * 3.8 + speedNorm * 24) * goat.enginePitchScale * profilePitch;
@@ -285,7 +295,7 @@ export class OverlandAudioEngine {
       this.engineSub.frequency.setTargetAtTime(revHz * 0.5, t, 0.12);
       this.engineHarm.frequency.setTargetAtTime(revHz * 1.5, t, 0.12);
 
-      const profileFilter = this.vehicleProfile === 'dadao' ? 0.92 : 1.0;
+      const profileFilter = isDadao ? 0.92 * powertrain.engineFilterScale : 1.0;
       const cutoff =
         (goat.engineFilterHz + speedNorm * (goatMode === 'baja' ? 240 : 120) + driftIntensity * 90) *
         profileFilter;

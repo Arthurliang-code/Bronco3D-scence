@@ -385,56 +385,159 @@ export const BRONCO_PAINTS: PaintFinish[] = [
   },
 ];
 
+/**
+ * Authentic public official 江铃大道 敢探者 exterior paints (JMC Dadao Explorer).
+ * Names fall back to `name` whenever `i18n.garage.paintNames` has no entry for the id.
+ */
 export const DADAO_PAINTS: PaintFinish[] = [
   {
-    id: 'alpine-white',
-    name: 'Alpine White',
-    hex: '#ECEEEB',
-    roofHex: '#23272C',
-    metalness: 0.26,
-    roughness: 0.22,
-  },
-  {
-    id: 'canyon-copper',
-    name: 'Canyon Copper',
-    hex: '#B85A2B',
-    roofHex: '#23262A',
-    metalness: 0.56,
-    roughness: 0.24,
-  },
-  {
-    id: 'obsidian-black',
-    name: 'Obsidian Black',
-    hex: '#1A1E24',
-    roofHex: '#14171B',
-    metalness: 0.52,
+    id: 'pearl-white',
+    name: '珠光白 Pearl White',
+    hex: '#F1F2EE',
+    roofHex: '#202429',
+    metalness: 0.24,
     roughness: 0.20,
   },
   {
-    id: 'glacier-silver',
-    name: 'Glacier Silver',
-    hex: '#AEB9C4',
+    id: 'silver-sand-black',
+    name: '银砂黑 Silver Sand Black',
+    hex: '#1B1F25',
+    roofHex: '#15181C',
+    metalness: 0.54,
+    roughness: 0.20,
+  },
+  {
+    id: 'quicksand-brown',
+    name: '流沙棕 Quicksand Brown',
+    hex: '#8B6D52',
+    roofHex: '#23262A',
+    metalness: 0.44,
+    roughness: 0.26,
+  },
+  {
+    id: 'yujing-gray',
+    name: '宇境灰 Yujing Gray',
+    hex: '#6A737C',
+    roofHex: '#22262B',
+    metalness: 0.48,
+    roughness: 0.24,
+  },
+  {
+    id: 'amber-yellow',
+    name: '琥珀黄 Amber Yellow',
+    hex: '#D99B1E',
+    roofHex: '#212529',
+    metalness: 0.34,
+    roughness: 0.24,
+  },
+  {
+    id: 'shining-silver',
+    name: '闪耀银 Shining Silver',
+    hex: '#B5BFC9',
     roofHex: '#22262B',
     metalness: 0.68,
-    roughness: 0.22,
+    roughness: 0.21,
   },
   {
-    id: 'desert-sand',
-    name: 'Desert Sand',
-    hex: '#C7B08A',
-    roofHex: '#26292D',
-    metalness: 0.28,
-    roughness: 0.30,
-  },
-  {
-    id: 'forest-moss',
-    name: 'Forest Moss',
-    hex: '#2F4A38',
-    roofHex: '#22262A',
-    metalness: 0.48,
+    id: 'mica-green',
+    name: '云母绿 Mica Green',
+    hex: '#3B5240',
+    roofHex: '#212529',
+    metalness: 0.46,
     roughness: 0.25,
   },
 ];
+
+export const DEFAULT_DADAO_PAINT_ID = 'yujing-gray';
+
+/**
+ * Authentic JMC Dadao 敢探者 factory powertrains (both paired with the ZF 8AT).
+ * - 蓝焰 MAX 2.5T 柴油: 157 kW / 510 N·m — stronger low-end shove, deeper diesel tone.
+ * - 2.3T 汽油: 190 kW / 450 N·m — brisker high-speed pull, lighter petrol tone.
+ */
+export type DadaoPowertrainId = 'diesel-25t' | 'gas-23t';
+
+export interface DadaoPowertrainConfig {
+  id: DadaoPowertrainId;
+  label: string;
+  zhLabel: string;
+  accelScale: number;
+  topSpeedScale: number;
+  enginePitchScale: number;
+  engineFilterScale: number;
+}
+
+export const DADAO_POWERTRAINS: DadaoPowertrainConfig[] = [
+  {
+    id: 'diesel-25t',
+    label: '2.5T Diesel',
+    zhLabel: '蓝焰 MAX 2.5T 柴油',
+    accelScale: 1.08,
+    topSpeedScale: 0.96,
+    enginePitchScale: 0.84,
+    engineFilterScale: 0.86,
+  },
+  {
+    id: 'gas-23t',
+    label: '2.3T Gasoline',
+    zhLabel: '2.3T 汽油',
+    accelScale: 1.0,
+    topSpeedScale: 1.07,
+    enginePitchScale: 1.1,
+    engineFilterScale: 1.14,
+  },
+];
+
+export const DADAO_POWERTRAIN_MAP: Record<DadaoPowertrainId, DadaoPowertrainConfig> = {
+  'diesel-25t': DADAO_POWERTRAINS[0],
+  'gas-23t': DADAO_POWERTRAINS[1],
+};
+
+/** Factory K-Man 8-stage nitrogen damper presets (JMC Dadao 敢探者). */
+export type DadaoDamperModeId = 'comfort' | 'overland' | 'extreme';
+
+export interface DadaoDamperConfig {
+  id: DadaoDamperModeId;
+  label: string;
+  zhLabel: string;
+  /** Ride-height offset in meters applied to the sprung body */
+  liftOffset: number;
+  travelScale: number;
+  freqScale: number;
+}
+
+export const DADAO_DAMPERS: DadaoDamperConfig[] = [
+  {
+    id: 'comfort',
+    label: 'Comfort',
+    zhLabel: '城市舒适',
+    liftOffset: 0.0,
+    travelScale: 0.88,
+    freqScale: 0.9,
+  },
+  {
+    id: 'overland',
+    label: 'Overland',
+    zhLabel: '全地形穿越',
+    liftOffset: 0.02,
+    travelScale: 1.05,
+    freqScale: 1.0,
+  },
+  {
+    id: 'extreme',
+    label: 'Extreme Lift',
+    zhLabel: '极限越野升高',
+    liftOffset: 0.055,
+    travelScale: 1.24,
+    freqScale: 1.12,
+  },
+];
+
+export const DADAO_DAMPER_MAP: Record<DadaoDamperModeId, DadaoDamperConfig> = {
+  comfort: DADAO_DAMPERS[0],
+  overland: DADAO_DAMPERS[1],
+  extreme: DADAO_DAMPERS[2],
+};
 
 export interface CameraPresetConfig {
   id: CameraPresetId;
@@ -466,8 +569,11 @@ export interface SceneSnapshot {
   audioEnabled: boolean;
   /** 24-hour clock in [0, 24), default 14.5 */
   timeOfDay: number;
+  /** Legacy Bronco open-air mirror: Bronco roof off, or Dadao 大道魔盒 mounted */
   roofOff: boolean;
+  /** Legacy Bronco open-air mirror: Bronco doors off, or Dadao tailgate balcony deployed */
   doorsOff: boolean;
+  /** Active vehicle's license plate (per-vehicle memory) */
   licensePlate: string;
   photoMode: boolean;
   photoFrozen: boolean;
@@ -481,4 +587,16 @@ export interface SceneSnapshot {
   tankTurn?: boolean;
   biomeWeights?: BiomeWeights;
   lastImpact?: { kind: string; intensity: number; timestamp: number } | null;
+  /** JMC Dadao 敢探者 factory powertrain (default 'diesel-25t') */
+  dadaoPowertrain?: DadaoPowertrainId;
+  /** JMC Dadao K-Man 8-stage nitrogen damper preset (default 'overland') */
+  dadaoDamper?: DadaoDamperModeId;
+  /** true = 大道魔盒模块化封闭货箱, false = 原厂龙门架开放货箱 */
+  dadaoMobox?: boolean;
+  /** true = 尾门平放 + 抽屉滑出 + 220V 电源点亮 */
+  dadaoTailgateOpen?: boolean;
+  /** 敢探者原厂标配高位涉水喉 (900mm 涉水深度) */
+  dadaoSnorkel?: boolean;
+  broncoPaintId?: string;
+  dadaoPaintId?: string;
 }

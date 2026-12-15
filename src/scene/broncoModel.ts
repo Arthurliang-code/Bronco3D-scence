@@ -7,6 +7,7 @@ import {
   mergeStaticMeshesInContainer,
   prepNonIndexed,
   type OverlandVehicleHandle,
+  type VehicleKinematicsState,
 } from './vehicleRig';
 
 export type BroncoModelHandle = OverlandVehicleHandle;
@@ -1775,6 +1776,7 @@ export function createBroncoModel(
   let currentPitch = 0;
   let currentHeave = 0;
   let currentDriftYaw = 0;
+  let wheelSpin = 0;
   let baseTailIntensity = 1.8;
   let brakeGlow = 0;
   let reverseGlow = 0;
@@ -1898,9 +1900,9 @@ export function createBroncoModel(
       suspTime += dt * (1.1 + absSpeed * 0.65) * goat.suspensionFreq;
 
       // Spin all 4 tires + rotors accurately by linear travel / wheelRadius
-      const dAngle = (speed * dt) / wheelRadius;
+      wheelSpin += (speed * dt) / wheelRadius;
       for (let i = 0; i < spinningWheels.length; i++) {
-        spinningWheels[i].rotation.x -= dAngle;
+        spinningWheels[i].rotation.x = -wheelSpin;
       }
 
       // Smooth front wheel steering & proportional cockpit steering wheel rotation
@@ -1968,6 +1970,39 @@ export function createBroncoModel(
 
       telemetryOut.pitchRad = currentPitch;
       telemetryOut.rollRad = currentRoll;
+    },
+    getKinematicsState: (out: VehicleKinematicsState) => {
+      out.suspTime = suspTime;
+      out.steer = currentSteer;
+      out.roll = currentRoll;
+      out.pitch = currentPitch;
+      out.heave = currentHeave;
+      out.driftYaw = currentDriftYaw;
+      out.wheelSpin = wheelSpin;
+      out.brakeGlow = brakeGlow;
+      out.reverseGlow = reverseGlow;
+      return out;
+    },
+    syncKinematicsState: (state: VehicleKinematicsState) => {
+      suspTime = state.suspTime;
+      currentSteer = state.steer;
+      currentRoll = state.roll;
+      currentPitch = state.pitch;
+      currentHeave = state.heave;
+      currentDriftYaw = state.driftYaw;
+      wheelSpin = state.wheelSpin;
+      brakeGlow = state.brakeGlow;
+      reverseGlow = state.reverseGlow;
+      for (let i = 0; i < spinningWheels.length; i++) {
+        spinningWheels[i].rotation.x = -wheelSpin;
+      }
+      frontLeftPivot.rotation.y = currentSteer;
+      frontRightPivot.rotation.y = currentSteer;
+      steeringWheelSpin.rotation.z = currentSteer * 3.8;
+      bodyGroup.position.y = currentHeave;
+      bodyGroup.rotation.z = currentRoll;
+      bodyGroup.rotation.x = currentPitch;
+      bodyGroup.rotation.y = currentDriftYaw;
     },
     getRearWheelWorldPositions: (leftOut: THREE.Vector3, rightOut: THREE.Vector3) => {
       rearLeftHub.getWorldPosition(leftOut);

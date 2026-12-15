@@ -17,6 +17,22 @@ export interface VehicleSpecMeta {
   openAirLabels: { primary: string; secondary: string };
 }
 
+/**
+ * Sprung-body & wheel kinematics snapshot used to hand off pose state across a
+ * vehicle swap so the new rig continues from the exact motion phase of the old one.
+ */
+export interface VehicleKinematicsState {
+  suspTime: number;
+  steer: number;
+  roll: number;
+  pitch: number;
+  heave: number;
+  driftYaw: number;
+  wheelSpin: number;
+  brakeGlow: number;
+  reverseGlow: number;
+}
+
 export interface OverlandVehicleHandle {
   readonly meta: VehicleSpecMeta;
   root: THREE.Group;
@@ -38,6 +54,8 @@ export interface OverlandVehicleHandle {
     isReversing: boolean,
     driftYawOffset: number,
   ) => void;
+  getKinematicsState: (out: VehicleKinematicsState) => VehicleKinematicsState;
+  syncKinematicsState: (state: VehicleKinematicsState) => void;
   getRearWheelWorldPositions: (leftOut: THREE.Vector3, rightOut: THREE.Vector3) => void;
   getSprungPitchRoll: () => { pitchRad: number; rollRad: number };
   dispose: () => void;

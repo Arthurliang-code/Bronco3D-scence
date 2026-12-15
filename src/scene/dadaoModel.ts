@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
+  DADAO_DAMPER_MAP,
   DADAO_MODE_MAP,
   GOAT_MODE_MAP,
+  type DadaoDamperModeId,
   type DadaoModeId,
   type GoatModeId,
   type PaintFinish,
@@ -13,6 +15,7 @@ import {
   mergeStaticMeshesInContainer,
   prepNonIndexed,
   type OverlandVehicleHandle,
+  type VehicleKinematicsState,
 } from './vehicleRig';
 
 export interface DadaoModelHandle extends OverlandVehicleHandle {
@@ -23,6 +26,8 @@ export interface DadaoModelHandle extends OverlandVehicleHandle {
     tankTurn: boolean,
     tankTurnSteer: number,
   ) => void;
+  /** Syncs K-Man nitrogen damper preset and factory 高位涉水喉 visibility */
+  setFactoryConfig: (cfg: { damper: DadaoDamperModeId; snorkel: boolean }) => void;
 }
 
 /**
@@ -138,7 +143,7 @@ const _yAxis = new THREE.Vector3(0, 1, 0);
  *   + 220V/400W bed power LED indicator
  *
  * All static same-material sub-meshes are merged via `mergeGeometries`, and wheels/shocks
- * use `InstancedMesh` so total draw calls remain strictly under 40 in every state.
+ * use `InstancedMesh` so total draw calls remain strictly under 42 in every state.
  */
 export function createDadaoModel(
   initialPaint: PaintFinish,
@@ -1040,8 +1045,21 @@ export function createDadaoModel(
 
   // =========================================================================
   // 6. SIGNATURE A-PILLAR FACTORY SNORKEL (涉水喉) — PASSENGER SIDE (+X)
+  //    Own group so the factory 900mm-wading snorkel can be toggled with zero shader recompile
   // =========================================================================
-  addBodyPart(trackGeo(new THREE.BoxGeometry(0.085, 0.14, 0.26)), darkArmorMat, 0.96, 1.22, -1.10, true);
+  const snorkelPivotX = 0.96;
+  const snorkelPivotY = 1.22;
+  const snorkelPivotZ = -1.10;
+  const snorkelGroup = new THREE.Group();
+  snorkelGroup.name = 'DadaoFactorySnorkel';
+  snorkelGroup.position.set(snorkelPivotX, snorkelPivotY, snorkelPivotZ);
+  bodyGroup.add(snorkelGroup);
+
+  const snorkelContent = new THREE.Group();
+  snorkelContent.position.set(-snorkelPivotX, -snorkelPivotY, -snorkelPivotZ);
+  snorkelGroup.add(snorkelContent);
+
+  addBodyPart(trackGeo(new THREE.BoxGeometry(0.085, 0.14, 0.26)), darkArmorMat, 0.96, 1.22, -1.10, true, true, snorkelContent);
   const snorkelCurve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(0.97, 1.23, -1.04),
     new THREE.Vector3(0.97, 1.30, -0.89),
@@ -1056,11 +1074,13 @@ export function createDadaoModel(
     0,
     0,
     true,
+    true,
+    snorkelContent,
   );
   // Forward-facing ram-air snorkel head + stainless mounting clamp
-  addBodyPart(trackGeo(new THREE.BoxGeometry(0.13, 0.135, 0.21)), darkArmorMat, 0.86, 2.02, -0.57, true);
-  addBodyPart(trackGeo(new THREE.BoxGeometry(0.11, 0.095, 0.02)), steelMat, 0.86, 2.02, -0.68, true);
-  addBodyPart(trackGeo(new THREE.BoxGeometry(0.06, 0.032, 0.09)), aluMat, 0.87, 1.73, -0.64, true);
+  addBodyPart(trackGeo(new THREE.BoxGeometry(0.13, 0.135, 0.21)), darkArmorMat, 0.86, 2.02, -0.57, true, true, snorkelContent);
+  addBodyPart(trackGeo(new THREE.BoxGeometry(0.11, 0.095, 0.02)), steelMat, 0.86, 2.02, -0.68, true, true, snorkelContent);
+  addBodyPart(trackGeo(new THREE.BoxGeometry(0.06, 0.032, 0.09)), aluMat, 0.87, 1.73, -0.64, true, true, snorkelContent);
 
   // =========================================================================
   // 7. BOLD BLACKENED JMC/DADAO GRILLE, C-SHAPED LED DRLs & OFF-ROAD WINCH BUMPER
@@ -1858,6 +1878,7 @@ export function createDadaoModel(
     contactShadowMesh,
     bodyGroup,
     steeringWheelMount,
+    snorkelGroup,
     sportRackGroup,
     moboxGroup,
     tailgateGroup,
@@ -1879,6 +1900,7 @@ export function createDadaoModel(
 
   mergeStaticMeshesInContainer(root, excludeObjects, excludeMaterials, trackGeo);
   mergeStaticMeshesInContainer(bodyGroup, excludeObjects, excludeMaterials, trackGeo);
+  mergeStaticMeshesInContainer(snorkelGroup, excludeObjects, excludeMaterials, trackGeo);
   mergeStaticMeshesInContainer(sportRackContent, excludeObjects, excludeMaterials, trackGeo);
   mergeStaticMeshesInContainer(moboxContent, excludeObjects, excludeMaterials, trackGeo);
   mergeStaticMeshesInContainer(tailgateGroup, excludeObjects, excludeMaterials, trackGeo);
@@ -1897,6 +1919,12 @@ export function createDadaoModel(
   let brakeGlow = 0;
   let reverseGlow = 0;
   const telemetryOut = { pitchRad: 0, rollRad: 0 };
+
+  // Authentic JMC Dadao factory configuration state (K-Man nitrogen dampers + 涉水喉)
+  let damperMode: DadaoDamperModeId = 'overland';
+  let rideLiftCurrent = DADAO_DAMPER_MAP[damperMode].liftOffset;
+  let targetSnorkelOn = true;
+  let snorkelAnim = 1; // 1 = factory snorkel mounted, 0 = removed
 
   // Authentic JMC Dadao ATS & Off-Road Assist state
   let activeAtsMode: DadaoModeId | null = null;
@@ -1962,6 +1990,10 @@ export function createDadaoModel(
       atsTankTurn = tankTurn;
       atsTankTurnSteer = tankTurnSteer;
     },
+    setFactoryConfig: (cfg: { damper: DadaoDamperModeId; snorkel: boolean }) => {
+      damperMode = cfg.damper;
+      targetSnorkelOn = cfg.snorkel;
+    },
     setPaint: (paint: PaintFinish) => {
       paintMat.color.set(paint.hex);
       paintMat.metalness = paint.metalness;
@@ -2011,6 +2043,12 @@ export function createDadaoModel(
       if (Math.abs(moboxAnim - prevMobox) > 0.0005 || Math.abs(tailgateAnim - prevTail) > 0.0005) {
         applyLights();
       }
+
+      // Factory 高位涉水喉 scale/visibility transition (shared materials → zero shader recompile)
+      snorkelAnim = THREE.MathUtils.damp(snorkelAnim, targetSnorkelOn ? 1 : 0, 7.5, dt);
+      const sSmooth = snorkelAnim * snorkelAnim * (3 - 2 * snorkelAnim);
+      snorkelGroup.scale.setScalar(Math.max(0.01, sSmooth));
+      snorkelGroup.visible = snorkelAnim > 0.015;
     },
     updateKinematics: (
       dt: number,
@@ -2028,8 +2066,11 @@ export function createDadaoModel(
       const modeCfg = activeAtsMode ? DADAO_MODE_MAP[activeAtsMode] : GOAT_MODE_MAP[goatMode];
       const wheelspinScale = activeAtsMode ? DADAO_MODE_MAP[activeAtsMode].wheelspinScale : 1.0;
       const absSpeed = Math.abs(speed);
-      const effectiveFreq = atsCrawlControl ? 0.56 : modeCfg.suspensionFreq;
-      const effectiveTravel = atsCrawlControl ? 1.85 : modeCfg.suspensionTravel;
+      const damper = DADAO_DAMPER_MAP[damperMode];
+      const effectiveFreq =
+        (atsCrawlControl ? 0.56 : modeCfg.suspensionFreq) * damper.freqScale;
+      const effectiveTravel =
+        (atsCrawlControl ? 1.85 : modeCfg.suspensionTravel) * damper.travelScale;
       const effectiveArticulation = atsCrawlControl ? 1.72 : modeCfg.articulationScale;
       suspTime += dt * (1.05 + absSpeed * 0.62) * effectiveFreq;
 
@@ -2084,12 +2125,15 @@ export function createDadaoModel(
       currentPitch = THREE.MathUtils.damp(currentPitch, targetPitch, 8.8, dt);
       currentDriftYaw = THREE.MathUtils.damp(currentDriftYaw, driftYawOffset, 7.5, dt);
 
-      bodyGroup.position.y = currentHeave;
+      // K-Man nitrogen damper preset smoothly lifts/lowers the sprung body & extends the coilovers
+      rideLiftCurrent = THREE.MathUtils.damp(rideLiftCurrent, damper.liftOffset, 5.5, dt);
+
+      bodyGroup.position.y = currentHeave + rideLiftCurrent;
       bodyGroup.rotation.z = currentRoll;
       bodyGroup.rotation.x = currentPitch;
       bodyGroup.rotation.y = currentDriftYaw;
 
-      updateSuspensionInstances(currentHeave, currentRoll, currentPitch);
+      updateSuspensionInstances(currentHeave + rideLiftCurrent, currentRoll, currentPitch);
 
       brakeGlow = THREE.MathUtils.damp(brakeGlow, isBraking ? 1.0 : 0.0, 14, dt);
       reverseGlow = THREE.MathUtils.damp(reverseGlow, isReversing ? 1.0 : 0.0, 12, dt);
@@ -2098,6 +2142,38 @@ export function createDadaoModel(
 
       telemetryOut.pitchRad = currentPitch;
       telemetryOut.rollRad = currentRoll;
+    },
+    getKinematicsState: (out: VehicleKinematicsState) => {
+      out.suspTime = suspTime;
+      out.steer = currentSteer;
+      out.roll = currentRoll;
+      out.pitch = currentPitch;
+      out.heave = currentHeave;
+      out.driftYaw = currentDriftYaw;
+      out.wheelSpin = wheelSpinAngles[0];
+      out.brakeGlow = brakeGlow;
+      out.reverseGlow = reverseGlow;
+      return out;
+    },
+    syncKinematicsState: (state: VehicleKinematicsState) => {
+      suspTime = state.suspTime;
+      currentSteer = state.steer;
+      currentRoll = state.roll;
+      currentPitch = state.pitch;
+      currentHeave = state.heave;
+      currentDriftYaw = state.driftYaw;
+      brakeGlow = state.brakeGlow;
+      reverseGlow = state.reverseGlow;
+      for (let i = 0; i < wheelSpinAngles.length; i++) {
+        wheelSpinAngles[i] = state.wheelSpin;
+      }
+      steeringWheelSpin.rotation.z = currentSteer * 3.8;
+      updateWheelInstances(currentSteer);
+      bodyGroup.position.y = currentHeave + rideLiftCurrent;
+      bodyGroup.rotation.z = currentRoll;
+      bodyGroup.rotation.x = currentPitch;
+      bodyGroup.rotation.y = currentDriftYaw;
+      updateSuspensionInstances(currentHeave + rideLiftCurrent, currentRoll, currentPitch);
     },
     getRearWheelWorldPositions: (leftOut: THREE.Vector3, rightOut: THREE.Vector3) => {
       rearLeftMarker.getWorldPosition(leftOut);

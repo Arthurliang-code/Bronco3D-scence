@@ -8,10 +8,14 @@ import {
   BRONCO_PAINTS,
   DADAO_MODE_MAP,
   DADAO_PAINTS,
+  DADAO_POWERTRAIN_MAP,
+  DEFAULT_DADAO_PAINT_ID,
   GOAT_MODE_MAP,
   type BiomeTarget,
   type CameraPresetId,
+  type DadaoDamperModeId,
   type DadaoModeId,
+  type DadaoPowertrainId,
   type PhotoAspect,
   type DriveMode,
   type GoatModeId,
@@ -41,7 +45,7 @@ import {
   type SkyDomeSystem,
 } from './terrain';
 import { createProceduralTextures, type ProceduralTexturePack } from './textures';
-import type { OverlandVehicleHandle, VehicleRigId } from './vehicleRig';
+import type { OverlandVehicleHandle, VehicleKinematicsState, VehicleRigId } from './vehicleRig';
 
 interface CameraPresetTransform {
   offset: THREE.Vector3;
@@ -134,6 +138,19 @@ const _timeFactors = {
 };
 
 const ALL_PAINTS: PaintFinish[] = [...BRONCO_PAINTS, ...DADAO_PAINTS];
+
+// Pre-allocated scratch objects for zero-GC vehicle swaps
+const _swapKinematics: VehicleKinematicsState = {
+  suspTime: 0,
+  steer: 0,
+  roll: 0,
+  pitch: 0,
+  heave: 0,
+  driftYaw: 0,
+  wheelSpin: 0,
+  brakeGlow: 0,
+  reverseGlow: 0,
+};
 
 function biomeTargetToVec(target: BiomeTarget, out: THREE.Vector3): THREE.Vector3 {
   if (target === 'forest') return out.set(0, 1, 0);
@@ -348,22 +365,43 @@ export class BroncoSceneEngine {
   private lightsOn = true;
   private weatherEnabled = true;
   private weatherMix = 1.0;
-  private paintId = BRONCO_PAINTS[0].id;
-  private currentPaint: PaintFinish = BRONCO_PAINTS[0];
   private cameraPreset: CameraPresetId = 'hero';
   private audioEnabled = false;
   private cameraTransitionActive = false;
   private userOrbitedPreset = false;
   private cockpitSnapPending = false;
 
+  // Per-vehicle paint finish memory (Bronco & Dadao keep strictly separate palettes)
+  private broncoPaint: PaintFinish = BRONCO_PAINTS[0];
+  private dadaoPaint: PaintFinish =
+    DADAO_PAINTS.find((p) => p.id === DEFAULT_DADAO_PAINT_ID) ?? DADAO_PAINTS[0];
+
   // Quick Wins state: 24h Day/Night, Open-Air, Custom License Plate & Photo Mode
   private timeOfDay = 14.5;
   private roofOff = false;
   private doorsOff = false;
-  private licensePlate = 'BRN 066';
+  private broncoLicensePlate = 'BRN 066';
+  private dadaoLicensePlate = 'JMC DAO';
+  private appliedPlateText = 'BRN 066';
   private photoMode = false;
   private photoFrozen = false;
   private cameraFov = 44;
+
+  // Authentic JMC Dadao 敢探者 factory configuration (decoupled from Bronco open-air state)
+  private dadaoPowertrain: DadaoPowertrainId = 'diesel-25t';
+  private dadaoDamper: DadaoDamperModeId = 'overland';
+  private dadaoMobox = false;
+  private dadaoTailgateOpen = false;
+  private dadaoSnorkel = true;
+
+  // Zero-jolt vehicle swap smoothing state
+  private vehicleSwapHeightBlend = 0;
+  private lastSteerAngle = 0;
+  private lastAccelPitchOffset = 0;
+  private lastIsBraking = false;
+  private lastIsReversing = false;
+  private lastDriftYawOffset = 0;
+  private dashBlockTimer = 0;
 
   // Bound event listeners for clean teardown
   private handleResizeBound: () => void;
@@ -440,8 +478,8 @@ export class BroncoSceneEngine {
     this.sunLight = new THREE.DirectionalLight(_desertSunColor, 2.25);
     this.sunLight.position.set(22, 24, -18);
     this.sunLight.castShadow = !this.isSoftwareGl;
-    this.sunLight.shadow.mapSize.set(1536, 1536);
-    const d = 14;
+    this.sunLight.shadow.mapSize.set(1024, 1024);
+    const d = 13.5;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
@@ -465,14 +503,18 @@ export class BroncoSceneEngine {
     this.terrain = createMorphTerrain(this.textures);
     this.scene.add(this.terrain.mesh);
 
-    this.broncoRig = createBroncoModel(this.textures, this.currentPaint, this.isSoftwareGl);
+    this.broncoRig = createBroncoModel(this.textures, this.broncoPaint, this.isSoftwareGl);
     this.broncoRig.setLights(this.lightsOn, 0);
     this.scene.add(this.broncoRig.root);
 
     // Pre-build JMC Dadao rig alongside Bronco for < 1 ms zero-stall vehicle switching.
     // warmupAndStart() temporarily enables all sub-meshes for full GPU pre-compilation.
-    this.dadaoRig = createDadaoModel(this.currentPaint, this.textures);
+    this.dadaoRig = createDadaoModel(this.dadaoPaint, this.textures);
     this.dadaoRig.setLights(this.lightsOn, 0);
+    this.dadaoRig.setFactoryConfig({
+      damper: this.dadaoDamper,
+      snorkel: this.dadaoSnorkel,
+    });
     this.dadaoRig.root.visible = false;
     this.scene.add(this.dadaoRig.root);
 
@@ -524,7 +566,8 @@ export class BroncoSceneEngine {
     if (!this.isSoftwareGl) {
       const composerTarget = new THREE.WebGLRenderTarget(width, height, {
         type: THREE.HalfFloatType,
-        samples: 4,
+        // HalfFloat MSAA resolve bandwidth is the dominant cost on Retina / touch GPUs
+        samples: initialDpr > 1.5 || this.isTouchDevice ? 2 : 4,
       });
       this.composer = new EffectComposer(this.renderer, composerTarget);
       this.composer.setPixelRatio(initialDpr);
@@ -659,6 +702,14 @@ export class BroncoSceneEngine {
       if (!this.disposed) {
         // Trigger shadow-depth program compilation + VBO/texture uploads without touching the visible canvas
         this.renderer.render(this.scene, this.camera);
+
+        // Pre-compile & pre-upload the bloom/output fullscreen passes off-screen (renderToScreen = false)
+        // so the first real frame never pays for HalfFloat MSAA resolve + pass shader compilation
+        if (this.composer) {
+          this.composer.renderToScreen = false;
+          this.composer.render();
+          this.composer.renderToScreen = true;
+        }
       }
     } catch {
       // Fall back cleanly if parallel shader compile rejects on an unusual context
@@ -744,13 +795,20 @@ export class BroncoSceneEngine {
         // Dadao Camp Mode deploys Mobox hard-shell + fold-down tailgate balcony & kitchen drawers
         this.activeRig.setOpenAir(true, true);
       } else {
-        this.activeRig.setOpenAir(this.roofOff, this.doorsOff);
+        this.activeRig.setOpenAir(this.dadaoMobox, this.dadaoTailgateOpen);
       }
     } else {
       // Bronco rooftop tent requires hardtop mounted
       const effectiveRoofOff = this.campMode ? false : this.roofOff;
       this.activeRig.setOpenAir(effectiveRoofOff, this.doorsOff);
     }
+  }
+
+  private applyActiveLicensePlate(): void {
+    const plate = this.activeVehicle === 'dadao' ? this.dadaoLicensePlate : this.broncoLicensePlate;
+    if (plate === this.appliedPlateText) return;
+    this.appliedPlateText = plate;
+    this.textures.updateLicensePlate(plate);
   }
 
   private getNonSnowForestMix(): number {
@@ -760,7 +818,7 @@ export class BroncoSceneEngine {
 
   /**
    * Seamless < 1 ms vehicle rig swap between Ford Bronco and JMC Dadao while preserving
-   * world position, yaw, velocity, lights, paint finish, and Camp Mode state.
+   * world position, yaw, velocity, lights, per-vehicle paint/license plate, and Camp Mode state.
    */
   public setVehicle(id: VehicleRigId): void {
     if (this.activeVehicle === id) return;
@@ -768,7 +826,11 @@ export class BroncoSceneEngine {
     const prevRig = this.activeRig;
     const nextRig = id === 'dadao' ? this.dadaoRig : this.broncoRig;
 
+    // Hand off sprung-body & wheel motion phase so the new rig continues the exact pose
+    nextRig.syncKinematicsState(prevRig.getKinematicsState(_swapKinematics));
+
     // Preserve exact world transform
+    const prevY = prevRig.root.position.y;
     nextRig.root.position.copy(prevRig.root.position);
     nextRig.root.rotation.y = this.broncoYaw;
 
@@ -785,18 +847,35 @@ export class BroncoSceneEngine {
     this.camp.setVehicleMeta(nextRig.meta);
     nextRig.bodyGroup.add(this.camp.vehicleGroup);
 
-    // Sync paint, lighting, open-air, and audio profile onto newly active rig
-    nextRig.setPaint(this.currentPaint);
+    // Sync per-vehicle paint, license plate, lighting, open-air, and audio profile onto newly active rig
+    nextRig.setPaint(id === 'dadao' ? this.dadaoPaint : this.broncoPaint);
+    this.applyActiveLicensePlate();
     const { nightFactor } = this.computeTimeFactors();
     nextRig.setLights(this.lightsOn, this.getNonSnowForestMix(), nightFactor, this.weatherMix);
     this.applyActiveOpenAir();
     this.audio.setVehicleProfile(id);
 
-    // Immediately settle sprung kinematics so there is zero 1-frame pose jump
-    this.positionBronco(0.001, 0, 0, 0, false, false, 0);
+    // Settle the new rig on its own wheelbase footprint, then absorb any ground-height delta
+    // into a short damped blend so neither the truck nor the camera ever jumps vertically
+    this.vehicleSwapHeightBlend = 0;
+    this.positionBronco(
+      0.001,
+      0,
+      this.lastSteerAngle,
+      this.lastAccelPitchOffset,
+      this.lastIsBraking,
+      this.lastIsReversing,
+      this.lastDriftYawOffset,
+    );
+    const heightDelta = prevY - this.activeRig.root.position.y;
+    this.vehicleSwapHeightBlend = heightDelta;
+    this.activeRig.root.position.y += heightDelta;
+
     if (this.cameraPreset === 'cockpit') {
       this.cockpitSnapPending = true;
     }
+    // Defer the 2D dash canvas redraw off the swap frame
+    this.dashBlockTimer = 0.1;
     this.dashDirty = true;
     this.emitSnapshot();
   }
@@ -844,6 +923,8 @@ export class BroncoSceneEngine {
     this.waveProgress = 0;
     this.waveDirection = nextTarget === 'desert' ? -1 : 1;
     this.isTransferring = true;
+    // Defer the 2D dash canvas redraw off the transfer-start frame
+    this.dashBlockTimer = 0.1;
     this.audio.triggerTransferSweep(nextTarget);
     this.emitSnapshot();
   }
@@ -863,13 +944,19 @@ export class BroncoSceneEngine {
     this.emitSnapshot();
   }
 
+  /** Applies a paint finish from the ACTIVE vehicle's authentic palette (per-vehicle memory) */
   public setPaint(paintId: string): void {
-    const found = ALL_PAINTS.find((p) => p.id === paintId);
+    const isDadao = this.activeVehicle === 'dadao';
+    const palette = isDadao ? DADAO_PAINTS : BRONCO_PAINTS;
+    const found = palette.find((p) => p.id === paintId) ?? ALL_PAINTS.find((p) => p.id === paintId);
     if (!found) return;
-    this.paintId = found.id;
-    this.currentPaint = found;
-    this.broncoRig.setPaint(found);
-    this.dadaoRig.setPaint(found);
+    if (isDadao) {
+      this.dadaoPaint = found;
+      this.dadaoRig.setPaint(found);
+    } else {
+      this.broncoPaint = found;
+      this.broncoRig.setPaint(found);
+    }
     this.emitSnapshot();
   }
 
@@ -1019,8 +1106,13 @@ export class BroncoSceneEngine {
   }
 
   public setRoofOff(off: boolean): void {
+    if (this.activeVehicle === 'dadao') {
+      // Legacy UI routes the Bronco "roof" toggle to 大道魔盒 until Stage 2 UI lands
+      this.setDadaoMobox(off);
+      return;
+    }
     this.roofOff = off;
-    if (off && this.campMode && this.activeVehicle === 'bronco') {
+    if (off && this.campMode) {
       // Pack up Bronco rooftop camp rig cleanly before removing hardtop
       this.campMode = false;
     }
@@ -1029,8 +1121,54 @@ export class BroncoSceneEngine {
   }
 
   public setDoorsOff(off: boolean): void {
+    if (this.activeVehicle === 'dadao') {
+      // Legacy UI routes the Bronco "doors" toggle to the Dadao tailgate balcony
+      this.setDadaoTailgateOpen(off);
+      return;
+    }
     this.doorsOff = off;
     this.applyActiveOpenAir();
+    this.emitSnapshot();
+  }
+
+  /** Selects the JMC Dadao 敢探者 factory powertrain (蓝焰 MAX 2.5T 柴油 / 2.3T 汽油) */
+  public setDadaoPowertrain(pt: DadaoPowertrainId): void {
+    if (this.dadaoPowertrain === pt) return;
+    this.dadaoPowertrain = pt;
+    this.audio.setDadaoPowertrain(pt);
+    this.dashDirty = true;
+    this.emitSnapshot();
+  }
+
+  /** Selects the JMC Dadao K-Man 8-stage nitrogen damper preset (ride height + travel) */
+  public setDadaoDamper(damper: DadaoDamperModeId): void {
+    if (this.dadaoDamper === damper) return;
+    this.dadaoDamper = damper;
+    this.dadaoRig.setFactoryConfig({ damper: this.dadaoDamper, snorkel: this.dadaoSnorkel });
+    this.emitSnapshot();
+  }
+
+  /** Toggles 大道魔盒 modular enclosed bed (false = 原厂龙门架 open bed) */
+  public setDadaoMobox(on: boolean): void {
+    if (this.dadaoMobox === on) return;
+    this.dadaoMobox = on;
+    this.applyActiveOpenAir();
+    this.emitSnapshot();
+  }
+
+  /** Toggles the fold-down tailgate balcony + pull-out drawers + 220V bed power */
+  public setDadaoTailgateOpen(open: boolean): void {
+    if (this.dadaoTailgateOpen === open) return;
+    this.dadaoTailgateOpen = open;
+    this.applyActiveOpenAir();
+    this.emitSnapshot();
+  }
+
+  /** Toggles the factory 高位涉水喉 (900mm wading depth) for comparison */
+  public setDadaoSnorkel(on: boolean): void {
+    if (this.dadaoSnorkel === on) return;
+    this.dadaoSnorkel = on;
+    this.dadaoRig.setFactoryConfig({ damper: this.dadaoDamper, snorkel: this.dadaoSnorkel });
     this.emitSnapshot();
   }
 
@@ -1076,10 +1214,15 @@ export class BroncoSceneEngine {
     };
   }
 
+  /** Sets the ACTIVE vehicle's license plate (Bronco & Dadao keep separate plates) */
   public setLicensePlate(text: string): void {
     const sanitized = text.toUpperCase().slice(0, 8);
-    this.licensePlate = sanitized;
-    this.textures.updateLicensePlate(sanitized);
+    if (this.activeVehicle === 'dadao') {
+      this.dadaoLicensePlate = sanitized;
+    } else {
+      this.broncoLicensePlate = sanitized;
+    }
+    this.applyActiveLicensePlate();
     this.emitSnapshot();
   }
 
@@ -1175,6 +1318,7 @@ export class BroncoSceneEngine {
     this.lastEmittedSpeed = this.speedKmh;
     this.lastEmittedPitch = this.pitchDeg;
     this.lastEmittedRoll = this.rollDeg;
+    const isDadao = this.activeVehicle === 'dadao';
     this.onSnapshot({
       biomeProgress: this.biomeProgress,
       isTransferring: this.isTransferring,
@@ -1185,13 +1329,14 @@ export class BroncoSceneEngine {
       campMode: this.campMode,
       lightsOn: this.lightsOn,
       weatherEnabled: this.weatherEnabled,
-      paintId: this.paintId,
+      paintId: isDadao ? this.dadaoPaint.id : this.broncoPaint.id,
       cameraPreset: this.cameraPreset,
       audioEnabled: this.audioEnabled,
       timeOfDay: this.timeOfDay,
-      roofOff: this.roofOff,
-      doorsOff: this.doorsOff,
-      licensePlate: this.licensePlate,
+      // Legacy open-air mirror so pre-Stage-2 UI keeps showing the active vehicle's state
+      roofOff: isDadao ? this.dadaoMobox : this.roofOff,
+      doorsOff: isDadao ? this.dadaoTailgateOpen : this.doorsOff,
+      licensePlate: isDadao ? this.dadaoLicensePlate : this.broncoLicensePlate,
       photoMode: this.photoMode,
       photoFrozen: this.photoFrozen,
       cameraFov: this.cameraFov,
@@ -1208,6 +1353,13 @@ export class BroncoSceneEngine {
         snow: this.currentBiomeVec.z,
       },
       lastImpact: this.lastImpact,
+      dadaoPowertrain: this.dadaoPowertrain,
+      dadaoDamper: this.dadaoDamper,
+      dadaoMobox: this.dadaoMobox,
+      dadaoTailgateOpen: this.dadaoTailgateOpen,
+      dadaoSnorkel: this.dadaoSnorkel,
+      broncoPaintId: this.broncoPaint.id,
+      dadaoPaintId: this.dadaoPaint.id,
     });
   }
 
@@ -1286,8 +1438,15 @@ export class BroncoSceneEngine {
     const avgWheels = (hFL + hFR + hRL + hRR) * 0.25;
     const hGround = avgWheels * 0.65 + hCenter * 0.35;
 
-    this.activeRig.root.position.set(broncoX, hGround, 0);
+    // vehicleSwapHeightBlend absorbs the wheelbase ground-height delta right after a vehicle swap
+    this.activeRig.root.position.set(broncoX, hGround + this.vehicleSwapHeightBlend, 0);
     this.activeRig.root.rotation.y = this.broncoYaw;
+
+    this.lastSteerAngle = steerAngle;
+    this.lastAccelPitchOffset = accelPitchOffset;
+    this.lastIsBraking = isBraking;
+    this.lastIsReversing = isReversing;
+    this.lastDriftYawOffset = driftYawOffset;
 
     const hFront = (hFL + hFR) * 0.5;
     const hRear = (hRL + hRR) * 0.5;
@@ -1835,8 +1994,8 @@ export class BroncoSceneEngine {
         this.emitSnapshot();
       } else {
         this.snapshotThrottleTimer += simDt;
-        // Throttle React snapshot updates cleanly (~8 Hz) during radial biome waves
-        if (this.snapshotThrottleTimer >= 0.125) {
+        // Throttle React snapshot updates cleanly (~5 Hz) during radial biome waves
+        if (this.snapshotThrottleTimer >= 0.2) {
           this.emitSnapshot();
         }
       }
@@ -1859,17 +2018,18 @@ export class BroncoSceneEngine {
     const isDadao = this.activeVehicle === 'dadao';
     const goat = GOAT_MODE_MAP[this.goatMode];
     const dadaoCfg = DADAO_MODE_MAP[this.dadaoMode];
+    const powertrain = DADAO_POWERTRAIN_MAP[this.dadaoPowertrain];
     const crawlActive = isDadao && this.crawlControl;
     const tankTurnEnabled = isDadao && this.tankTurn;
     const activeCruiseSpeed = isDadao
       ? crawlActive
         ? 2.1
-        : dadaoCfg.cruiseSpeed
+        : dadaoCfg.cruiseSpeed * powertrain.topSpeedScale
       : goat.cruiseSpeed;
     const activeMaxManualSpeed = isDadao
       ? crawlActive
         ? 3.8
-        : dadaoCfg.maxManualSpeed
+        : dadaoCfg.maxManualSpeed * powertrain.topSpeedScale
       : goat.maxManualSpeed;
     const activeMaxReverse = isDadao
       ? dadaoCfg.maxReverseSpeed
@@ -1878,7 +2038,7 @@ export class BroncoSceneEngine {
         : this.goatMode === 'baja'
           ? -6.5
           : -5.0;
-    const activeAccelRate = isDadao ? dadaoCfg.accelRate : goat.accelRate;
+    const activeAccelRate = isDadao ? dadaoCfg.accelRate * powertrain.accelScale : goat.accelRate;
     const activeRollingDrag = isDadao
       ? dadaoCfg.rollingDrag
       : this.goatMode === 'mud'
@@ -2133,6 +2293,8 @@ export class BroncoSceneEngine {
 
     // 3. Position active vehicle with 4-wheel rotated footprint terrain grounding
     _prevBroncoPos.copy(this.activeRig.root.position);
+    // Settle any post-swap wheelbase height delta within ~0.18 s (zero vertical jolt)
+    this.vehicleSwapHeightBlend = THREE.MathUtils.damp(this.vehicleSwapHeightBlend, 0, 22, simDt);
     this.positionBronco(
       simDt,
       waveBump,
@@ -2170,8 +2332,11 @@ export class BroncoSceneEngine {
     );
 
     // 6. Smartly throttled live 12" Cabin Infotainment Screen redraws by camera visibility & value delta
-    if (this.cameraPreset !== 'aerial' && this.cameraPreset !== 'wheel') {
-      const dashInterval = this.cameraPreset === 'cockpit' ? 1 / 15 : 0.25;
+    //    (cockpit 10 Hz, external hero/chase/profile 2 Hz, aerial/wheel skipped, never on a swap/transfer frame)
+    if (this.dashBlockTimer > 0) {
+      this.dashBlockTimer -= dt;
+    } else if (this.cameraPreset !== 'aerial' && this.cameraPreset !== 'wheel') {
+      const dashInterval = this.cameraPreset === 'cockpit' ? 0.1 : 0.5;
       this.dashUpdateTimer += dt;
       if (this.dashDirty || this.dashUpdateTimer >= dashInterval) {
         this.dashUpdateTimer = 0;
