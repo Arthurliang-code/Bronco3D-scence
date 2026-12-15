@@ -12,6 +12,23 @@ import {
 
 export type BroncoModelHandle = OverlandVehicleHandle;
 
+// Zero-allocation scratch math for per-frame InstancedMesh matrix composition
+const _wheelPos = new THREE.Vector3();
+const _wheelScale = new THREE.Vector3(1, 1, 1);
+const _wheelQuat = new THREE.Quaternion();
+const _steerQuat = new THREE.Quaternion();
+const _spinQuat = new THREE.Quaternion();
+const _flipQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
+const _wheelMat4 = new THREE.Matrix4();
+const _calOffset = new THREE.Vector3();
+const _calMat4 = new THREE.Matrix4();
+const _shockPos = new THREE.Vector3();
+const _shockScale = new THREE.Vector3(1, 1, 1);
+const _shockMat4 = new THREE.Matrix4();
+const _identityQuat = new THREE.Quaternion();
+const _xAxis = new THREE.Vector3(1, 0, 0);
+const _yAxis = new THREE.Vector3(0, 1, 0);
+
 /**
  * Builds an automotive-grade procedural 2-Door Ford Bronco Sasquatch Overland 4x4.
  * Features real arched wheel-well cutouts, helical coilover shocks & control arms,
@@ -294,7 +311,7 @@ export function createBroncoModel(
 
   const plateMat = trackMat(
     new THREE.MeshStandardMaterial({
-      map: textures.licensePlate,
+      map: textures.broncoLicensePlate,
       roughness: 0.42,
       metalness: 0.22,
     }),
@@ -438,19 +455,41 @@ export function createBroncoModel(
     [-0.72, rearAxleZ],
     [0.72, rearAxleZ],
   ];
-  const coilSprings: THREE.Mesh[] = [];
-  const shockStruts: THREE.Mesh[] = [];
-  for (const [sx, sz] of shockCoords) {
-    const strut = new THREE.Mesh(shockBodyGeo, bilsteinBlueMat);
-    strut.position.set(sx, 0.72, sz);
-    bodyGroup.add(strut);
-    shockStruts.push(strut);
 
-    const spring = new THREE.Mesh(coilSpringGeo, caliperRedMat);
-    spring.position.set(sx, 0.52, sz);
-    bodyGroup.add(spring);
-    coilSprings.push(spring);
-  }
+  // All 4 corners share 2 InstancedMesh draw calls (coil spring + damper barrel)
+  const coilSpringsInstanced = new THREE.InstancedMesh(coilSpringGeo, caliperRedMat, 4);
+  coilSpringsInstanced.frustumCulled = false;
+  bodyGroup.add(coilSpringsInstanced);
+
+  const shockStrutsInstanced = new THREE.InstancedMesh(shockBodyGeo, bilsteinBlueMat, 4);
+  shockStrutsInstanced.frustumCulled = false;
+  bodyGroup.add(shockStrutsInstanced);
+
+  const updateSuspensionInstances = (heave: number, roll: number, pitch: number) => {
+    for (let i = 0; i < 4; i++) {
+      const [sx, sz] = shockCoords[i];
+      const isLeft = i % 2 === 0;
+      const isFront = i < 2;
+      const cornerDelta =
+        heave +
+        (isLeft ? -roll * 0.72 : roll * 0.72) +
+        (isFront ? pitch * 1.15 : -pitch * 1.15);
+      const compScale = THREE.MathUtils.clamp(1.0 + cornerDelta * 2.4, 0.65, 1.38);
+
+      _shockPos.set(sx, 0.52 - cornerDelta * 0.45, sz);
+      _shockScale.set(1, compScale, 1);
+      _shockMat4.compose(_shockPos, _identityQuat, _shockScale);
+      coilSpringsInstanced.setMatrixAt(i, _shockMat4);
+
+      _shockPos.set(sx, 0.72 - cornerDelta * 0.25, sz);
+      _shockScale.set(1, 1, 1);
+      _shockMat4.compose(_shockPos, _identityQuat, _shockScale);
+      shockStrutsInstanced.setMatrixAt(i, _shockMat4);
+    }
+    coilSpringsInstanced.instanceMatrix.needsUpdate = true;
+    shockStrutsInstanced.instanceMatrix.needsUpdate = true;
+  };
+  updateSuspensionInstances(0, 0, 0);
 
   // =========================================================================
   // 4. SCULPTED LOWER BODY TUB WITH REAL ARCHED WHEEL-WELL & OPEN-DOOR CUTOUTS
@@ -1578,8 +1617,11 @@ export function createBroncoModel(
   for (const p of tireCompleteParts) p.dispose();
 
   // Textured sidewall discs (carry the radial 35x12.50R17 sidewall armor bump map!)
+  // All wheel part geometries are authored in RIGHT-side wheel space (outer face toward +X) with
+  // their offsets baked in, so left-side instances only need a PI flip about Y.
   const sidewallRingGeo = trackGeo(new THREE.RingGeometry(0.29, 0.465, 32));
   sidewallRingGeo.rotateY(Math.PI / 2);
+  sidewallRingGeo.translate(tireHalfW - 0.004, 0, 0);
 
   // Watertight deep-dish hollow forged rim barrel + 6 split-V spokes + beadlock ring + 16 3D beadlock bolts + 6 lug nuts
   const rimBarrelProfile = [
@@ -1595,6 +1637,7 @@ export function createBroncoModel(
 
   const beadlockRingGeo = trackGeo(new THREE.TorusGeometry(0.285, 0.022, 10, 28));
   beadlockRingGeo.rotateY(Math.PI / 2);
+  beadlockRingGeo.translate(0.138, 0, 0);
 
   // Merge 16 3D hex beadlock bolts + 6 lug nuts into one fast mesh per wheel
   const boltParts: THREE.BufferGeometry[] = [];
@@ -1631,56 +1674,35 @@ export function createBroncoModel(
 
   const hubCapGeo = trackGeo(new THREE.CylinderGeometry(0.052, 0.058, 0.09, 16));
   hubCapGeo.rotateZ(Math.PI / 2);
+  hubCapGeo.translate(0.092, 0, 0);
 
   const rotorGeo = trackGeo(new THREE.CylinderGeometry(0.21, 0.21, 0.024, 24));
   rotorGeo.rotateZ(Math.PI / 2);
+  rotorGeo.translate(-0.07, 0, 0);
 
   const caliperGeo = trackGeo(new THREE.BoxGeometry(0.075, 0.15, 0.095));
 
-  function buildSpinningWheel(isLeft: boolean): THREE.Group {
+  // Static right-side wheel assembly (used only by the tailgate-mounted spare, which stays a
+  // plain mesh so its parts still fold into the bodyGroup same-material merge buckets)
+  function buildStaticWheel(): THREE.Group {
     const wheelGroup = new THREE.Group();
-    const outSign = isLeft ? -1 : 1;
 
     const tireMesh = new THREE.Mesh(tireCompleteGeo, tireTreadMat);
     tireMesh.castShadow = true;
     tireMesh.receiveShadow = true;
     wheelGroup.add(tireMesh);
 
-    // Outer textured sidewall with radial 35x12.50R17 bump detail
-    const outerSidewall = new THREE.Mesh(sidewallRingGeo, tireSidewallMat);
-    outerSidewall.position.x = outSign * (tireHalfW - 0.004);
-    if (isLeft) outerSidewall.rotation.y = Math.PI;
-    wheelGroup.add(outerSidewall);
-
-    // Inner rotor disc spins with wheel
-    const rotor = new THREE.Mesh(rotorGeo, brakeRotorMat);
-    rotor.position.x = -outSign * 0.07;
-    wheelGroup.add(rotor);
-
-    // Outer face details (mirrored cleanly for left vs right side)
-    const faceGroup = new THREE.Group();
-    if (isLeft) faceGroup.rotation.y = Math.PI;
-
-    const beadlock = new THREE.Mesh(beadlockRingGeo, beadlockRingMat);
-    beadlock.position.x = 0.138;
-    faceGroup.add(beadlock);
-
-    const spokes = new THREE.Mesh(spokesGeo, rimMat);
-    faceGroup.add(spokes);
-
-    const bolts = new THREE.Mesh(wheelBoltsGeo, chromeMat);
-    faceGroup.add(bolts);
-
-    const hub = new THREE.Mesh(hubCapGeo, brushedAluMat);
-    hub.position.x = 0.092;
-    faceGroup.add(hub);
-
-    wheelGroup.add(faceGroup);
+    wheelGroup.add(new THREE.Mesh(sidewallRingGeo, tireSidewallMat));
+    wheelGroup.add(new THREE.Mesh(rotorGeo, brakeRotorMat));
+    wheelGroup.add(new THREE.Mesh(beadlockRingGeo, beadlockRingMat));
+    wheelGroup.add(new THREE.Mesh(spokesGeo, rimMat));
+    wheelGroup.add(new THREE.Mesh(wheelBoltsGeo, chromeMat));
+    wheelGroup.add(new THREE.Mesh(hubCapGeo, brushedAluMat));
     return wheelGroup;
   }
 
   // Full-size Rear Tailgate Mounted Spare Tire & Backup Camera Hub!
-  const spareWheel = buildSpinningWheel(false);
+  const spareWheel = buildStaticWheel();
   spareWheel.rotation.y = -Math.PI / 2;
   spareWheel.position.set(0.14, 1.24, 2.22);
   spareWheel.scale.setScalar(0.95);
@@ -1694,46 +1716,97 @@ export function createBroncoModel(
   camStalk.position.set(0.14, 1.24, 2.38);
   bodyGroup.add(camStalk);
 
-  // 4 Road Wheel Hubs (front wheels mounted on steering knuckles with stationary red brake calipers!)
-  const frontLeftPivot = new THREE.Group();
-  frontLeftPivot.position.set(-wheelTrackHalf, wheelRadius, frontAxleZ);
-  const wheelFL = buildSpinningWheel(true);
-  frontLeftPivot.add(wheelFL);
-  const calFL = new THREE.Mesh(caliperGeo, caliperRedMat);
-  calFL.position.set(0.07, 0.04, 0.155);
-  frontLeftPivot.add(calFL);
-  root.add(frontLeftPivot);
+  // 4 Road Wheels + Stationary Red Brake Calipers via InstancedMesh
+  // (7 wheel parts + calipers = 8 draw calls for all 4 corners instead of 32)
+  const tiresInstanced = new THREE.InstancedMesh(tireCompleteGeo, tireTreadMat, 4);
+  tiresInstanced.castShadow = true;
+  tiresInstanced.receiveShadow = true;
+  tiresInstanced.frustumCulled = false;
+  root.add(tiresInstanced);
 
-  const frontRightPivot = new THREE.Group();
-  frontRightPivot.position.set(wheelTrackHalf, wheelRadius, frontAxleZ);
-  const wheelFR = buildSpinningWheel(false);
-  frontRightPivot.add(wheelFR);
-  const calFR = new THREE.Mesh(caliperGeo, caliperRedMat);
-  calFR.position.set(-0.07, 0.04, 0.155);
-  frontRightPivot.add(calFR);
-  root.add(frontRightPivot);
+  const sidewallsInstanced = new THREE.InstancedMesh(sidewallRingGeo, tireSidewallMat, 4);
+  sidewallsInstanced.frustumCulled = false;
+  root.add(sidewallsInstanced);
 
-  const rearLeftHub = new THREE.Group();
-  rearLeftHub.position.set(-wheelTrackHalf, wheelRadius, rearAxleZ);
-  const wheelRL = buildSpinningWheel(true);
-  rearLeftHub.add(wheelRL);
-  root.add(rearLeftHub);
+  const rotorsInstanced = new THREE.InstancedMesh(rotorGeo, brakeRotorMat, 4);
+  rotorsInstanced.frustumCulled = false;
+  root.add(rotorsInstanced);
 
-  const calRL = new THREE.Mesh(caliperGeo, caliperRedMat);
-  calRL.position.set(-wheelTrackHalf + 0.07, wheelRadius + 0.04, rearAxleZ - 0.155);
-  root.add(calRL);
+  const beadlocksInstanced = new THREE.InstancedMesh(beadlockRingGeo, beadlockRingMat, 4);
+  beadlocksInstanced.frustumCulled = false;
+  root.add(beadlocksInstanced);
 
-  const rearRightHub = new THREE.Group();
-  rearRightHub.position.set(wheelTrackHalf, wheelRadius, rearAxleZ);
-  const wheelRR = buildSpinningWheel(false);
-  rearRightHub.add(wheelRR);
-  root.add(rearRightHub);
+  const spokesInstanced = new THREE.InstancedMesh(spokesGeo, rimMat, 4);
+  spokesInstanced.frustumCulled = false;
+  root.add(spokesInstanced);
 
-  const calRR = new THREE.Mesh(caliperGeo, caliperRedMat);
-  calRR.position.set(wheelTrackHalf - 0.07, wheelRadius + 0.04, rearAxleZ - 0.155);
-  root.add(calRR);
+  const wheelBoltsInstanced = new THREE.InstancedMesh(wheelBoltsGeo, chromeMat, 4);
+  wheelBoltsInstanced.frustumCulled = false;
+  root.add(wheelBoltsInstanced);
 
-  const spinningWheels = [wheelFL, wheelFR, wheelRL, wheelRR];
+  const hubCapsInstanced = new THREE.InstancedMesh(hubCapGeo, brushedAluMat, 4);
+  hubCapsInstanced.frustumCulled = false;
+  root.add(hubCapsInstanced);
+
+  const calipersInstanced = new THREE.InstancedMesh(caliperGeo, caliperRedMat, 4);
+  calipersInstanced.frustumCulled = false;
+  root.add(calipersInstanced);
+
+  const wheelDefs: readonly { x: number; z: number; isLeft: boolean; isFront: boolean }[] = [
+    { x: -wheelTrackHalf, z: frontAxleZ, isLeft: true, isFront: true },
+    { x: wheelTrackHalf, z: frontAxleZ, isLeft: false, isFront: true },
+    { x: -wheelTrackHalf, z: rearAxleZ, isLeft: true, isFront: false },
+    { x: wheelTrackHalf, z: rearAxleZ, isLeft: false, isFront: false },
+  ];
+
+  let wheelSpin = 0;
+
+  const updateWheelInstances = (steer: number) => {
+    for (let i = 0; i < 4; i++) {
+      const wd = wheelDefs[i];
+      const wheelSteer = wd.isFront ? steer : 0;
+
+      // Right side spins -spin about local X; the left side is flipped PI about Y so +spin matches
+      _steerQuat.setFromAxisAngle(_yAxis, wheelSteer);
+      _spinQuat.setFromAxisAngle(_xAxis, wd.isLeft ? wheelSpin : -wheelSpin);
+
+      _wheelQuat.copy(_steerQuat);
+      if (wd.isLeft) {
+        _wheelQuat.multiply(_flipQuat);
+      }
+      _wheelQuat.multiply(_spinQuat);
+
+      _wheelPos.set(wd.x, wheelRadius, wd.z);
+      _wheelMat4.compose(_wheelPos, _wheelQuat, _wheelScale);
+
+      tiresInstanced.setMatrixAt(i, _wheelMat4);
+      sidewallsInstanced.setMatrixAt(i, _wheelMat4);
+      rotorsInstanced.setMatrixAt(i, _wheelMat4);
+      beadlocksInstanced.setMatrixAt(i, _wheelMat4);
+      spokesInstanced.setMatrixAt(i, _wheelMat4);
+      wheelBoltsInstanced.setMatrixAt(i, _wheelMat4);
+      hubCapsInstanced.setMatrixAt(i, _wheelMat4);
+
+      // Stationary brake calipers (front 2 steer with the knuckle; rear 2 stay aligned with the axle)
+      _calOffset.set(wd.isLeft ? 0.07 : -0.07, 0.04, wd.isFront ? 0.155 : -0.155);
+      _calOffset.applyQuaternion(_steerQuat);
+      _calOffset.x += wd.x;
+      _calOffset.y += wheelRadius;
+      _calOffset.z += wd.z;
+      _calMat4.compose(_calOffset, _steerQuat, _wheelScale);
+      calipersInstanced.setMatrixAt(i, _calMat4);
+    }
+
+    tiresInstanced.instanceMatrix.needsUpdate = true;
+    sidewallsInstanced.instanceMatrix.needsUpdate = true;
+    rotorsInstanced.instanceMatrix.needsUpdate = true;
+    beadlocksInstanced.instanceMatrix.needsUpdate = true;
+    spokesInstanced.instanceMatrix.needsUpdate = true;
+    wheelBoltsInstanced.instanceMatrix.needsUpdate = true;
+    hubCapsInstanced.instanceMatrix.needsUpdate = true;
+    calipersInstanced.instanceMatrix.needsUpdate = true;
+  };
+  updateWheelInstances(0);
 
   // =========================================================================
   // 11. MERGE STATIC SAME-MATERIAL SUB-MESHES TO CUT MAIN & SHADOW DRAW CALLS
@@ -1755,12 +1828,16 @@ export function createBroncoModel(
     headlightSpotL,
     headlightSpotR,
     roofLightbarSpot,
-    frontLeftPivot,
-    frontRightPivot,
-    rearLeftHub,
-    rearRightHub,
-    ...coilSprings,
-    ...shockStruts,
+    tiresInstanced,
+    sidewallsInstanced,
+    rotorsInstanced,
+    beadlocksInstanced,
+    spokesInstanced,
+    wheelBoltsInstanced,
+    hubCapsInstanced,
+    calipersInstanced,
+    coilSpringsInstanced,
+    shockStrutsInstanced,
   ]);
 
   mergeStaticMeshesInContainer(root, excludeObjects, excludeMaterials, trackGeo);
@@ -1768,6 +1845,7 @@ export function createBroncoModel(
   mergeStaticMeshesInContainer(removableRoofContent, excludeObjects, excludeMaterials, trackGeo);
   mergeStaticMeshesInContainer(doorLeftGroup.children[0], excludeObjects, excludeMaterials, trackGeo);
   mergeStaticMeshesInContainer(doorRightGroup.children[0], excludeObjects, excludeMaterials, trackGeo);
+  mergeStaticMeshesInContainer(steeringWheelSpin, excludeObjects, excludeMaterials, trackGeo);
 
   // Dynamic suspension, lighting & open-air animation state
   let suspTime = 0;
@@ -1776,7 +1854,6 @@ export function createBroncoModel(
   let currentPitch = 0;
   let currentHeave = 0;
   let currentDriftYaw = 0;
-  let wheelSpin = 0;
   let baseTailIntensity = 1.8;
   let brakeGlow = 0;
   let reverseGlow = 0;
@@ -1901,14 +1978,10 @@ export function createBroncoModel(
 
       // Spin all 4 tires + rotors accurately by linear travel / wheelRadius
       wheelSpin += (speed * dt) / wheelRadius;
-      for (let i = 0; i < spinningWheels.length; i++) {
-        spinningWheels[i].rotation.x = -wheelSpin;
-      }
 
       // Smooth front wheel steering & proportional cockpit steering wheel rotation
       currentSteer = THREE.MathUtils.damp(currentSteer, steerAngle, 9, dt);
-      frontLeftPivot.rotation.y = currentSteer;
-      frontRightPivot.rotation.y = currentSteer;
+      updateWheelInstances(currentSteer);
       steeringWheelSpin.rotation.z = currentSteer * 3.8;
 
       // G.O.A.T.-tuned trail suspension heave, pitch, roll & articulation
@@ -1949,18 +2022,7 @@ export function createBroncoModel(
       bodyGroup.rotation.y = currentDriftYaw;
 
       // Animate Bilstein helical coilover compression & rebound (clearly visible in Wheel Cam!)
-      for (let i = 0; i < coilSprings.length; i++) {
-        const isLeft = i % 2 === 0;
-        const isFront = i < 2;
-        const cornerDelta =
-          currentHeave +
-          (isLeft ? -currentRoll * 0.72 : currentRoll * 0.72) +
-          (isFront ? currentPitch * 1.15 : -currentPitch * 1.15);
-        const compScale = THREE.MathUtils.clamp(1.0 + cornerDelta * 2.4, 0.65, 1.38);
-        coilSprings[i].scale.y = compScale;
-        coilSprings[i].position.y = 0.52 - cornerDelta * 0.45;
-        shockStruts[i].position.y = 0.72 - cornerDelta * 0.25;
-      }
+      updateSuspensionInstances(currentHeave, currentRoll, currentPitch);
 
       // Dynamic brake light + 3rd brake light boost & reverse lamp glow
       brakeGlow = THREE.MathUtils.damp(brakeGlow, isBraking ? 1.0 : 0.0, 14, dt);
@@ -1993,20 +2055,18 @@ export function createBroncoModel(
       wheelSpin = state.wheelSpin;
       brakeGlow = state.brakeGlow;
       reverseGlow = state.reverseGlow;
-      for (let i = 0; i < spinningWheels.length; i++) {
-        spinningWheels[i].rotation.x = -wheelSpin;
-      }
-      frontLeftPivot.rotation.y = currentSteer;
-      frontRightPivot.rotation.y = currentSteer;
+      updateWheelInstances(currentSteer);
       steeringWheelSpin.rotation.z = currentSteer * 3.8;
       bodyGroup.position.y = currentHeave;
       bodyGroup.rotation.z = currentRoll;
       bodyGroup.rotation.x = currentPitch;
       bodyGroup.rotation.y = currentDriftYaw;
+      updateSuspensionInstances(currentHeave, currentRoll, currentPitch);
     },
     getRearWheelWorldPositions: (leftOut: THREE.Vector3, rightOut: THREE.Vector3) => {
-      rearLeftHub.getWorldPosition(leftOut);
-      rearRightHub.getWorldPosition(rightOut);
+      root.updateWorldMatrix(true, false);
+      leftOut.set(-wheelTrackHalf, wheelRadius, rearAxleZ).applyMatrix4(root.matrixWorld);
+      rightOut.set(wheelTrackHalf, wheelRadius, rearAxleZ).applyMatrix4(root.matrixWorld);
       leftOut.y -= wheelRadius * 0.85;
       rightOut.y -= wheelRadius * 0.85;
     },
