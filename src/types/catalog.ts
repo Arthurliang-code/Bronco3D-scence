@@ -13,6 +13,22 @@ export const VEHICLE_CONFIG_VERSION = 1 as const;
 export const DEFAULT_BRONCO_PLATE = 'BRN 066';
 export const DEFAULT_DADAO_PLATE = 'JMC DAO';
 
+export type TireSpecId = '32-at' | '35-mt';
+export type RimStyleId = 'factory-alloy' | 'beadlock';
+
+export const TIRE_SPEC_IDS: readonly TireSpecId[] = ['32-at', '35-mt'] as const;
+export const RIM_STYLE_IDS: readonly RimStyleId[] = ['factory-alloy', 'beadlock'] as const;
+
+export const VEHICLE_WHEEL_RADIUS: Record<VehicleId, Record<TireSpecId, number>> = {
+  bronco: { '32-at': 0.455, '35-mt': 0.49 },
+  dadao: { '32-at': 0.465, '35-mt': 0.498 },
+};
+
+export function getWheelRadiusForConfig(vehicle: VehicleId, tireSpec: TireSpecId): number {
+  const radii = VEHICLE_WHEEL_RADIUS[vehicle] ?? VEHICLE_WHEEL_RADIUS.bronco;
+  return radii[tireSpec] ?? radii[getDefaultTireSpec(vehicle)];
+}
+
 export interface BroncoConfigOptions {
   roofOff: boolean;
   doorsOff: boolean;
@@ -33,14 +49,18 @@ export interface VehicleConfig {
   vehicle: VehicleId;
   paintId: string;
   licensePlate: string;
+  tireSpec: TireSpecId;
+  rimStyle: RimStyleId;
   bronco: BroncoConfigOptions;
   dadao: DadaoConfigOptions;
 }
 
-export type CatalogCategoryId = 'paint' | 'powertrain' | 'chassis' | 'bodyKit' | 'offroadHardware';
+export type CatalogCategoryId = 'paint' | 'wheels' | 'powertrain' | 'chassis' | 'bodyKit' | 'offroadHardware';
 
 export type ConfigFieldPath =
   | 'paintId'
+  | 'tireSpec'
+  | 'rimStyle'
   | 'bronco.roofOff'
   | 'bronco.doorsOff'
   | 'bronco.winch'
@@ -84,13 +104,17 @@ export interface CapabilityRule {
 
 export interface CatalogOption extends CapabilityRule {
   skuId: string;
-  vehicle: VehicleId;
+  /** Owning vehicle for single-vehicle SKUs; omitted for dual-vehicle shared SKUs */
+  vehicle?: VehicleId;
   category: CatalogCategoryId;
+  groupKey?: string;
   field: ConfigFieldPath;
   value: string | boolean;
   labelKey: string;
   swatchHex?: string;
   isDefault: boolean;
+  /** Vehicles for which this shared SKU is the factory default */
+  defaultFor?: readonly VehicleId[];
 }
 
 export interface CatalogCategory {
@@ -132,14 +156,24 @@ const DEFAULT_DADAO_OPTIONS: DadaoConfigOptions = {
 
 const BRONCO_COMPAT: readonly VehicleId[] = ['bronco'];
 const DADAO_COMPAT: readonly VehicleId[] = ['dadao'];
+const DUAL_VEHICLE_COMPAT: readonly VehicleId[] = ['bronco', 'dadao'];
 
 const BRONCO_PAINT_IDS: readonly string[] = BRONCO_PAINTS.map((paint) => paint.id);
 const DADAO_PAINT_IDS: readonly string[] = DADAO_PAINTS.map((paint) => paint.id);
 const DADAO_POWERTRAIN_IDS: readonly DadaoPowertrainId[] = DADAO_POWERTRAINS.map((item) => item.id);
 const DADAO_DAMPER_IDS: readonly DadaoDamperModeId[] = DADAO_DAMPERS.map((item) => item.id);
 
+function getDefaultTireSpec(vehicle: VehicleId): TireSpecId {
+  return vehicle === 'bronco' ? '35-mt' : '32-at';
+}
+
+function getDefaultRimStyle(vehicle: VehicleId): RimStyleId {
+  return vehicle === 'bronco' ? 'beadlock' : 'factory-alloy';
+}
+
 export const CATALOG_CATEGORIES: readonly CatalogCategory[] = [
   { id: 'paint', labelKey: 'category.paint' },
+  { id: 'wheels', labelKey: 'wheels' },
   { id: 'powertrain', labelKey: 'category.powertrain' },
   { id: 'chassis', labelKey: 'category.chassis' },
   { id: 'bodyKit', labelKey: 'category.bodyKit' },
@@ -382,6 +416,53 @@ const DADAO_OFFROAD_HARDWARE_OPTIONS: CatalogOption[] = [
   },
 ];
 
+const SHARED_WHEEL_OPTIONS: CatalogOption[] = [
+  {
+    skuId: 'tire:32-at',
+    category: 'wheels',
+    groupKey: 'tireSpec',
+    field: 'tireSpec',
+    value: '32-at',
+    labelKey: 'tire32At',
+    isDefault: false,
+    defaultFor: ['dadao'],
+    compatibleWith: DUAL_VEHICLE_COMPAT,
+  },
+  {
+    skuId: 'tire:35-mt',
+    category: 'wheels',
+    groupKey: 'tireSpec',
+    field: 'tireSpec',
+    value: '35-mt',
+    labelKey: 'tire35Mt',
+    isDefault: false,
+    defaultFor: ['bronco'],
+    compatibleWith: DUAL_VEHICLE_COMPAT,
+  },
+  {
+    skuId: 'rim:factory-alloy',
+    category: 'wheels',
+    groupKey: 'rimStyle',
+    field: 'rimStyle',
+    value: 'factory-alloy',
+    labelKey: 'rimFactoryAlloy',
+    isDefault: false,
+    defaultFor: ['dadao'],
+    compatibleWith: DUAL_VEHICLE_COMPAT,
+  },
+  {
+    skuId: 'rim:beadlock',
+    category: 'wheels',
+    groupKey: 'rimStyle',
+    field: 'rimStyle',
+    value: 'beadlock',
+    labelKey: 'rimBeadlock',
+    isDefault: false,
+    defaultFor: ['bronco'],
+    compatibleWith: DUAL_VEHICLE_COMPAT,
+  },
+];
+
 export const CATALOG_OPTIONS: readonly CatalogOption[] = [
   ...BRONCO_PAINT_OPTIONS,
   ...BRONCO_BODY_KIT_OPTIONS,
@@ -391,6 +472,7 @@ export const CATALOG_OPTIONS: readonly CatalogOption[] = [
   ...DADAO_CHASSIS_OPTIONS,
   ...DADAO_BODY_KIT_OPTIONS,
   ...DADAO_OFFROAD_HARDWARE_OPTIONS,
+  ...SHARED_WHEEL_OPTIONS,
 ];
 
 const LICENSE_PLATE_CONTROL_CHARS = /[\u0000-\u001F\u007F-\u009F]/g;
@@ -426,6 +508,8 @@ export function getDefaultVehicleConfig(vehicle: VehicleId = DEFAULT_VEHICLE): V
     vehicle,
     paintId: getDefaultPaintId(vehicle),
     licensePlate: getDefaultPlate(vehicle),
+    tireSpec: getDefaultTireSpec(vehicle),
+    rimStyle: getDefaultRimStyle(vehicle),
     bronco: { ...DEFAULT_BRONCO_OPTIONS },
     dadao: { ...DEFAULT_DADAO_OPTIONS },
   };
@@ -435,6 +519,10 @@ export function readConfigField(config: VehicleConfig, field: ConfigFieldPath): 
   switch (field) {
     case 'paintId':
       return config.paintId;
+    case 'tireSpec':
+      return config.tireSpec;
+    case 'rimStyle':
+      return config.rimStyle;
     case 'bronco.roofOff':
       return config.bronco.roofOff;
     case 'bronco.doorsOff':
@@ -490,6 +578,24 @@ function readEnumField<T extends string>(
     return value as T;
   }
   adjustments.push(`${fieldPath}:invalidFallback`);
+  return fallback;
+}
+
+function readTopLevelEnum<T extends string>(
+  source: Record<string, unknown> | undefined,
+  key: string,
+  allowed: readonly T[],
+  fallback: T,
+  adjustments: string[],
+): T {
+  if (!source || source[key] === undefined) {
+    return fallback;
+  }
+  const value = source[key];
+  if (typeof value === 'string' && (allowed as readonly string[]).includes(value)) {
+    return value as T;
+  }
+  adjustments.push(`${key}:invalidFallback`);
   return fallback;
 }
 
@@ -552,6 +658,21 @@ export function normalizeVehicleConfig(
     }
   }
 
+  const tireSpec = readTopLevelEnum(
+    source,
+    'tireSpec',
+    TIRE_SPEC_IDS,
+    getDefaultTireSpec(vehicle),
+    adjustments,
+  );
+  const rimStyle = readTopLevelEnum(
+    source,
+    'rimStyle',
+    RIM_STYLE_IDS,
+    getDefaultRimStyle(vehicle),
+    adjustments,
+  );
+
   const rawBronco = readSection(source, 'bronco', adjustments);
   const bronco: BroncoConfigOptions = {
     roofOff: readBooleanField(rawBronco, 'roofOff', DEFAULT_BRONCO_OPTIONS.roofOff, adjustments, 'bronco.roofOff'),
@@ -600,6 +721,8 @@ export function normalizeVehicleConfig(
       vehicle,
       paintId,
       licensePlate,
+      tireSpec,
+      rimStyle,
       bronco,
       dadao,
     },
@@ -621,6 +744,12 @@ export function applyConfigPatch(
   switch (field) {
     case 'paintId':
       next.paintId = value as string;
+      break;
+    case 'tireSpec':
+      next.tireSpec = value as TireSpecId;
+      break;
+    case 'rimStyle':
+      next.rimStyle = value as RimStyleId;
       break;
     case 'bronco.roofOff':
       next.bronco.roofOff = value as boolean;
@@ -660,6 +789,7 @@ export function getCatalogForVehicle(vehicle: VehicleId): {
 } {
   const optionsByCategory: Record<CatalogCategoryId, CatalogOption[]> = {
     paint: [],
+    wheels: [],
     powertrain: [],
     chassis: [],
     bodyKit: [],
@@ -667,7 +797,7 @@ export function getCatalogForVehicle(vehicle: VehicleId): {
   };
 
   for (const option of CATALOG_OPTIONS) {
-    if (option.vehicle === vehicle) {
+    if (option.compatibleWith.includes(vehicle)) {
       optionsByCategory[option.category].push(option);
     }
   }
@@ -758,6 +888,8 @@ export function isDefaultVehicleConfig(config: VehicleConfig): boolean {
   return (
     config.paintId === defaults.paintId &&
     config.licensePlate === defaults.licensePlate &&
+    config.tireSpec === defaults.tireSpec &&
+    config.rimStyle === defaults.rimStyle &&
     bronco.roofOff === defaults.bronco.roofOff &&
     bronco.doorsOff === defaults.bronco.doorsOff &&
     bronco.winch === defaults.bronco.winch &&

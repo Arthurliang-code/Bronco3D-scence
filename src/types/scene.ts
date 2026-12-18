@@ -342,6 +342,15 @@ export interface PaintFinish {
   roofHex: string;
   metalness: number;
   roughness: number;
+  clearcoat?: number;
+  clearcoatRoughness?: number;
+  iridescence?: number;
+  iridescenceIOR?: number;
+  iridescenceThicknessRange?: readonly [number, number];
+  flakeNormalScale?: number;
+  specularIntensity?: number;
+  specularColor?: string;
+  envMapIntensity?: number;
 }
 
 export const BRONCO_PAINTS: PaintFinish[] = [
@@ -395,58 +404,108 @@ export const DADAO_PAINTS: PaintFinish[] = [
   {
     id: 'pearl-white',
     name: '珠光白 Pearl White',
-    hex: '#F1F2EE',
+    hex: '#ECECE6',
     roofHex: '#202429',
-    metalness: 0.24,
-    roughness: 0.20,
+    metalness: 0.16,
+    roughness: 0.24,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.05,
+    iridescence: 0.38,
+    iridescenceIOR: 1.38,
+    iridescenceThicknessRange: [250, 430],
+    flakeNormalScale: 0.025,
+    envMapIntensity: 1.00,
   },
   {
     id: 'silver-sand-black',
     name: '银砂黑 Silver Sand Black',
-    hex: '#1B1F25',
+    hex: '#14181E',
     roofHex: '#15181C',
-    metalness: 0.54,
-    roughness: 0.20,
+    metalness: 0.68,
+    roughness: 0.21,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.05,
+    iridescence: 0.12,
+    iridescenceIOR: 1.32,
+    iridescenceThicknessRange: [220, 360],
+    flakeNormalScale: 0.060,
+    envMapIntensity: 1.18,
   },
   {
     id: 'quicksand-brown',
     name: '流沙棕 Quicksand Brown',
-    hex: '#8B6D52',
+    hex: '#876A4E',
     roofHex: '#23262A',
-    metalness: 0.44,
-    roughness: 0.26,
+    metalness: 0.52,
+    roughness: 0.25,
+    clearcoat: 0.96,
+    clearcoatRoughness: 0.08,
+    iridescence: 0.14,
+    iridescenceIOR: 1.32,
+    iridescenceThicknessRange: [280, 440],
+    flakeNormalScale: 0.045,
+    envMapIntensity: 1.08,
   },
   {
     id: 'yujing-gray',
     name: '宇境灰 Yujing Gray',
-    hex: '#6A737C',
+    hex: '#5E6770',
     roofHex: '#22262B',
-    metalness: 0.48,
-    roughness: 0.24,
+    metalness: 0.62,
+    roughness: 0.22,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.06,
+    iridescence: 0.08,
+    iridescenceIOR: 1.30,
+    iridescenceThicknessRange: [200, 320],
+    flakeNormalScale: 0.045,
+    envMapIntensity: 1.12,
   },
   {
     id: 'amber-yellow',
     name: '琥珀黄 Amber Yellow',
-    hex: '#D99B1E',
+    hex: '#D89214',
     roofHex: '#212529',
-    metalness: 0.34,
-    roughness: 0.24,
+    metalness: 0.46,
+    roughness: 0.22,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.06,
+    iridescence: 0.16,
+    iridescenceIOR: 1.35,
+    iridescenceThicknessRange: [300, 480],
+    flakeNormalScale: 0.038,
+    specularColor: '#FFE8B8',
+    envMapIntensity: 1.08,
   },
   {
     id: 'shining-silver',
     name: '闪耀银 Shining Silver',
-    hex: '#B5BFC9',
+    hex: '#C0C8D0',
     roofHex: '#22262B',
-    metalness: 0.68,
-    roughness: 0.21,
+    metalness: 0.82,
+    roughness: 0.19,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.05,
+    iridescence: 0.10,
+    iridescenceIOR: 1.30,
+    iridescenceThicknessRange: [180, 300],
+    flakeNormalScale: 0.055,
+    envMapIntensity: 1.16,
   },
   {
     id: 'mica-green',
     name: '云母绿 Mica Green',
-    hex: '#3B5240',
+    hex: '#2F4738',
     roofHex: '#212529',
-    metalness: 0.46,
-    roughness: 0.25,
+    metalness: 0.58,
+    roughness: 0.23,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.06,
+    iridescence: 0.30,
+    iridescenceIOR: 1.36,
+    iridescenceThicknessRange: [320, 520],
+    flakeNormalScale: 0.050,
+    envMapIntensity: 1.14,
   },
 ];
 
@@ -555,6 +614,9 @@ export const CAMERA_PRESETS: CameraPresetConfig[] = [
   { id: 'wheel', label: 'Wheel' },
 ];
 
+export type SceneViewMode = 'showcase' | 'test-drive-preparing' | 'test-drive';
+export type TestDrivePhase = 'idle' | 'preparing' | 'camera-blend';
+
 export interface SceneSnapshot {
   /** 0 = pure Desert, 1 = pure Forest */
   biomeProgress: number;
@@ -601,6 +663,8 @@ export interface SceneSnapshot {
   dadaoSnorkel?: boolean;
   broncoPaintId?: string;
   dadaoPaintId?: string;
+  viewMode?: SceneViewMode;
+  testDrivePhase?: TestDrivePhase;
   /** Unified per-vehicle SKU configuration */
   config: VehicleConfig;
 }
