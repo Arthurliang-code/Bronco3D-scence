@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import type { VehicleConfig } from '../types/catalog';
 import type { GoatModeId, PaintFinish } from '../types/scene';
 
 export type VehicleRigId = 'bronco' | 'dadao';
@@ -33,13 +34,19 @@ export interface VehicleKinematicsState {
   reverseGlow: number;
 }
 
+export interface VehicleApplyOptions {
+  /** true 时跳过阻尼过渡动画，首帧直接落位（用于 URL 冷启动还原，避免开场闪烁/飞顶） */
+  immediate?: boolean;
+}
+
 export interface OverlandVehicleHandle {
   readonly meta: VehicleSpecMeta;
   root: THREE.Group;
   bodyGroup: THREE.Group;
   setPaint: (paint: PaintFinish) => void;
   setLights: (on: boolean, forestFactor: number, nightFactor?: number, weatherMix?: number) => void;
-  setOpenAir: (primary: boolean, secondary: boolean) => void;
+  setOpenAir: (primary: boolean, secondary: boolean, immediate?: boolean) => void;
+  applyConfig: (config: VehicleConfig, options?: VehicleApplyOptions) => void;
   updateOpenAir: (dt: number) => void;
   updateKinematics: (
     dt: number,

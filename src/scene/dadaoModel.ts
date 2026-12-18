@@ -1,8 +1,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import type { VehicleConfig } from '../types/catalog';
 import {
   DADAO_DAMPER_MAP,
   DADAO_MODE_MAP,
+  DADAO_PAINTS,
+  DEFAULT_DADAO_PAINT_ID,
   GOAT_MODE_MAP,
   type DadaoDamperModeId,
   type DadaoModeId,
@@ -15,6 +18,7 @@ import {
   mergeStaticMeshesInContainer,
   prepNonIndexed,
   type OverlandVehicleHandle,
+  type VehicleApplyOptions,
   type VehicleKinematicsState,
 } from './vehicleRig';
 
@@ -27,7 +31,11 @@ export interface DadaoModelHandle extends OverlandVehicleHandle {
     tankTurnSteer: number,
   ) => void;
   /** Syncs K-Man nitrogen damper preset and factory 高位涉水喉 visibility */
-  setFactoryConfig: (cfg: { damper: DadaoDamperModeId; snorkel: boolean }) => void;
+  setFactoryConfig: (
+    cfg: { damper: DadaoDamperModeId; snorkel: boolean },
+    immediate?: boolean,
+  ) => void;
+  setOpenAir: (moboxOn: boolean, tailgateOpen: boolean, immediate?: boolean) => void;
 }
 
 /**
@@ -1942,6 +1950,60 @@ export function createDadaoModel(
   let lastNightFactor = 0;
   let lastWeatherMix = 1;
 
+  const applyPaint = (paint: PaintFinish) => {
+    paintMat.color.set(paint.hex);
+    paintMat.metalness = paint.metalness;
+    paintMat.roughness = paint.roughness;
+    moboxShellMat.color.set(paint.roofHex);
+  };
+
+  const resolveDadaoPaint = (paintId: string): PaintFinish => {
+    for (let i = 0; i < DADAO_PAINTS.length; i++) {
+      if (DADAO_PAINTS[i].id === paintId) return DADAO_PAINTS[i];
+    }
+    for (let i = 0; i < DADAO_PAINTS.length; i++) {
+      if (DADAO_PAINTS[i].id === DEFAULT_DADAO_PAINT_ID) return DADAO_PAINTS[i];
+    }
+    return DADAO_PAINTS[0];
+  };
+
+  const syncMoboxTailgatePose = () => {
+    // Smooth cross-transition between factory sport rack (0) and Mobox hard-shell enclosure (1)
+    const rackOut = THREE.MathUtils.smoothstep(moboxAnim, 0.0, 0.52);
+    sportRackGroup.position.set(0, sportRackPivotY + rackOut * 1.45, sportRackPivotZ - rackOut * 0.12);
+    sportRackGroup.scale.setScalar(Math.max(0.01, 1 - rackOut * 0.98));
+    sportRackGroup.visible = rackOut < 0.985;
+
+    const moboxIn = THREE.MathUtils.smoothstep(moboxAnim, 0.22, 1.0);
+    const moboxDrop = 1 - moboxIn;
+    moboxGroup.position.set(0, moboxPivotY + moboxDrop * 1.85, moboxPivotZ + moboxDrop * 0.14);
+    moboxGroup.scale.setScalar(Math.max(0.01, 0.04 + moboxIn * 0.96));
+    moboxGroup.visible = moboxIn > 0.015;
+
+    // Smooth fold-down tailgate camp balcony (0 -> +90° around bottom hinge)
+    const tailSmooth = tailgateAnim * tailgateAnim * (3 - 2 * tailgateAnim);
+    tailgateGroup.rotation.x = tailSmooth * (Math.PI * 0.5);
+
+    // Staggered pull-out drawer/cabinet slide (extends onto open tailgate once clear)
+    const drawerSlide = THREE.MathUtils.smoothstep(tailgateAnim, 0.28, 1.0);
+    const drawerEase = drawerSlide * drawerSlide * (3 - 2 * drawerSlide);
+    drawerGroup.position.set(0, 0.86, drawerBaseZ + drawerEase * 0.58);
+    // Hide drawers when completely enclosed inside closed Mobox to save 3 draw calls
+    drawerGroup.visible = !(moboxIn > 0.95 && tailgateAnim < 0.04);
+  };
+
+  const syncSnorkelPose = () => {
+    // Factory 高位涉水喉 scale/visibility transition (shared materials → zero shader recompile)
+    const sSmooth = snorkelAnim * snorkelAnim * (3 - 2 * snorkelAnim);
+    snorkelGroup.scale.setScalar(Math.max(0.01, sSmooth));
+    snorkelGroup.visible = snorkelAnim > 0.015;
+  };
+
+  const syncRidePose = () => {
+    bodyGroup.position.y = currentHeave + rideLiftCurrent;
+    updateSuspensionInstances(currentHeave + rideLiftCurrent, currentRoll, currentPitch);
+  };
+
   const applyLights = () => {
     const on = lastLightsOn;
     const forestFactor = lastForestFactor;
@@ -1975,6 +2037,36 @@ export function createDadaoModel(
     beamConesMesh.visible = coneOpacity > 0.004;
   };
 
+  const snapPosesToTargets = () => {
+    rideLiftCurrent = DADAO_DAMPER_MAP[damperMode].liftOffset;
+    snorkelAnim = targetSnorkelOn ? 1 : 0;
+    moboxAnim = targetMoboxOn ? 1 : 0;
+    tailgateAnim = targetTailgateOpen ? 1 : 0;
+    syncMoboxTailgatePose();
+    syncSnorkelPose();
+    syncRidePose();
+    applyLights();
+  };
+
+  const setFactoryConfig = (
+    cfg: { damper: DadaoDamperModeId; snorkel: boolean },
+    immediate = false,
+  ) => {
+    damperMode = cfg.damper;
+    targetSnorkelOn = cfg.snorkel;
+    if (immediate) {
+      snapPosesToTargets();
+    }
+  };
+
+  const setOpenAir = (moboxOn: boolean, tailgateOpen: boolean, immediate = false) => {
+    targetMoboxOn = moboxOn;
+    targetTailgateOpen = tailgateOpen;
+    if (immediate) {
+      snapPosesToTargets();
+    }
+  };
+
   return {
     meta: DADAO_VEHICLE_META,
     root,
@@ -1990,16 +2082,8 @@ export function createDadaoModel(
       atsTankTurn = tankTurn;
       atsTankTurnSteer = tankTurnSteer;
     },
-    setFactoryConfig: (cfg: { damper: DadaoDamperModeId; snorkel: boolean }) => {
-      damperMode = cfg.damper;
-      targetSnorkelOn = cfg.snorkel;
-    },
-    setPaint: (paint: PaintFinish) => {
-      paintMat.color.set(paint.hex);
-      paintMat.metalness = paint.metalness;
-      paintMat.roughness = paint.roughness;
-      moboxShellMat.color.set(paint.roofHex);
-    },
+    setFactoryConfig,
+    setPaint: applyPaint,
     setLights: (on: boolean, forestFactor: number, nightFactor = 0, weatherMix = 1) => {
       lastLightsOn = on;
       lastForestFactor = forestFactor;
@@ -2007,9 +2091,15 @@ export function createDadaoModel(
       lastWeatherMix = weatherMix;
       applyLights();
     },
-    setOpenAir: (moboxOn: boolean, tailgateOpen: boolean) => {
-      targetMoboxOn = moboxOn;
-      targetTailgateOpen = tailgateOpen;
+    setOpenAir,
+    applyConfig: (config: VehicleConfig, options?: VehicleApplyOptions) => {
+      const immediate = options?.immediate === true;
+      applyPaint(resolveDadaoPaint(config.paintId));
+      setFactoryConfig(
+        { damper: config.dadao.damper, snorkel: config.dadao.snorkel },
+        immediate,
+      );
+      setOpenAir(config.dadao.mobox, config.dadao.tailgateOpen, immediate);
     },
     updateOpenAir: (dt: number) => {
       const prevMobox = moboxAnim;
@@ -2017,38 +2107,14 @@ export function createDadaoModel(
       moboxAnim = THREE.MathUtils.damp(moboxAnim, targetMoboxOn ? 1 : 0, 6.0, dt);
       tailgateAnim = THREE.MathUtils.damp(tailgateAnim, targetTailgateOpen ? 1 : 0, 6.4, dt);
 
-      // Smooth cross-transition between factory sport rack (0) and Mobox hard-shell enclosure (1)
-      const rackOut = THREE.MathUtils.smoothstep(moboxAnim, 0.0, 0.52);
-      sportRackGroup.position.set(0, sportRackPivotY + rackOut * 1.45, sportRackPivotZ - rackOut * 0.12);
-      sportRackGroup.scale.setScalar(Math.max(0.01, 1 - rackOut * 0.98));
-      sportRackGroup.visible = rackOut < 0.985;
-
-      const moboxIn = THREE.MathUtils.smoothstep(moboxAnim, 0.22, 1.0);
-      const moboxDrop = 1 - moboxIn;
-      moboxGroup.position.set(0, moboxPivotY + moboxDrop * 1.85, moboxPivotZ + moboxDrop * 0.14);
-      moboxGroup.scale.setScalar(Math.max(0.01, 0.04 + moboxIn * 0.96));
-      moboxGroup.visible = moboxIn > 0.015;
-
-      // Smooth fold-down tailgate camp balcony (0 -> +90° around bottom hinge)
-      const tailSmooth = tailgateAnim * tailgateAnim * (3 - 2 * tailgateAnim);
-      tailgateGroup.rotation.x = tailSmooth * (Math.PI * 0.5);
-
-      // Staggered pull-out drawer/cabinet slide (extends onto open tailgate once clear)
-      const drawerSlide = THREE.MathUtils.smoothstep(tailgateAnim, 0.28, 1.0);
-      const drawerEase = drawerSlide * drawerSlide * (3 - 2 * drawerSlide);
-      drawerGroup.position.set(0, 0.86, drawerBaseZ + drawerEase * 0.58);
-      // Hide drawers when completely enclosed inside closed Mobox to save 3 draw calls
-      drawerGroup.visible = !(moboxIn > 0.95 && tailgateAnim < 0.04);
+      syncMoboxTailgatePose();
 
       if (Math.abs(moboxAnim - prevMobox) > 0.0005 || Math.abs(tailgateAnim - prevTail) > 0.0005) {
         applyLights();
       }
 
-      // Factory 高位涉水喉 scale/visibility transition (shared materials → zero shader recompile)
       snorkelAnim = THREE.MathUtils.damp(snorkelAnim, targetSnorkelOn ? 1 : 0, 7.5, dt);
-      const sSmooth = snorkelAnim * snorkelAnim * (3 - 2 * snorkelAnim);
-      snorkelGroup.scale.setScalar(Math.max(0.01, sSmooth));
-      snorkelGroup.visible = snorkelAnim > 0.015;
+      syncSnorkelPose();
     },
     updateKinematics: (
       dt: number,
