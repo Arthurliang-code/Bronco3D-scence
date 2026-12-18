@@ -126,12 +126,15 @@ export interface I18nDict {
     vehicle: string;
     time: string;
     configurator: string;
+    environment: string;
     vehicleCompact: string;
     timeCompact: string;
   };
   configurator: {
     panelAria: string;
     openInConfigurator: string;
+    licensePlateLabel: string;
+    licensePlatePlaceholder: string;
     categories: {
       paint: string;
       powertrain: string;
@@ -271,6 +274,13 @@ export interface I18nDict {
     guide: string;
     guideTitle: string;
     guideAria: string;
+  };
+  dock: {
+    openWorkbench: string;
+    openWorkbenchCompact: string;
+    collapseWorkbench: string;
+    expandSheet: string;
+    quickControls: string;
   };
   photo: {
     showBar: string;
@@ -453,12 +463,15 @@ export const I18N: Record<Locale, I18nDict> = {
       vehicle: '车辆配置',
       time: '昼夜时间',
       configurator: '选配',
+      environment: '环境',
       vehicleCompact: '车辆',
       timeCompact: '昼夜',
     },
     configurator: {
       panelAria: '车辆官方选配器',
       openInConfigurator: '选配与分享',
+      licensePlateLabel: '定制车牌',
+      licensePlatePlaceholder: '最多 8 位字符',
       categories: {
         paint: '外观漆面',
         powertrain: '动力总成',
@@ -666,6 +679,13 @@ export const I18N: Record<Locale, I18nDict> = {
       guideTitle: '操作指南 (? 或 F1)',
       guideAria: '打开操作指南',
     },
+    dock: {
+      openWorkbench: '选配与控制',
+      openWorkbenchCompact: '选配 / 控制',
+      collapseWorkbench: '收起面板',
+      expandSheet: '展开控制',
+      quickControls: '快捷机位与环境',
+    },
     photo: {
       showBar: '显示摄影栏',
       resume: '继续',
@@ -714,38 +734,38 @@ export const I18N: Record<Locale, I18nDict> = {
       },
       quickstart: {
         biomesTitle: '地形场景切换（沙漠 / 森林 / 雪地）',
-        biomesBodyPrefix: '底部控制栏顶部的',
+        biomesBodyPrefix: '右侧工作台「环境」页（手机竖屏为底部折叠面板）中的',
         biomesBodyMid: '三段地形按钮是唯一入口，点击即直达莫哈韦沙漠、常绿森林或高山雪原，目标地形立即高亮；按',
         biomesBodySuffix: '可依次循环三生态。切换过程中地形胶囊底边会亮起进度光条，完成后自动隐去。',
         biomesOrbitNote: '除「驾驶舱」外，均支持鼠标左键拖拽旋转、滚轮缩放镜头。',
         vehiclesTitle: '双车无缝切换：烈马 ↔ 大道敢探者',
         vehiclesBullets: [
-          '控制栏顶部「车型切换」是唯一入口：烈马 Bronco / 大道 敢探者，位姿与车速无缝延续',
+          '右侧工作台「选配」页顶部的「车型切换」是唯一入口：烈马 Bronco / 大道 敢探者，位姿与车速无缝延续',
           '江铃福特烈马：专属 G.O.A.T. 四模式 + 拆硬顶 / 拆车门敞篷越野',
           '江铃大道 敢探者：专属 ATS 六模式 + 蠕行 + 坦克掉头',
         ],
-        vehiclesPaintNote: '「车辆配置」页只展示当前车型：烈马 5 色官方漆 / 大道 7 色原厂官方漆（珠光白 · 银砂黑 · 流沙棕 · 宇境灰 · 琥珀黄 · 闪耀银 · 云母绿）。',
+        vehiclesPaintNote: '「选配」页只展示当前车型：烈马 5 色官方漆 / 大道 7 色原厂官方漆（珠光白 · 银砂黑 · 流沙棕 · 宇境灰 · 琥珀黄 · 闪耀银 · 云母绿），并可选装轮毂轮胎与定制车牌（最多 8 位）。',
         vehiclesDadaoNote:
-          '大道「车辆配置」还可切换 蓝焰 MAX 2.5T 柴油 / 2.3T 汽油 动力、K-Man 氮气减振（舒适 / 穿越 / 极限升高）以及 大道魔盒、尾门抽屉、高位涉水喉 原厂拓展套件。',
+          '大道「选配」页还可切换 蓝焰 MAX 2.5T 柴油 / 2.3T 汽油 动力、K-Man 氮气减振（舒适 / 穿越 / 极限升高）以及 大道魔盒、尾门抽屉、高位涉水喉 原厂拓展套件。',
         cameraTitle: '6 大机位与电影摄影模式',
-        cameraBodyPrefix: '底行提供 主视角 · 追尾 · 侧面 · 航拍 · 驾驶舱 · 悬架 六大机位；点击右上',
+        cameraBodyPrefix: '底部悬浮机位与快捷开关条提供 主视角 · 追尾 · 侧面 · 航拍 · 驾驶舱 · 悬架 六大机位；点击快捷条中的',
         cameraBodyMid: '或按',
         cameraBodySuffix: '进入摄影模式，支持定格画面、24°–72° FOV 变焦与 全屏 / 16:9 / 21:9 PNG 导出。',
         audioTitle: '音效、遥测与物理碰撞反馈',
-        audioBodyPrefix: '点击右下「音效」解锁引擎、风雪与篝火声；按',
+        audioBodyPrefix: '点击底部悬浮快捷开关条中的「音效」解锁引擎、风雪与篝火声；按',
         audioBodySuffix: '随时鸣响江铃双音越野喇叭。',
         audioTelemetryNote:
           '右上遥测显示车速、俯仰/侧倾角及当前车型专属模式（烈马 G.O.A.T. / 大道 ATS + 蠕行 + 掉头 + 动力）；擦碰岩石、树木、仙人掌、灌木时会弹出中文碰撞强度条与粒子冲击波。',
       },
       shortcuts: {
         plateBannerPrefix: '在「',
-        plateBannerHighlight: '车辆配置 → 车牌',
+        plateBannerHighlight: '选配 → 定制车牌',
         plateBannerSuffix: '」输入自定义车牌时，单键快捷键会自动暂停响应，避免误触。',
         items: [
           {
             keys: ['Space'],
             action: '沙漠 → 森林 → 雪地 三生态循环',
-            note: '也可点击控制栏顶部地形按钮直达目标地形',
+            note: '也可在右侧工作台「环境」页点击地形按钮直达目标地形',
           },
           {
             keys: ['W', 'A', 'S', 'D'],
@@ -779,7 +799,7 @@ export const I18N: Record<Locale, I18nDict> = {
           },
           {
             keys: ['H'],
-            action: '收起 / 展开底部控制栏',
+            action: '收起 / 展开右侧工作台（手机竖屏为底部折叠面板）',
             note: '摄影模式下改为隐藏 / 显示摄影栏',
           },
           {
@@ -921,7 +941,7 @@ export const I18N: Record<Locale, I18nDict> = {
         campBroncoDesc:
           '江铃福特烈马：点击「露营」展开车顶帐篷、侧边天幕与石圈篝火，状态条提示「车顶露营营地已展开」。',
         campDadaoDesc:
-          '江铃大道 敢探者：可在「车辆配置」独立切换 大道魔盒 / 龙门架 与 尾门抽屉；点击「露营」联动开启货箱帐篷、220V 外放电泛光灯与雪地/林间营火。',
+          '江铃大道 敢探者：可在「选配」页独立切换 大道魔盒 / 龙门架 与 尾门抽屉；点击「露营」联动开启货箱帐篷、220V 外放电泛光灯与雪地/林间营火。',
         campRoofNote:
           '提示：烈马开启露营时会自动装回硬顶；大道开启「蠕行」时会自动收起露营恢复行驶。',
       },
@@ -930,9 +950,9 @@ export const I18N: Record<Locale, I18nDict> = {
           title: '大道魔盒高山雪原露营',
           tag: '大道敢探者',
           steps: [
-            '切换至「大道 敢探者」，地形选择「雪地」，「昼夜时间」选「日落」或「夜晚」',
-            '在「车辆配置」加装 大道魔盒、打开 尾门抽屉，车漆选 闪耀银 或 流沙棕',
-            '点击「露营」并开启「天气」「灯光」「音效」，切「主视角」欣赏风雪与 220V 营地灯光',
+            '切换至「大道 敢探者」，在「环境」页选择「雪地」地形与「日落」或「夜晚」时段',
+            '在「选配」页加装 大道魔盒、打开 尾门抽屉，车漆选 闪耀银 或 流沙棕',
+            '在底部悬浮快捷条点击「露营」并开启「天气」「灯光」「音效」，切「主视角」欣赏风雪与 220V 营地灯光',
           ],
         },
         {
@@ -948,7 +968,7 @@ export const I18N: Record<Locale, I18nDict> = {
           title: '烈马敞篷巴哈沙丘漂移',
           tag: 'G.O.A.T. 越野',
           steps: [
-            '切换至「烈马 Bronco」+「沙漠」地形，「车辆配置」选 赛博橙 并开启「拆硬顶」+「拆车门」',
+            '切换至「烈马 Bronco」+「沙漠」地形，在「选配」页选 赛博橙 并开启「拆硬顶」+「拆车门」',
             '驾驶模式切「手动驾驶」，G.O.A.T. 选「巴哈」，开启「音效」听高亢声浪',
             '按 W 冲上沙丘，配合 Shift + A/D 拉起手刹漂移，感受漫天沙雾与障碍碰撞物理',
           ],
@@ -957,8 +977,8 @@ export const I18N: Record<Locale, I18nDict> = {
           title: '黄金日落 21:9 电影大片',
           tag: '摄影出片',
           steps: [
-            '点击「森林」或「雪地」在地形过渡瞬间按下「摄影」(C)',
-            '「昼夜时间」调至「日落 (18:12)」，在「车辆配置」自定义 8 位车牌并开启「灯光」',
+            '在「环境」页点击「森林」或「雪地」，在地形过渡瞬间按下底部悬浮快捷条「摄影」(C)',
+            '在「环境」页将时间调至「日落 (18:12)」，在「选配」页定制车牌并开启「灯光」',
             '按 P 冻结动作 → 调 FOV 至 32°、比例选 21:9 → 点击「保存 PNG」导出高清大片',
           ],
         },
@@ -1051,12 +1071,15 @@ export const I18N: Record<Locale, I18nDict> = {
       vehicle: 'Vehicle',
       time: 'Time',
       configurator: 'Build',
+      environment: 'World',
       vehicleCompact: 'Truck',
       timeCompact: 'Time',
     },
     configurator: {
       panelAria: 'Vehicle configurator',
       openInConfigurator: 'Build & Share',
+      licensePlateLabel: 'License Plate',
+      licensePlatePlaceholder: 'Up to 8 chars',
       categories: {
         paint: 'Exterior Paint',
         powertrain: 'Powertrain',
@@ -1264,6 +1287,13 @@ export const I18N: Record<Locale, I18nDict> = {
       guideTitle: 'Quick Guide (? or F1)',
       guideAria: 'Open Quick Guide',
     },
+    dock: {
+      openWorkbench: 'Build & Controls',
+      openWorkbenchCompact: 'Controls',
+      collapseWorkbench: 'Collapse',
+      expandSheet: 'Open',
+      quickControls: 'Camera & Quick Controls',
+    },
     photo: {
       showBar: 'Show Photo Bar',
       resume: 'Resume',
@@ -1312,38 +1342,38 @@ export const I18N: Record<Locale, I18nDict> = {
       },
       quickstart: {
         biomesTitle: 'Terrain Selector (Desert / Forest / Snow)',
-        biomesBodyPrefix: 'The three terrain buttons at the top of the bottom dock are the',
+        biomesBodyPrefix: 'The three terrain buttons in the World tab of the right-side workbench (a bottom collapsible sheet on portrait phones) are the',
         biomesBodyMid: 'single entry point: tap one to morph straight to Mojave Desert, Evergreen Forest, or Alpine Snow with the destination highlighted instantly; press',
         biomesBodySuffix: 'to cycle all three. A glowing progress line under the terrain pill tracks the morph and fades out when it completes.',
         biomesOrbitNote: 'Drag to orbit and scroll to zoom in every camera preset except Cockpit.',
         vehiclesTitle: 'Seamless Swap: Ford Bronco ↔ JMC Dadao',
         vehiclesBullets: [
-          'The Vehicle selector at the top of the dock is the single entry point: Ford Bronco / JMC Dadao without losing speed or pose',
+          'The Vehicle selector at the top of the Build tab is the single entry point: Ford Bronco / JMC Dadao without losing speed or pose',
           'Ford Bronco: exclusive 4-mode G.O.A.T. dial + modular Roof Off / Doors Off open-air kit',
           'JMC Dadao Explorer: exclusive 6-mode ATS + Crawl Control + Tank Turn',
         ],
-        vehiclesPaintNote: 'The Vehicle tab only shows the active truck: 5 Bronco finishes or the 7 official JMC Dadao paints (Pearl White · Silver Sand Black · Quicksand Brown · Yujing Gray · Amber Yellow · Shining Silver · Mica Green).',
+        vehiclesPaintNote: 'The Build tab only shows the active truck: 5 Bronco finishes or the 7 official JMC Dadao paints (Pearl White · Silver Sand Black · Quicksand Brown · Yujing Gray · Amber Yellow · Shining Silver · Mica Green), plus wheels & tires and a custom license plate (up to 8 chars).',
         vehiclesDadaoNote:
-          'On the Dadao Vehicle tab you can also pick the 2.5T Diesel / 2.3T Gas powertrain, K-Man nitrogen dampers (Comfort / Overland / Extreme Lift), and the Dadao Mobox, tailgate drawers, and raised snorkel factory kit.',
+          'On the Dadao Build tab you can also pick the 2.5T Diesel / 2.3T Gas powertrain, K-Man nitrogen dampers (Comfort / Overland / Extreme Lift), and the Dadao Mobox, tailgate drawers, and raised snorkel factory kit.',
         cameraTitle: '6 Camera Presets & Photo Mode',
-        cameraBodyPrefix: 'Switch Hero 3/4 · Chase · Profile · Aerial · Cockpit · Wheel on the bottom row; tap Photo in the top-right strip',
+        cameraBodyPrefix: 'Switch Hero 3/4 · Chase · Profile · Aerial · Cockpit · Wheel on the floating bottom camera & quick-toggle bar; tap Photo in the quick bar',
         cameraBodyMid: 'or press',
         cameraBodySuffix: 'for Photo Mode with Freeze, 24°–72° FOV, and Full / 16:9 / 21:9 PNG export.',
         audioTitle: 'Audio, Telemetry & Collision Physics',
-        audioBodyPrefix: 'Toggle Sound to unlock synthesized engine, wind/snow, and campfire audio; press',
+        audioBodyPrefix: 'Toggle Sound in the floating bottom quick-toggle bar to unlock synthesized engine, wind/snow, and campfire audio; press',
         audioBodySuffix: 'anytime for the JMC dual-tone horn.',
         audioTelemetryNote:
           'Top-right telemetry tracks speed, Pitch/Roll, and vehicle-specific drive modes (Bronco G.O.A.T. / Dadao ATS + Crawl + Tank Turn + powertrain). Hitting rocks, trees, cacti, or brush triggers collision physics, debris bursts, and an impact meter.',
       },
       shortcuts: {
         plateBannerPrefix: 'Single-key shortcuts pause automatically while typing in ',
-        plateBannerHighlight: 'Vehicle → Plate',
+        plateBannerHighlight: 'Build → License Plate',
         plateBannerSuffix: ' so editing your license plate never triggers scene actions.',
         items: [
           {
             keys: ['Space'],
             action: 'Cycle Desert → Forest → Snow biomes',
-            note: 'Or tap any terrain button at the top of the dock to morph directly',
+            note: 'Or tap any terrain button in the World tab to morph directly',
           },
           {
             keys: ['W', 'A', 'S', 'D'],
@@ -1377,7 +1407,7 @@ export const I18N: Record<Locale, I18nDict> = {
           },
           {
             keys: ['H'],
-            action: 'Collapse / expand bottom Control Dock',
+            action: 'Collapse / expand the right-side workbench (bottom sheet on portrait phones)',
             note: 'Hides or shows the floating toolbar in Photo Mode',
           },
           {
@@ -1519,7 +1549,7 @@ export const I18N: Record<Locale, I18nDict> = {
         campBroncoDesc:
           'Ford Bronco: Camp deploys the rooftop tent, awning, and stone campfire ring (Overland Camp Deployed).',
         campDadaoDesc:
-          'JMC Dadao Explorer: switch Mobox / Roll Bar and Tailgate drawers independently in the Vehicle tab, or hit Camp for the bed-top tent, 220V external power floodlight, and campfire.',
+          'JMC Dadao Explorer: switch Mobox / Roll Bar and Tailgate drawers independently in the Build tab, or hit Camp for the bed-top tent, 220V external power floodlight, and campfire.',
         campRoofNote:
           'Note: Bronco Camp automatically re-attaches the hardtop roof; enabling Dadao Crawl Control automatically stows Camp to resume driving.',
       },
@@ -1528,9 +1558,9 @@ export const I18N: Record<Locale, I18nDict> = {
           title: 'Alpine Snow Mobox Camp',
           tag: 'JMC Dadao',
           steps: [
-            'Switch to JMC Dadao, select the Snow terrain, and set Time to Sunset or Night',
-            'In the Vehicle tab fit the Dadao Mobox, open the Tailgate drawers, and pick Shining Silver or Quicksand Brown paint',
-            'Tap Camp with Weather, Lights, and Sound on to view the 220V floodlight in snowfall',
+            'Switch to JMC Dadao, then pick the Snow terrain and Sunset or Night time in the World tab',
+            'In the Build tab fit the Dadao Mobox, open the Tailgate drawers, and pick Shining Silver or Quicksand Brown paint',
+            'Tap Camp on the floating bottom quick bar with Weather, Lights, and Sound on to view the 220V floodlight in snowfall',
           ],
         },
         {
@@ -1546,7 +1576,7 @@ export const I18N: Record<Locale, I18nDict> = {
           title: 'Open-Air Bronco Baja Drift',
           tag: 'G.O.A.T. Drive',
           steps: [
-            'Pick Bronco with the Desert terrain, select Cyber Orange, and toggle Roof Off + Doors Off in the Vehicle tab',
+            'Pick Bronco with the Desert terrain, select Cyber Orange, and toggle Roof Off + Doors Off in the Build tab',
             'Switch Drive to Manual + G.O.A.T. Baja and turn on Sound for the V6 exhaust note',
             'Charge up side dunes with W, then hold Shift + A/D to drift and kick up desert plumes',
           ],
@@ -1555,8 +1585,8 @@ export const I18N: Record<Locale, I18nDict> = {
           title: 'Golden Sunset 21:9 Cinema Shot',
           tag: 'Photo Mode',
           steps: [
-            'Trigger a Desert / Forest / Snow terrain morph and hit Photo (C) mid-transition',
-            'Set Time to Sunset (18:12), customize an 8-char Plate in the Vehicle tab, and turn on Lights',
+            'Trigger a Desert / Forest / Snow terrain morph from the World tab and hit Photo (C) on the floating bottom quick bar mid-transition',
+            'Set Time to Sunset (18:12) in the World tab, customize an 8-char License Plate in the Build tab, and turn on Lights',
             'Press P to freeze motion, set FOV to 32°, pick 21:9 framing, and click Capture PNG',
           ],
         },
