@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { VehicleConfig } from '../types/catalog';
+import {
+  VEHICLE_WHEEL_RADIUS,
+  type RimStyleId,
+  type TireSpecId,
+  type VehicleConfig,
+} from '../types/catalog';
 import { BRONCO_PAINTS, GOAT_MODE_MAP, type GoatModeId, type PaintFinish } from '../types/scene';
 import type { ProceduralTexturePack } from './textures';
 import {
@@ -144,7 +149,9 @@ export function createBroncoModel(
     }),
   );
 
-  const tireTreadMat = trackMat(
+  // 35" M/T and 32" A/T tire material pairs share identical MeshStandardMaterial
+  // channel setup (both bumpMap-driven) so SKU swaps never trigger shader recompiles.
+  const tireTreadMatMt = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x17191c,
       metalness: 0.01,
@@ -155,7 +162,7 @@ export function createBroncoModel(
     }),
   );
 
-  const tireSidewallMat = trackMat(
+  const tireSidewallMatMt = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x1b1d21,
       metalness: 0.02,
@@ -166,12 +173,43 @@ export function createBroncoModel(
     }),
   );
 
+  const tireTreadMatAt = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x1a1c20,
+      metalness: 0.01,
+      roughness: 0.92,
+      envMapIntensity: 0.09,
+      bumpMap: textures.tireTreadAtBump,
+      bumpScale: 0.045,
+    }),
+  );
+
+  const tireSidewallMatAt = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x1d1f23,
+      metalness: 0.02,
+      roughness: 0.90,
+      envMapIntensity: 0.11,
+      bumpMap: textures.tireSidewallAtBump,
+      bumpScale: 0.026,
+    }),
+  );
+
   const rimMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x2e333a,
       metalness: 0.74,
       roughness: 0.36,
       envMapIntensity: 0.45,
+    }),
+  );
+
+  const alloyRimMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xc4cbd3,
+      metalness: 0.88,
+      roughness: 0.27,
+      envMapIntensity: 0.58,
     }),
   );
 
@@ -379,7 +417,19 @@ export function createBroncoModel(
   bodyGroup.rotation.order = 'YXZ';
   root.add(bodyGroup);
 
-  const wheelRadius = 0.49;
+  // Unsprung axle/diff/control-arm assembly lifts with dynamic wheel radius so tire
+  // contact stays flush at local Y = 0 for both 35" M/T and 32" A/T SKUs.
+  const unsprungAxleGroup = new THREE.Group();
+  unsprungAxleGroup.name = 'BroncoUnsprungAxles';
+  root.add(unsprungAxleGroup);
+
+  const baseWheelRadius = VEHICLE_WHEEL_RADIUS.bronco['35-mt'];
+  const atWheelRadius = VEHICLE_WHEEL_RADIUS.bronco['32-at'];
+  let activeTireSpec: TireSpecId = '35-mt';
+  let activeRimStyle: RimStyleId = 'beadlock';
+  let targetWheelRadius = baseWheelRadius;
+  let wheelRadiusCurrent = baseWheelRadius;
+
   const wheelTrackHalf = 0.99;
   const frontAxleZ = -1.36;
   const rearAxleZ = 1.24;
@@ -409,20 +459,20 @@ export function createBroncoModel(
   const rearAxleGeo = trackGeo(new THREE.CylinderGeometry(0.062, 0.062, 1.88, 14));
   rearAxleGeo.rotateZ(Math.PI / 2);
   const rearAxle = new THREE.Mesh(rearAxleGeo, powdercoatSteelMat);
-  rearAxle.position.set(0, wheelRadius, rearAxleZ);
-  root.add(rearAxle);
+  rearAxle.position.set(0, baseWheelRadius, rearAxleZ);
+  unsprungAxleGroup.add(rearAxle);
 
   const diffGeo = trackGeo(new THREE.SphereGeometry(0.15, 16, 12));
   const rearDiff = new THREE.Mesh(diffGeo, powdercoatSteelMat);
-  rearDiff.position.set(0.12, wheelRadius, rearAxleZ);
-  root.add(rearDiff);
+  rearDiff.position.set(0.12, baseWheelRadius, rearAxleZ);
+  unsprungAxleGroup.add(rearDiff);
 
   // Driveshaft connecting center transfer case to rear differential
   const driveShaftGeo = trackGeo(new THREE.CylinderGeometry(0.036, 0.036, 1.38, 10));
   driveShaftGeo.rotateX(Math.PI / 2 - 0.12);
   const driveShaft = new THREE.Mesh(driveShaftGeo, powdercoatSteelMat);
   driveShaft.position.set(0.06, 0.56, 0.58);
-  root.add(driveShaft);
+  unsprungAxleGroup.add(driveShaft);
 
   // Front IFS lower control arms + CV shafts
   const armGeo = trackGeo(new THREE.BoxGeometry(0.56, 0.055, 0.18));
@@ -430,18 +480,18 @@ export function createBroncoModel(
   cvGeo.rotateZ(Math.PI / 2);
   for (const side of [-1, 1]) {
     const lca = new THREE.Mesh(armGeo, powdercoatSteelMat);
-    lca.position.set(side * 0.64, wheelRadius - 0.05, frontAxleZ);
+    lca.position.set(side * 0.64, baseWheelRadius - 0.05, frontAxleZ);
     lca.rotation.z = side * -0.1;
-    root.add(lca);
+    unsprungAxleGroup.add(lca);
 
     const cv = new THREE.Mesh(cvGeo, rubberSealMat);
-    cv.position.set(side * 0.64, wheelRadius + 0.02, frontAxleZ);
-    root.add(cv);
+    cv.position.set(side * 0.64, baseWheelRadius + 0.02, frontAxleZ);
+    unsprungAxleGroup.add(cv);
   }
   const frontDiff = new THREE.Mesh(diffGeo, powdercoatSteelMat);
   frontDiff.scale.setScalar(0.85);
-  frontDiff.position.set(-0.12, wheelRadius + 0.02, frontAxleZ);
-  root.add(frontDiff);
+  frontDiff.position.set(-0.12, baseWheelRadius + 0.02, frontAxleZ);
+  unsprungAxleGroup.add(frontDiff);
 
   // Authentic Helical Bilstein-style Coilover Shock Absorbers (TubeGeometry spring helix!)
   const coilPts: THREE.Vector3[] = [];
@@ -1602,52 +1652,100 @@ export function createBroncoModel(
   // 10. AUTOMOTIVE 35" SASQUATCH WHEELS (3D KNOBBY LUGS + FORGED BEADLOCK + BRAKES)
   // =========================================================================
   const tireHalfW = 0.185;
-  // Lathe tire carcass
-  const tirePoints = [
-    new THREE.Vector2(0.285, -tireHalfW * 0.86),
-    new THREE.Vector2(0.415, -tireHalfW),
-    new THREE.Vector2(0.472, -tireHalfW * 0.90),
-    new THREE.Vector2(wheelRadius - 0.012, -tireHalfW * 0.72),
-    new THREE.Vector2(wheelRadius - 0.012, tireHalfW * 0.72),
-    new THREE.Vector2(0.472, tireHalfW * 0.90),
-    new THREE.Vector2(0.415, tireHalfW),
-    new THREE.Vector2(0.285, tireHalfW * 0.86),
-  ];
-  const tireCarcassGeo = new THREE.LatheGeometry(tirePoints, 32);
-  tireCarcassGeo.rotateZ(Math.PI / 2);
+  const atTireHalfW = tireHalfW * 0.90;
 
-  // Merge lathe carcass + 3D molded shoulder & center knobby tread blocks into one fast BufferGeometry
-  const tireCompleteParts: THREE.BufferGeometry[] = [prepNonIndexed(tireCarcassGeo, true)];
-  const lugCount = 24;
-  for (let i = 0; i < lugCount; i++) {
-    const ang = (i / lugCount) * Math.PI * 2;
-    const altAng = ang + Math.PI / lugCount;
+  const buildTireGeometry = (
+    radius: number,
+    halfW: number,
+    isAt: boolean,
+  ): THREE.BufferGeometry => {
+    // Lathe tire carcass (17" bead seat unchanged; outer shoulder scales with SKU radius)
+    const tirePoints = isAt
+      ? [
+          new THREE.Vector2(0.285, -halfW * 0.86),
+          new THREE.Vector2(0.408, -halfW),
+          new THREE.Vector2(radius - 0.028, -halfW * 0.90),
+          new THREE.Vector2(radius - 0.012, -halfW * 0.72),
+          new THREE.Vector2(radius - 0.012, halfW * 0.72),
+          new THREE.Vector2(radius - 0.028, halfW * 0.90),
+          new THREE.Vector2(0.408, halfW),
+          new THREE.Vector2(0.285, halfW * 0.86),
+        ]
+      : [
+          new THREE.Vector2(0.285, -halfW * 0.86),
+          new THREE.Vector2(0.415, -halfW),
+          new THREE.Vector2(0.472, -halfW * 0.90),
+          new THREE.Vector2(radius - 0.012, -halfW * 0.72),
+          new THREE.Vector2(radius - 0.012, halfW * 0.72),
+          new THREE.Vector2(0.472, halfW * 0.90),
+          new THREE.Vector2(0.415, halfW),
+          new THREE.Vector2(0.285, halfW * 0.86),
+        ];
+    const tireCarcassGeo = new THREE.LatheGeometry(tirePoints, 32);
+    tireCarcassGeo.rotateZ(Math.PI / 2);
 
-    // Outer left & right aggressive staggered shoulder lugs (gives unmistakable off-road silhouette!)
-    for (const side of [-1, 1]) {
-      const a = side < 0 ? ang : altAng;
-      const lug = new THREE.BoxGeometry(0.115, 0.032, 0.068);
-      lug.translate(side * 0.105, wheelRadius - 0.01, 0);
-      lug.rotateX(a);
-      tireCompleteParts.push(prepNonIndexed(lug, true));
+    const tireCompleteParts: THREE.BufferGeometry[] = [prepNonIndexed(tireCarcassGeo, true)];
+
+    if (isAt) {
+      // 32" A/T: tighter, smoother all-terrain shoulder & center blocks
+      const lugCount = 32;
+      for (let i = 0; i < lugCount; i++) {
+        const ang = (i / lugCount) * Math.PI * 2;
+        const altAng = ang + Math.PI / lugCount;
+        for (const side of [-1, 1]) {
+          const a = side < 0 ? ang : altAng;
+          const lug = new THREE.BoxGeometry(0.082, 0.022, 0.052);
+          lug.translate(side * 0.115, radius - 0.011, 0);
+          lug.rotateX(a);
+          tireCompleteParts.push(prepNonIndexed(lug, true));
+        }
+        const cLug = new THREE.BoxGeometry(0.078, 0.020, 0.056);
+        cLug.translate((i % 2 === 0 ? 1 : -1) * 0.014, radius - 0.010, 0);
+        cLug.rotateX(ang + 0.05);
+        tireCompleteParts.push(prepNonIndexed(cLug, true));
+      }
+    } else {
+      // 35" M/T: wide, aggressive 3D mud-terrain shoulder & center blocks
+      const lugCount = 24;
+      for (let i = 0; i < lugCount; i++) {
+        const ang = (i / lugCount) * Math.PI * 2;
+        const altAng = ang + Math.PI / lugCount;
+        for (const side of [-1, 1]) {
+          const a = side < 0 ? ang : altAng;
+          const lug = new THREE.BoxGeometry(0.115, 0.032, 0.068);
+          lug.translate(side * 0.105, radius - 0.01, 0);
+          lug.rotateX(a);
+          tireCompleteParts.push(prepNonIndexed(lug, true));
+        }
+        const cLug = new THREE.BoxGeometry(0.095, 0.028, 0.072);
+        cLug.translate((i % 2 === 0 ? 1 : -1) * 0.018, radius - 0.008, 0);
+        cLug.rotateX(ang + 0.06);
+        tireCompleteParts.push(prepNonIndexed(cLug, true));
+      }
     }
-    // Center staggered mud-terrain tread block
-    const cLug = new THREE.BoxGeometry(0.095, 0.028, 0.072);
-    cLug.translate((i % 2 === 0 ? 1 : -1) * 0.018, wheelRadius - 0.008, 0);
-    cLug.rotateX(ang + 0.06);
-    tireCompleteParts.push(prepNonIndexed(cLug, true));
-  }
-  const tireCompleteGeo = trackGeo(mergeGeometries(tireCompleteParts, false));
-  for (const p of tireCompleteParts) p.dispose();
 
-  // Textured sidewall discs (carry the radial 35x12.50R17 sidewall armor bump map!)
+    const merged = trackGeo(mergeGeometries(tireCompleteParts, false));
+    for (const p of tireCompleteParts) p.dispose();
+    return merged;
+  };
+
+  const tireCompleteGeoMt = buildTireGeometry(baseWheelRadius, tireHalfW, false);
+  const tireCompleteGeoAt = buildTireGeometry(atWheelRadius, atTireHalfW, true);
+
+  // Textured sidewall discs (carry the radial sidewall bump maps; outer radius tracks each SKU)
   // All wheel part geometries are authored in RIGHT-side wheel space (outer face toward +X) with
   // their offsets baked in, so left-side instances only need a PI flip about Y.
-  const sidewallRingGeo = trackGeo(new THREE.RingGeometry(0.29, 0.465, 32));
-  sidewallRingGeo.rotateY(Math.PI / 2);
-  sidewallRingGeo.translate(tireHalfW - 0.004, 0, 0);
+  const buildSidewallRingGeo = (outerRadius: number, halfW: number): THREE.BufferGeometry => {
+    const g = trackGeo(new THREE.RingGeometry(0.29, outerRadius, 32));
+    g.rotateY(Math.PI / 2);
+    g.translate(halfW - 0.004, 0, 0);
+    return g;
+  };
 
-  // Watertight deep-dish hollow forged rim barrel + 6 split-V spokes + beadlock ring + 16 3D beadlock bolts + 6 lug nuts
+  const sidewallRingGeoMt = buildSidewallRingGeo(0.465, tireHalfW);
+  const sidewallRingGeoAt = buildSidewallRingGeo(atWheelRadius - 0.025, atTireHalfW);
+
+  // Shared watertight deep-dish 17" hollow rim barrel (same inner diameter for both SKUs)
   const rimBarrelProfile = [
     new THREE.Vector2(0.04, 0.108),
     new THREE.Vector2(0.256, 0.108),
@@ -1663,26 +1761,34 @@ export function createBroncoModel(
   beadlockRingGeo.rotateY(Math.PI / 2);
   beadlockRingGeo.translate(0.138, 0, 0);
 
-  // Merge 16 3D hex beadlock bolts + 6 lug nuts into one fast mesh per wheel
-  const boltParts: THREE.BufferGeometry[] = [];
-  for (let i = 0; i < 16; i++) {
-    const a = (i / 16) * Math.PI * 2;
-    const b = new THREE.CylinderGeometry(0.009, 0.009, 0.018, 6);
-    b.rotateZ(Math.PI / 2);
-    b.translate(0.152, Math.cos(a) * 0.285, Math.sin(a) * 0.285);
-    boltParts.push(prepNonIndexed(b));
-  }
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2;
-    const nut = new THREE.CylinderGeometry(0.013, 0.013, 0.028, 6);
-    nut.rotateZ(Math.PI / 2);
-    nut.translate(0.085, Math.cos(a) * 0.072, Math.sin(a) * 0.072);
-    boltParts.push(prepNonIndexed(nut));
-  }
-  const wheelBoltsGeo = trackGeo(mergeGeometries(boltParts, false));
-  for (const p of boltParts) p.dispose();
+  // Beadlock: 16 3D hex beadlock bolts + 6 lug nuts; factory-alloy: 6 center lug nuts only
+  const buildWheelBoltsGeo = (includeBeadlockBolts: boolean): THREE.BufferGeometry => {
+    const boltParts: THREE.BufferGeometry[] = [];
+    if (includeBeadlockBolts) {
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2;
+        const b = new THREE.CylinderGeometry(0.009, 0.009, 0.018, 6);
+        b.rotateZ(Math.PI / 2);
+        b.translate(0.152, Math.cos(a) * 0.285, Math.sin(a) * 0.285);
+        boltParts.push(prepNonIndexed(b));
+      }
+    }
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const nut = new THREE.CylinderGeometry(0.013, 0.013, 0.028, 6);
+      nut.rotateZ(Math.PI / 2);
+      nut.translate(0.085, Math.cos(a) * 0.072, Math.sin(a) * 0.072);
+      boltParts.push(prepNonIndexed(nut));
+    }
+    const merged = trackGeo(mergeGeometries(boltParts, false));
+    for (const p of boltParts) p.dispose();
+    return merged;
+  };
 
-  // Merge 6 sculpted split-V alloy spokes + rim barrel into one fast mesh per wheel
+  const wheelBoltsGeoBeadlock = buildWheelBoltsGeo(true);
+  const wheelBoltsGeoAlloy = buildWheelBoltsGeo(false);
+
+  // Beadlock rim: forged 6 split-V spokes merged with the rim barrel
   const spokeParts: THREE.BufferGeometry[] = [prepNonIndexed(rimBarrelGeo.clone())];
   for (let i = 0; i < 6; i++) {
     const baseA = (i / 6) * Math.PI * 2;
@@ -1693,8 +1799,26 @@ export function createBroncoModel(
       spokeParts.push(prepNonIndexed(sp));
     }
   }
-  const spokesGeo = trackGeo(mergeGeometries(spokeParts, false));
+  const spokesGeoBeadlock = trackGeo(mergeGeometries(spokeParts, false));
   for (const p of spokeParts) p.dispose();
+
+  // Factory-alloy rim: modern machined dual-5-spoke (5 twin-spoke pairs) + stepped machined lip
+  const alloyParts: THREE.BufferGeometry[] = [prepNonIndexed(rimBarrelGeo.clone())];
+  const alloyLip = new THREE.TorusGeometry(0.282, 0.013, 8, 28);
+  alloyLip.rotateY(Math.PI / 2);
+  alloyLip.translate(0.132, 0, 0);
+  alloyParts.push(prepNonIndexed(alloyLip));
+  for (let i = 0; i < 5; i++) {
+    const baseA = (i / 5) * Math.PI * 2;
+    for (const sgn of [-1, 1]) {
+      const sp = new THREE.BoxGeometry(0.036, 0.226, 0.030);
+      sp.translate(0.09, 0.166, sgn * 0.034);
+      sp.rotateX(baseA + sgn * 0.085);
+      alloyParts.push(prepNonIndexed(sp));
+    }
+  }
+  const spokesGeoAlloy = trackGeo(mergeGeometries(alloyParts, false));
+  for (const p of alloyParts) p.dispose();
 
   const hubCapGeo = trackGeo(new THREE.CylinderGeometry(0.052, 0.058, 0.09, 16));
   hubCapGeo.rotateZ(Math.PI / 2);
@@ -1706,27 +1830,31 @@ export function createBroncoModel(
 
   const caliperGeo = trackGeo(new THREE.BoxGeometry(0.075, 0.15, 0.095));
 
-  // Static right-side wheel assembly (used only by the tailgate-mounted spare, which stays a
-  // plain mesh so its parts still fold into the bodyGroup same-material merge buckets)
-  function buildStaticWheel(): THREE.Group {
-    const wheelGroup = new THREE.Group();
-
-    const tireMesh = new THREE.Mesh(tireCompleteGeo, tireTreadMat);
-    tireMesh.castShadow = true;
-    tireMesh.receiveShadow = true;
-    wheelGroup.add(tireMesh);
-
-    wheelGroup.add(new THREE.Mesh(sidewallRingGeo, tireSidewallMat));
-    wheelGroup.add(new THREE.Mesh(rotorGeo, brakeRotorMat));
-    wheelGroup.add(new THREE.Mesh(beadlockRingGeo, beadlockRingMat));
-    wheelGroup.add(new THREE.Mesh(spokesGeo, rimMat));
-    wheelGroup.add(new THREE.Mesh(wheelBoltsGeo, chromeMat));
-    wheelGroup.add(new THREE.Mesh(hubCapGeo, brushedAluMat));
-    return wheelGroup;
-  }
-
   // Full-size Rear Tailgate Mounted Spare Tire & Backup Camera Hub!
-  const spareWheel = buildStaticWheel();
+  // Excluded from static body merging so its meshes stay SKU-syncable with the 4 road wheels.
+  const spareWheel = new THREE.Group();
+  spareWheel.name = 'BroncoSpareWheel';
+
+  const spareTireMesh = new THREE.Mesh(tireCompleteGeoMt, tireTreadMatMt);
+  spareTireMesh.castShadow = true;
+  spareTireMesh.receiveShadow = true;
+  spareWheel.add(spareTireMesh);
+
+  const spareSidewallMesh = new THREE.Mesh(sidewallRingGeoMt, tireSidewallMatMt);
+  spareWheel.add(spareSidewallMesh);
+  spareWheel.add(new THREE.Mesh(rotorGeo, brakeRotorMat));
+
+  const spareBeadlockMesh = new THREE.Mesh(beadlockRingGeo, beadlockRingMat);
+  spareWheel.add(spareBeadlockMesh);
+
+  const spareSpokesMesh = new THREE.Mesh(spokesGeoBeadlock, rimMat);
+  spareWheel.add(spareSpokesMesh);
+
+  const spareBoltsMesh = new THREE.Mesh(wheelBoltsGeoBeadlock, chromeMat);
+  spareWheel.add(spareBoltsMesh);
+
+  spareWheel.add(new THREE.Mesh(hubCapGeo, brushedAluMat));
+
   spareWheel.rotation.y = -Math.PI / 2;
   spareWheel.position.set(0.14, 1.24, 2.22);
   spareWheel.scale.setScalar(0.95);
@@ -1742,13 +1870,13 @@ export function createBroncoModel(
 
   // 4 Road Wheels + Stationary Red Brake Calipers via InstancedMesh
   // (7 wheel parts + calipers = 8 draw calls for all 4 corners instead of 32)
-  const tiresInstanced = new THREE.InstancedMesh(tireCompleteGeo, tireTreadMat, 4);
+  const tiresInstanced = new THREE.InstancedMesh(tireCompleteGeoMt, tireTreadMatMt, 4);
   tiresInstanced.castShadow = true;
   tiresInstanced.receiveShadow = true;
   tiresInstanced.frustumCulled = false;
   root.add(tiresInstanced);
 
-  const sidewallsInstanced = new THREE.InstancedMesh(sidewallRingGeo, tireSidewallMat, 4);
+  const sidewallsInstanced = new THREE.InstancedMesh(sidewallRingGeoMt, tireSidewallMatMt, 4);
   sidewallsInstanced.frustumCulled = false;
   root.add(sidewallsInstanced);
 
@@ -1760,11 +1888,11 @@ export function createBroncoModel(
   beadlocksInstanced.frustumCulled = false;
   root.add(beadlocksInstanced);
 
-  const spokesInstanced = new THREE.InstancedMesh(spokesGeo, rimMat, 4);
+  const spokesInstanced = new THREE.InstancedMesh(spokesGeoBeadlock, rimMat, 4);
   spokesInstanced.frustumCulled = false;
   root.add(spokesInstanced);
 
-  const wheelBoltsInstanced = new THREE.InstancedMesh(wheelBoltsGeo, chromeMat, 4);
+  const wheelBoltsInstanced = new THREE.InstancedMesh(wheelBoltsGeoBeadlock, chromeMat, 4);
   wheelBoltsInstanced.frustumCulled = false;
   root.add(wheelBoltsInstanced);
 
@@ -1786,6 +1914,7 @@ export function createBroncoModel(
   let wheelSpin = 0;
 
   const updateWheelInstances = (steer: number) => {
+    const deltaR = wheelRadiusCurrent - baseWheelRadius;
     for (let i = 0; i < 4; i++) {
       const wd = wheelDefs[i];
       const wheelSteer = wd.isFront ? steer : 0;
@@ -1800,7 +1929,7 @@ export function createBroncoModel(
       }
       _wheelQuat.multiply(_spinQuat);
 
-      _wheelPos.set(wd.x, wheelRadius, wd.z);
+      _wheelPos.set(wd.x, wheelRadiusCurrent, wd.z);
       _wheelMat4.compose(_wheelPos, _wheelQuat, _wheelScale);
 
       tiresInstanced.setMatrixAt(i, _wheelMat4);
@@ -1812,10 +1941,10 @@ export function createBroncoModel(
       hubCapsInstanced.setMatrixAt(i, _wheelMat4);
 
       // Stationary brake calipers (front 2 steer with the knuckle; rear 2 stay aligned with the axle)
-      _calOffset.set(wd.isLeft ? 0.07 : -0.07, 0.04, wd.isFront ? 0.155 : -0.155);
+      _calOffset.set(wd.isLeft ? 0.07 : -0.07, 0.04 + deltaR, wd.isFront ? 0.155 : -0.155);
       _calOffset.applyQuaternion(_steerQuat);
       _calOffset.x += wd.x;
-      _calOffset.y += wheelRadius;
+      _calOffset.y += baseWheelRadius;
       _calOffset.z += wd.z;
       _calMat4.compose(_calOffset, _steerQuat, _wheelScale);
       calipersInstanced.setMatrixAt(i, _calMat4);
@@ -1832,17 +1961,58 @@ export function createBroncoModel(
   };
   updateWheelInstances(0);
 
+  const applyWheelSkuVisuals = (tireSpec: TireSpecId, rimStyle: RimStyleId) => {
+    activeTireSpec = tireSpec;
+    activeRimStyle = rimStyle;
+
+    const isAt = tireSpec === '32-at';
+    const tireGeo = isAt ? tireCompleteGeoAt : tireCompleteGeoMt;
+    const sidewallGeo = isAt ? sidewallRingGeoAt : sidewallRingGeoMt;
+    const treadMat = isAt ? tireTreadMatAt : tireTreadMatMt;
+    const sidewallMat = isAt ? tireSidewallMatAt : tireSidewallMatMt;
+
+    tiresInstanced.geometry = tireGeo;
+    tiresInstanced.material = treadMat;
+    sidewallsInstanced.geometry = sidewallGeo;
+    sidewallsInstanced.material = sidewallMat;
+
+    const isAlloy = rimStyle === 'factory-alloy';
+    const spokesGeo = isAlloy ? spokesGeoAlloy : spokesGeoBeadlock;
+    const spokesMat = isAlloy ? alloyRimMat : rimMat;
+    const boltsGeo = isAlloy ? wheelBoltsGeoAlloy : wheelBoltsGeoBeadlock;
+
+    spokesInstanced.geometry = spokesGeo;
+    spokesInstanced.material = spokesMat;
+    wheelBoltsInstanced.geometry = boltsGeo;
+    beadlocksInstanced.visible = !isAlloy;
+
+    // Keep tailgate spare wheel in lockstep with the 4 road wheels
+    spareTireMesh.geometry = tireGeo;
+    spareTireMesh.material = treadMat;
+    spareSidewallMesh.geometry = sidewallGeo;
+    spareSidewallMesh.material = sidewallMat;
+    spareSpokesMesh.geometry = spokesGeo;
+    spareSpokesMesh.material = spokesMat;
+    spareBoltsMesh.geometry = boltsGeo;
+    spareBeadlockMesh.visible = !isAlloy;
+
+    targetWheelRadius = isAt ? atWheelRadius : baseWheelRadius;
+  };
+
   // =========================================================================
   // 11. MERGE STATIC SAME-MATERIAL SUB-MESHES TO CUT MAIN & SHADOW DRAW CALLS
   // =========================================================================
   // Emissive lamps share material-level emissiveIntensity updates, so matching static lamp
   // meshes (halos, amber DRLs/markers/fog pods, taillights, reverse lamps) merge cleanly!
-  // Static rear spareWheel also merges into matching bodyGroup material buckets.
+  // spareWheel is excluded so its SKU-swappable parts are never baked into body buckets;
+  // unsprungAxleGroup is merged separately so it can lift with dynamic wheelRadius.
   const excludeMaterials = new Set<THREE.Material>([dashScreenMat]);
 
   const excludeObjects = new Set<THREE.Object3D>([
     contactShadowMesh,
     bodyGroup,
+    unsprungAxleGroup,
+    spareWheel,
     removableRoofGroup,
     doorLeftGroup,
     doorRightGroup,
@@ -1868,6 +2038,7 @@ export function createBroncoModel(
 
   mergeStaticMeshesInContainer(root, excludeObjects, excludeMaterials, trackGeo);
   mergeStaticMeshesInContainer(bodyGroup, excludeObjects, excludeMaterials, trackGeo);
+  mergeStaticMeshesInContainer(unsprungAxleGroup, excludeObjects, excludeMaterials, trackGeo);
   mergeStaticMeshesInContainer(removableRoofContent, excludeObjects, excludeMaterials, trackGeo);
   mergeStaticMeshesInContainer(doorLeftGroup.children[0], excludeObjects, excludeMaterials, trackGeo);
   mergeStaticMeshesInContainer(doorRightGroup.children[0], excludeObjects, excludeMaterials, trackGeo);
@@ -1994,6 +2165,21 @@ export function createBroncoModel(
     applyLights();
   };
 
+  const syncWheelRadiusPose = () => {
+    const wheelLiftOffset = wheelRadiusCurrent - baseWheelRadius;
+    unsprungAxleGroup.position.y = wheelLiftOffset;
+    bodyGroup.position.y = currentHeave + wheelLiftOffset;
+    updateWheelInstances(currentSteer);
+  };
+
+  const applyTireAndRim = (tireSpec: TireSpecId, rimStyle: RimStyleId, immediate: boolean) => {
+    applyWheelSkuVisuals(tireSpec, rimStyle);
+    if (immediate) {
+      wheelRadiusCurrent = targetWheelRadius;
+      syncWheelRadiusPose();
+    }
+  };
+
   const setFactoryConfig = (
     cfg: { winch: boolean; roofGear: boolean },
     immediate = false,
@@ -2036,12 +2222,16 @@ export function createBroncoModel(
         }
       }
       const immediate = options?.immediate === true;
+      const tireSpec: TireSpecId = config.tireSpec === '32-at' ? '32-at' : '35-mt';
+      const rimStyle: RimStyleId =
+        config.rimStyle === 'factory-alloy' ? 'factory-alloy' : 'beadlock';
       applyPaint(paint);
       setFactoryConfig(
         { winch: config.bronco.winch, roofGear: config.bronco.roofGear },
         immediate,
       );
       setOpenAir(config.bronco.roofOff, config.bronco.doorsOff, immediate);
+      applyTireAndRim(tireSpec, rimStyle, immediate);
     },
     updateOpenAir: (dt: number) => {
       const prevRoof = roofAnim;
@@ -2079,8 +2269,17 @@ export function createBroncoModel(
       const absSpeed = Math.abs(speed);
       suspTime += dt * (1.1 + absSpeed * 0.65) * goat.suspensionFreq;
 
-      // Spin all 4 tires + rotors accurately by linear travel / wheelRadius
-      wheelSpin += (speed * dt) / wheelRadius;
+      // Smoothly converge dynamic wheel radius (35" M/T 0.490m <-> 32" A/T 0.455m)
+      if (Math.abs(wheelRadiusCurrent - targetWheelRadius) > 0.0001) {
+        wheelRadiusCurrent = THREE.MathUtils.damp(wheelRadiusCurrent, targetWheelRadius, 9.0, dt);
+      } else {
+        wheelRadiusCurrent = targetWheelRadius;
+      }
+      const wheelLiftOffset = wheelRadiusCurrent - baseWheelRadius;
+      unsprungAxleGroup.position.y = wheelLiftOffset;
+
+      // Spin all 4 tires + rotors accurately by linear travel / dynamic wheelRadius
+      wheelSpin += (speed * dt) / Math.max(0.2, wheelRadiusCurrent);
 
       // Smooth front wheel steering & proportional cockpit steering wheel rotation
       currentSteer = THREE.MathUtils.damp(currentSteer, steerAngle, 9, dt);
@@ -2119,7 +2318,7 @@ export function createBroncoModel(
       currentPitch = THREE.MathUtils.damp(currentPitch, targetPitch, 8.5, dt);
       currentDriftYaw = THREE.MathUtils.damp(currentDriftYaw, driftYawOffset, 7.5, dt);
 
-      bodyGroup.position.y = currentHeave;
+      bodyGroup.position.y = currentHeave + wheelLiftOffset;
       bodyGroup.rotation.z = currentRoll;
       bodyGroup.rotation.x = currentPitch;
       bodyGroup.rotation.y = currentDriftYaw;
@@ -2160,7 +2359,9 @@ export function createBroncoModel(
       reverseGlow = state.reverseGlow;
       updateWheelInstances(currentSteer);
       steeringWheelSpin.rotation.z = currentSteer * 3.8;
-      bodyGroup.position.y = currentHeave;
+      const wheelLiftOffset = wheelRadiusCurrent - baseWheelRadius;
+      unsprungAxleGroup.position.y = wheelLiftOffset;
+      bodyGroup.position.y = currentHeave + wheelLiftOffset;
       bodyGroup.rotation.z = currentRoll;
       bodyGroup.rotation.x = currentPitch;
       bodyGroup.rotation.y = currentDriftYaw;
@@ -2168,12 +2369,37 @@ export function createBroncoModel(
     },
     getRearWheelWorldPositions: (leftOut: THREE.Vector3, rightOut: THREE.Vector3) => {
       root.updateWorldMatrix(true, false);
-      leftOut.set(-wheelTrackHalf, wheelRadius, rearAxleZ).applyMatrix4(root.matrixWorld);
-      rightOut.set(wheelTrackHalf, wheelRadius, rearAxleZ).applyMatrix4(root.matrixWorld);
-      leftOut.y -= wheelRadius * 0.85;
-      rightOut.y -= wheelRadius * 0.85;
+      leftOut.set(-wheelTrackHalf, wheelRadiusCurrent, rearAxleZ).applyMatrix4(root.matrixWorld);
+      rightOut.set(wheelTrackHalf, wheelRadiusCurrent, rearAxleZ).applyMatrix4(root.matrixWorld);
+      leftOut.y -= wheelRadiusCurrent * 0.85;
+      rightOut.y -= wheelRadiusCurrent * 0.85;
     },
     getSprungPitchRoll: () => telemetryOut,
+    getDriveReadyProgress: () => 1,
+    warmupAlternateGeometries: (renderOnce: () => void) => {
+      const savedTireSpec = activeTireSpec;
+      const savedRimStyle = activeRimStyle;
+      const savedWheelRadius = wheelRadiusCurrent;
+      const altTireSpec: TireSpecId = savedTireSpec === '35-mt' ? '32-at' : '35-mt';
+      const altRimStyle: RimStyleId =
+        savedRimStyle === 'beadlock' ? 'factory-alloy' : 'beadlock';
+
+      // 1) Pre-upload alternate tire geometry + bump-map materials
+      applyWheelSkuVisuals(altTireSpec, savedRimStyle);
+      renderOnce();
+
+      // 2) Pre-upload alternate rim geometry/materials (beadlock ring visible during beadlock pass)
+      applyWheelSkuVisuals(altTireSpec, altRimStyle);
+      if (altRimStyle === 'beadlock') {
+        beadlocksInstanced.visible = true;
+        spareBeadlockMesh.visible = true;
+      }
+      renderOnce();
+
+      // 3) Restore exact active SKU visuals without disturbing radius transition state
+      applyWheelSkuVisuals(savedTireSpec, savedRimStyle);
+      wheelRadiusCurrent = savedWheelRadius;
+    },
     dispose: () => {
       for (const g of geometries) g.dispose();
       for (const m of materials) m.dispose();
