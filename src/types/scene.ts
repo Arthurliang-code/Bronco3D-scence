@@ -1,3 +1,5 @@
+import type { VehicleConfig } from './catalog';
+
 export type CameraPresetId = 'hero' | 'chase' | 'profile' | 'aerial' | 'cockpit' | 'wheel';
 
 export type BiomeTarget = 'desert' | 'forest' | 'snow';
@@ -599,4 +601,6 @@ export interface SceneSnapshot {
   dadaoSnorkel?: boolean;
   broncoPaintId?: string;
   dadaoPaintId?: string;
+  /** Unified per-vehicle SKU configuration (optional until Wave 3 wires engine + App) */
+  config?: VehicleConfig;
 }
