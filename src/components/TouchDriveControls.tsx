@@ -13,8 +13,10 @@ import { getMessages, type Locale } from '../utils/i18n';
 interface TouchDriveControlsProps {
   locale: Locale;
   driveMode: DriveMode;
-  /** Bottom Control Dock collapsed state — the rig drops just above its floating handle */
+  /** Retained for backwards compatibility; the rig now anchors to the bottom safe area */
   dockCollapsed: boolean;
+  /** Optional extra lift above the bottom safe area, clamped to 0..96px */
+  bottomOffsetPx?: number;
   onDriveInput: (throttle: number, steer: number, drift: boolean) => void;
   onSelectDriveMode: (mode: DriveMode) => void;
   onTriggerHorn: () => void;
@@ -25,15 +27,13 @@ type Held = Record<HeldKey | 'stick', boolean>;
 
 // Pad is 128px wide and the knob 48px, so a 40px travel keeps the knob fully inside the ring
 const MAX_RADIUS = 40;
+// Compact landscape pad is 112px wide with the same 48px knob, leaving 32px of travel
+const MAX_RADIUS_COMPACT = 32;
 const DEADZONE = 0.12;
-/** Gap between the top edge of the bottom Control Dock and the touch rig */
-const DOCK_GAP = 20;
-/** Dock is `bottom-4`, so 16px of viewport sit below it */
-const DOCK_VIEWPORT_OFFSET = 16;
-/** Fallback before the dock has been measured (≈ a 3-row dock on tablet landscape) */
-const DEFAULT_DOCK_HEIGHT = 176;
-/** Collapsed dock only shows its floating "Show Controls" handle */
-const COLLAPSED_BOTTOM = 64;
+/** Hard ceiling so extra lift can never push the rig into the upper half or the top HUD */
+const MAX_BOTTOM_OFFSET = 96;
+/** Short viewports (e.g. 812×375 phone landscape) switch to the compact control sizing */
+const COMPACT_VIEWPORT_QUERY = '(max-height: 459px)';
 
 const NO_POINTER = -1;
 
@@ -47,7 +47,7 @@ const BUTTON_BASE = `${PAD_BASE} inline-flex flex-col items-center justify-cente
 export const TouchDriveControls = memo(function TouchDriveControls({
   locale,
   driveMode,
-  dockCollapsed,
+  bottomOffsetPx = 0,
   onDriveInput,
   onSelectDriveMode,
   onTriggerHorn,
@@ -65,26 +65,30 @@ export const TouchDriveControls = memo(function TouchDriveControls({
   });
   const driveModeRef = useRef(driveMode);
   const [held, setHeld] = useState<Held>(IDLE_HELD);
-  const [dockBottom, setDockBottom] = useState(DOCK_VIEWPORT_OFFSET + DEFAULT_DOCK_HEIGHT + DOCK_GAP);
+  const [isCompactLandscape, setIsCompactLandscape] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia(COMPACT_VIEWPORT_QUERY).matches
+  );
+
+  const safeBottomOffset = Math.min(
+    Math.max(0, Number.isFinite(bottomOffsetPx) ? bottomOffsetPx : 0),
+    MAX_BOTTOM_OFFSET
+  );
 
   useEffect(() => {
     driveModeRef.current = driveMode;
   }, [driveMode]);
 
-  // Anchor just above the bottom Control Dock, which wraps to different heights per viewport
   useEffect(() => {
-    if (dockCollapsed) return;
-    const dock = document.querySelector<HTMLElement>('[data-bronco-control-dock]');
-    if (!dock) return;
-    const measure = () => {
-      const next = Math.round(dock.getBoundingClientRect().height) + DOCK_VIEWPORT_OFFSET + DOCK_GAP;
-      setDockBottom((prev) => (prev === next ? prev : next));
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(dock);
-    return () => observer.disconnect();
-  }, [dockCollapsed]);
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const media = window.matchMedia(COMPACT_VIEWPORT_QUERY);
+    const sync = () => setIsCompactLandscape(media.matches);
+    sync();
+    media.addEventListener('change', sync);
+    return () => media.removeEventListener('change', sync);
+  }, []);
 
   const commit = useCallback(() => {
     const input = inputRef.current;
@@ -128,15 +132,16 @@ export const TouchDriveControls = memo(function TouchDriveControls({
   };
 
   const applyStick = (clientX: number, clientY: number) => {
+    const maxRadius = isCompactLandscape ? MAX_RADIUS_COMPACT : MAX_RADIUS;
     const dx = clientX - centerRef.current.x;
     const dy = clientY - centerRef.current.y;
     const dist = Math.hypot(dx, dy) || 1;
-    const travel = Math.min(dist, MAX_RADIUS);
+    const travel = Math.min(dist, maxRadius);
     const px = (dx / dist) * travel;
     const py = (dy / dist) * travel;
 
-    let sx = px / MAX_RADIUS;
-    let sy = py / MAX_RADIUS;
+    let sx = px / maxRadius;
+    let sy = py / maxRadius;
     const mag = Math.hypot(sx, sy);
     if (mag < DEADZONE) {
       sx = 0;
@@ -229,12 +234,12 @@ export const TouchDriveControls = memo(function TouchDriveControls({
     <div
       className="pointer-events-none fixed inset-x-0 z-20 flex items-end justify-between gap-4 pl-[calc(1rem+env(safe-area-inset-left,0px))] pr-[calc(1rem+env(safe-area-inset-right,0px))] transition-[bottom] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] sm:pl-[calc(2rem+env(safe-area-inset-left,0px))] sm:pr-[calc(2rem+env(safe-area-inset-right,0px))]"
       style={{
-        bottom: `calc(${dockCollapsed ? COLLAPSED_BOTTOM : dockBottom}px + env(safe-area-inset-bottom, 0px))`,
+        bottom: `calc(1rem + env(safe-area-inset-bottom, 0px) + ${safeBottomOffset}px)`,
       }}
     >
       {/* Left analog virtual joystick — steer (X) + optional analog throttle (Y) */}
       <div className="pointer-events-auto flex flex-col items-center gap-2">
-        {driveMode !== 'manual' && (
+        {!isCompactLandscape && driveMode !== 'manual' && (
           <span className="rounded-md border border-white/12 bg-[#14171a]/[0.88] px-2 py-1 text-[11px] font-medium text-[#c8ccd1] whitespace-nowrap">
             {msg.touch.touchStickHint}
           </span>
@@ -247,17 +252,21 @@ export const TouchDriveControls = memo(function TouchDriveControls({
           onPointerCancel={handleStickEnd}
           onLostPointerCapture={handleStickEnd}
           aria-label={msg.touch.stickAria}
-          className={`${PAD_BASE} relative h-32 w-32 rounded-full border bg-[#14171a]/[0.88] cursor-grab active:cursor-grabbing ${
+          className={`${PAD_BASE} relative ${isCompactLandscape ? 'h-28 w-28' : 'h-32 w-32'} rounded-full border bg-[#14171a]/[0.88] cursor-grab active:cursor-grabbing ${
             held.stick ? 'border-[#e88a3a]/70' : 'border-white/15'
           }`}
         >
           <span
             aria-hidden="true"
-            className="absolute left-1/2 top-1/2 h-14 w-px -translate-x-1/2 -translate-y-1/2 bg-white/10"
+            className={`absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 bg-white/10 ${
+              isCompactLandscape ? 'h-11 w-px' : 'h-14 w-px'
+            }`}
           />
           <span
             aria-hidden="true"
-            className="absolute left-1/2 top-1/2 h-px w-14 -translate-x-1/2 -translate-y-1/2 bg-white/10"
+            className={`absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 bg-white/10 ${
+              isCompactLandscape ? 'h-px w-11' : 'h-px w-14'
+            }`}
           />
           <div
             ref={knobRef}
@@ -273,7 +282,11 @@ export const TouchDriveControls = memo(function TouchDriveControls({
       </div>
 
       {/* Right tactile off-road buttons — hold GAS while steering and holding DRIFT */}
-      <div className="pointer-events-auto grid grid-cols-2 gap-2.5">
+      <div
+        className={`pointer-events-auto grid grid-cols-2 ${
+          isCompactLandscape ? 'gap-2' : 'gap-2.5'
+        }`}
+      >
         <button
           type="button"
           aria-label={msg.touch.driftAria}
@@ -281,7 +294,9 @@ export const TouchDriveControls = memo(function TouchDriveControls({
           onPointerUp={releasePedal('drift')}
           onPointerCancel={releasePedal('drift')}
           onLostPointerCapture={releasePedal('drift')}
-          className={`${BUTTON_BASE} h-12 text-sm leading-tight ${
+          className={`${BUTTON_BASE} ${
+            isCompactLandscape ? 'h-10 text-xs' : 'h-12 text-sm'
+          } leading-tight ${
             held.drift
               ? 'border-[#e88a3a] bg-[#8a5a1e] text-[#ffe3bd] shadow-[0_0_22px_rgba(232,138,58,0.55)]'
               : 'hover:bg-[#272d34]'
@@ -300,7 +315,9 @@ export const TouchDriveControls = memo(function TouchDriveControls({
           onClick={onTriggerHorn}
           aria-label={msg.touch.hornAria}
           title={msg.touch.hornTitle}
-          className={`${BUTTON_BASE} h-12 text-sm leading-tight hover:bg-[#272d34] active:bg-[#2d3339]`}
+          className={`${BUTTON_BASE} ${
+            isCompactLandscape ? 'h-10 text-xs' : 'h-12 text-sm'
+          } leading-tight hover:bg-[#272d34] active:bg-[#2d3339]`}
         >
           <span className="inline-flex items-center gap-1">
             <Megaphone className="w-3.5 h-3.5" aria-hidden="true" />
@@ -320,7 +337,11 @@ export const TouchDriveControls = memo(function TouchDriveControls({
           onPointerUp={releasePedal('brake')}
           onPointerCancel={releasePedal('brake')}
           onLostPointerCapture={releasePedal('brake')}
-          className={`${BUTTON_BASE} h-[68px] w-[68px] text-base sm:h-20 sm:w-20 leading-tight ${
+          className={`${BUTTON_BASE} ${
+            isCompactLandscape
+              ? 'h-14 w-14 text-sm'
+              : 'h-[68px] w-[68px] text-base sm:h-20 sm:w-20'
+          } leading-tight ${
             held.brake
               ? 'border-[#e0646c] bg-[#a3272f] text-[#faf7f2] shadow-[0_0_22px_rgba(190,40,48,0.55)]'
               : 'hover:bg-[#272d34]'
@@ -341,7 +362,11 @@ export const TouchDriveControls = memo(function TouchDriveControls({
           onPointerUp={releasePedal('gas')}
           onPointerCancel={releasePedal('gas')}
           onLostPointerCapture={releasePedal('gas')}
-          className={`${BUTTON_BASE} h-[68px] w-[68px] text-base sm:h-20 sm:w-20 leading-tight ${
+          className={`${BUTTON_BASE} ${
+            isCompactLandscape
+              ? 'h-14 w-14 text-sm'
+              : 'h-[68px] w-[68px] text-base sm:h-20 sm:w-20'
+          } leading-tight ${
             held.gas
               ? 'border-[#f09652] bg-[#c96223] text-[#faf7f2] shadow-[0_0_22px_rgba(201,98,35,0.55)]'
               : 'hover:bg-[#272d34]'
