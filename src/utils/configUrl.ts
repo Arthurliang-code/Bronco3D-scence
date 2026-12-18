@@ -8,6 +8,7 @@ import type { VehicleId } from '../types/scene';
 
 export const CONFIG_URL_KEYS = [
   'v', 'veh', 'p', 'pl',
+  'tr', 'rm',
   'rf', 'dr', 'wn', 'rg',
   'pt', 'dm', 'mb', 'tg', 'sn',
 ] as const;
@@ -38,6 +39,12 @@ export function encodeConfigToSearchParams(
   }
   if (normalized.licensePlate !== defaults.licensePlate) {
     entries.push(['pl', normalized.licensePlate]);
+  }
+  if (normalized.tireSpec !== defaults.tireSpec) {
+    entries.push(['tr', normalized.tireSpec]);
+  }
+  if (normalized.rimStyle !== defaults.rimStyle) {
+    entries.push(['rm', normalized.rimStyle]);
   }
 
   if (normalized.vehicle === 'bronco') {
@@ -215,6 +222,14 @@ export function decodeConfigFromSearchParams(
   const licensePlate = params.get('pl');
   if (licensePlate !== null) {
     rawConfig.licensePlate = licensePlate;
+  }
+  const tireSpec = params.get('tr');
+  if (tireSpec !== null) {
+    rawConfig.tireSpec = tireSpec;
+  }
+  const rimStyle = params.get('rm');
+  if (rimStyle !== null) {
+    rawConfig.rimStyle = rimStyle;
   }
 
   const normalized = normalizeVehicleConfig(
