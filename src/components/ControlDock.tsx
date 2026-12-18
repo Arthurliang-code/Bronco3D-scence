@@ -111,6 +111,8 @@ interface ControlDockProps {
   onResetConfig: () => void;
   onShareConfig: () => void;
   onExportConfigCard: () => void;
+  onStartTestDrive: () => void;
+  onCancelTestDrive: () => void;
 }
 
 type DockTabId = 'drive' | 'configurator' | 'vehicle' | 'time';
@@ -1637,6 +1639,8 @@ export const ControlDock = memo(function ControlDock({
   onResetConfig,
   onShareConfig,
   onExportConfigCard,
+  onStartTestDrive,
+  onCancelTestDrive,
 }: ControlDockProps) {
   const [activeTab, setActiveTab] = useState<DockTabId>('drive');
   const [photoAspect, setPhotoAspect] = useState<PhotoAspect>('full');
@@ -1761,6 +1765,11 @@ export const ControlDock = memo(function ControlDock({
   const handleOpenConfigurator = useCallback(() => {
     setActiveTab('configurator');
   }, []);
+
+  const handleStartTestDrive = useCallback(() => {
+    onStartTestDrive();
+    setActiveTab('drive');
+  }, [onStartTestDrive]);
 
   // Compute exact letterbox / pillarbox pixel dimensions for Photo Mode composition guides
   let letterboxBarY = 0;
@@ -1956,6 +1965,8 @@ export const ControlDock = memo(function ControlDock({
                 accentColor={accentHex}
                 compact={compact}
                 dense={short}
+                viewMode={snapshot.viewMode}
+                testDrivePhase={snapshot.testDrivePhase}
                 shareState={shareState}
                 shareFallbackUrl={shareFallbackUrl}
                 cardState={cardState}
@@ -1963,6 +1974,8 @@ export const ControlDock = memo(function ControlDock({
                 onResetConfig={onResetConfig}
                 onShareConfig={onShareConfig}
                 onExportConfigCard={onExportConfigCard}
+                onStartTestDrive={handleStartTestDrive}
+                onCancelTestDrive={onCancelTestDrive}
               />
             )}
 

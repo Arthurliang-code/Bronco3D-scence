@@ -78,6 +78,8 @@ function createInitialSnapshot(cfg: VehicleConfig): SceneSnapshot {
     dadaoSnorkel: cfg.dadao.snorkel,
     broncoPaintId: isDadao ? BRONCO_PAINTS[0].id : cfg.paintId,
     dadaoPaintId: isDadao ? cfg.paintId : DEFAULT_DADAO_PAINT_ID,
+    viewMode: 'showcase',
+    testDrivePhase: 'idle',
     config: cfg,
   };
 }
@@ -354,6 +356,14 @@ export default function App() {
     engineRef.current?.captureScreenshot(aspect);
   }, []);
 
+  const handleStartTestDrive = useCallback(() => {
+    engineRef.current?.startTestDrive();
+  }, []);
+
+  const handleCancelTestDrive = useCallback(() => {
+    engineRef.current?.cancelTestDrive();
+  }, []);
+
   const handlePatchConfig = useCallback((patch: Partial<VehicleConfig>) => {
     engineRef.current?.applyConfig(patch);
   }, []);
@@ -458,57 +468,70 @@ export default function App() {
 
     const card = msg.configurator.card;
     const options = msg.configurator.options;
-    const skuTags = isDadao
-      ? [
-          {
-            label: card.powertrainTag,
-            value:
-              config.dadao.powertrain === 'gas-23t'
-                ? options.dadaoGas23t
-                : options.dadaoDiesel25t,
-          },
-          {
-            label: card.damperTag,
-            value:
-              config.dadao.damper === 'comfort'
-                ? options.dadaoDamperComfort
-                : config.dadao.damper === 'extreme'
-                  ? options.dadaoDamperExtreme
-                  : options.dadaoDamperOverland,
-          },
-          {
-            label: card.bedTag,
-            value: config.dadao.mobox ? options.dadaoMobox : options.dadaoSportRack,
-          },
-          {
-            label: card.tailgateTag,
-            value: config.dadao.tailgateOpen
-              ? options.dadaoTailgateOpen
-              : options.dadaoTailgateClosed,
-          },
-          {
-            label: card.snorkelTag,
-            value: config.dadao.snorkel ? options.dadaoSnorkelOn : options.dadaoSnorkelOff,
-          },
-        ]
-      : [
-          {
-            label: card.roofTag,
-            value: config.bronco.roofOff ? options.broncoOpenTop : options.broncoHardtop,
-          },
-          {
-            label: card.doorsTag,
-            value: config.bronco.doorsOff ? options.broncoDoorsOff : options.broncoDoorsOn,
-          },
-          {
-            label: card.winchTag,
-            value: config.bronco.winch ? options.broncoWinchOn : options.broncoWinchOff,
-          },
-          {
-            label: card.rackTag,
-            value: config.bronco.roofGear ? options.broncoRoofGearOn : options.broncoRoofGearOff,
-          },
-        ];
+    const wheelSkuTags = [
+      {
+        label: card.tireTag,
+        value: config.tireSpec === '35-mt' ? options.tire35Mt : options.tire32At,
+      },
+      {
+        label: card.rimTag,
+        value: config.rimStyle === 'beadlock' ? options.rimBeadlock : options.rimFactoryAlloy,
+      },
+    ];
+    const skuTags = [
+      ...(isDadao
+        ? [
+            {
+              label: card.powertrainTag,
+              value:
+                config.dadao.powertrain === 'gas-23t'
+                  ? options.dadaoGas23t
+                  : options.dadaoDiesel25t,
+            },
+            {
+              label: card.damperTag,
+              value:
+                config.dadao.damper === 'comfort'
+                  ? options.dadaoDamperComfort
+                  : config.dadao.damper === 'extreme'
+                    ? options.dadaoDamperExtreme
+                    : options.dadaoDamperOverland,
+            },
+            {
+              label: card.bedTag,
+              value: config.dadao.mobox ? options.dadaoMobox : options.dadaoSportRack,
+            },
+            {
+              label: card.tailgateTag,
+              value: config.dadao.tailgateOpen
+                ? options.dadaoTailgateOpen
+                : options.dadaoTailgateClosed,
+            },
+            {
+              label: card.snorkelTag,
+              value: config.dadao.snorkel ? options.dadaoSnorkelOn : options.dadaoSnorkelOff,
+            },
+          ]
+        : [
+            {
+              label: card.roofTag,
+              value: config.bronco.roofOff ? options.broncoOpenTop : options.broncoHardtop,
+            },
+            {
+              label: card.doorsTag,
+              value: config.bronco.doorsOff ? options.broncoDoorsOff : options.broncoDoorsOn,
+            },
+            {
+              label: card.winchTag,
+              value: config.bronco.winch ? options.broncoWinchOn : options.broncoWinchOff,
+            },
+            {
+              label: card.rackTag,
+              value: config.bronco.roofGear ? options.broncoRoofGearOn : options.broncoRoofGearOff,
+            },
+          ]),
+      ...wheelSkuTags,
+    ];
 
     const payload: ConfigCardPayload = {
       brandTitle: msg.brand.title,
@@ -683,6 +706,8 @@ export default function App() {
             onResetConfig={handleResetConfig}
             onShareConfig={handleShareConfig}
             onExportConfigCard={handleExportConfigCard}
+            onStartTestDrive={handleStartTestDrive}
+            onCancelTestDrive={handleCancelTestDrive}
           />
 
           {/* Unmounted outside Pad mode / Photo Mode / Guide so its unmount reset never leaves input held */}

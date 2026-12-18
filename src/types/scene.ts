@@ -663,8 +663,8 @@ export interface SceneSnapshot {
   dadaoSnorkel?: boolean;
   broncoPaintId?: string;
   dadaoPaintId?: string;
-  viewMode?: SceneViewMode;
-  testDrivePhase?: TestDrivePhase;
+  viewMode: SceneViewMode;
+  testDrivePhase: TestDrivePhase;
   /** Unified per-vehicle SKU configuration */
   config: VehicleConfig;
 }
