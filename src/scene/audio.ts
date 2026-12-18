@@ -4,9 +4,114 @@ import {
   type BiomeTarget,
   type DadaoPowertrainId,
   type GoatModeId,
+  type VehicleId,
 } from '../types/scene';
 import type { PropColliderKind } from './biomeProps';
 import type { VehicleRigId } from './vehicleRig';
+
+interface EngineLaunchProfile {
+  startHz: number;
+  peakHz: number;
+  settleHz: number;
+  riseTime: number;
+  holdEnd: number;
+  duration: number;
+  peakGain: number;
+  subRatio: number;
+  subGain: number;
+  harmRatio: number;
+  harmGain: number;
+  filterStartHz: number;
+  filterPeakHz: number;
+  filterSettleHz: number;
+  filterQ: number;
+  intakeStartHz: number;
+  intakePeakHz: number;
+  intakeSettleHz: number;
+  intakeQ: number;
+  intakeGain: number;
+  noiseDur: number;
+  pulseHz: number;
+  pulseDepth: number;
+}
+
+const ENGINE_LAUNCH_PROFILES: Record<'bronco' | 'dadaoDiesel' | 'dadaoGas', EngineLaunchProfile> = {
+  bronco: {
+    startHz: 68,
+    peakHz: 118,
+    settleHz: 82,
+    riseTime: 0.16,
+    holdEnd: 0.11,
+    duration: 0.5,
+    peakGain: 0.46,
+    subRatio: 0.5,
+    subGain: 0.5,
+    harmRatio: 1.5,
+    harmGain: 0.2,
+    filterStartHz: 380,
+    filterPeakHz: 760,
+    filterSettleHz: 430,
+    filterQ: 1.3,
+    intakeStartHz: 680,
+    intakePeakHz: 1150,
+    intakeSettleHz: 760,
+    intakeQ: 0.9,
+    intakeGain: 0.1,
+    noiseDur: 0.36,
+    pulseHz: 0,
+    pulseDepth: 0,
+  },
+  dadaoDiesel: {
+    startHz: 52,
+    peakHz: 86,
+    settleHz: 64,
+    riseTime: 0.18,
+    holdEnd: 0.13,
+    duration: 0.54,
+    peakGain: 0.5,
+    subRatio: 0.5,
+    subGain: 0.7,
+    harmRatio: 1.5,
+    harmGain: 0.14,
+    filterStartHz: 240,
+    filterPeakHz: 440,
+    filterSettleHz: 280,
+    filterQ: 1.55,
+    intakeStartHz: 480,
+    intakePeakHz: 760,
+    intakeSettleHz: 520,
+    intakeQ: 0.85,
+    intakeGain: 0.075,
+    noiseDur: 0.38,
+    pulseHz: 10.5,
+    pulseDepth: 0.08,
+  },
+  dadaoGas: {
+    startHz: 74,
+    peakHz: 138,
+    settleHz: 90,
+    riseTime: 0.14,
+    holdEnd: 0.1,
+    duration: 0.47,
+    peakGain: 0.42,
+    subRatio: 0.5,
+    subGain: 0.4,
+    harmRatio: 1.5,
+    harmGain: 0.24,
+    filterStartHz: 520,
+    filterPeakHz: 1050,
+    filterSettleHz: 600,
+    filterQ: 1.15,
+    intakeStartHz: 820,
+    intakePeakHz: 1450,
+    intakeSettleHz: 920,
+    intakeQ: 0.95,
+    intakeGain: 0.12,
+    noiseDur: 0.32,
+    pulseHz: 0,
+    pulseDepth: 0,
+  },
+};
 
 export class OverlandAudioEngine {
   private ctx: AudioContext | null = null;
@@ -42,6 +147,7 @@ export class OverlandAudioEngine {
   private lastHornTime = 0;
   private lastSolidCollisionTime = 0;
   private lastBrushCollisionTime = 0;
+  private lastEngineLaunchTime = -Infinity;
 
   public setVehicleProfile(id: VehicleRigId): void {
     this.vehicleProfile = id;
@@ -544,6 +650,158 @@ export class OverlandAudioEngine {
       oscs[i].start(t);
       oscs[i].stop(t + releaseEnd + 0.02);
     }
+  }
+
+  /**
+   * One-shot engine wake / launch blip tuned per powertrain:
+   * - Bronco 2.7T V6 twin-turbo: 68 → 118 → 82 Hz low-end surge.
+   * - Dadao 2.5T diesel (default): 52 → 86 → 64 Hz heavy low-RPM torque pulse.
+   * - Dadao 2.3T gasoline: 74 → 138 → 90 Hz brisker rev.
+   * Strictly respects muted, paused, and running-context guards; never creates loops or master gain.
+   */
+  public triggerEngineLaunch(vehicle: VehicleId, dadaoPowertrain?: DadaoPowertrainId): void {
+    if (!this.enabled || this.paused || !this.ctx || !this.masterGain) return;
+    if (this.ctx.state !== 'running') return;
+
+    const nowMs = performance.now();
+    if (nowMs - this.lastEngineLaunchTime < 350) return;
+    this.lastEngineLaunchTime = nowMs;
+
+    const pt = dadaoPowertrain ?? this.dadaoPowertrain;
+    const profile =
+      vehicle === 'dadao'
+        ? pt === 'gas-23t'
+          ? ENGINE_LAUNCH_PROFILES.dadaoGas
+          : ENGINE_LAUNCH_PROFILES.dadaoDiesel
+        : ENGINE_LAUNCH_PROFILES.bronco;
+
+    const ctx = this.ctx;
+    const master = this.masterGain;
+    const t = ctx.currentTime;
+    const endTime = t + profile.duration;
+    const stopTime = endTime + 0.02;
+    const noiseBuf = this.ensureNoiseBuffer(ctx);
+
+    const launchFilter = ctx.createBiquadFilter();
+    launchFilter.type = 'lowpass';
+    launchFilter.Q.setValueAtTime(profile.filterQ, t);
+    launchFilter.frequency.setValueAtTime(profile.filterStartHz, t);
+    launchFilter.frequency.exponentialRampToValueAtTime(
+      profile.filterPeakHz,
+      t + profile.riseTime,
+    );
+    launchFilter.frequency.exponentialRampToValueAtTime(profile.filterSettleHz, endTime);
+
+    const launchGain = ctx.createGain();
+    launchGain.gain.setValueAtTime(0.0001, t);
+    launchGain.gain.linearRampToValueAtTime(profile.peakGain, t + 0.03);
+    launchGain.gain.setValueAtTime(profile.peakGain, t + profile.holdEnd);
+    launchGain.gain.exponentialRampToValueAtTime(0.0001, endTime);
+
+    const subMix = ctx.createGain();
+    subMix.gain.setValueAtTime(profile.subGain, t);
+    const harmMix = ctx.createGain();
+    harmMix.gain.setValueAtTime(profile.harmGain, t);
+
+    const schedulePitch = (param: AudioParam, ratio: number) => {
+      param.setValueAtTime(profile.startHz * ratio, t);
+      param.exponentialRampToValueAtTime(profile.peakHz * ratio, t + profile.riseTime);
+      param.exponentialRampToValueAtTime(profile.settleHz * ratio, endTime);
+    };
+
+    const bodyOsc = ctx.createOscillator();
+    bodyOsc.type = 'sawtooth';
+    schedulePitch(bodyOsc.frequency, 1);
+
+    const subOsc = ctx.createOscillator();
+    subOsc.type = 'triangle';
+    schedulePitch(subOsc.frequency, profile.subRatio);
+
+    const harmOsc = ctx.createOscillator();
+    harmOsc.type = 'sawtooth';
+    schedulePitch(harmOsc.frequency, profile.harmRatio);
+
+    bodyOsc.connect(launchFilter);
+    subOsc.connect(subMix);
+    subMix.connect(launchFilter);
+    harmOsc.connect(harmMix);
+    harmMix.connect(launchFilter);
+    launchFilter.connect(launchGain);
+    launchGain.connect(master);
+
+    let pulseLfo: OscillatorNode | null = null;
+    let pulseGain: GainNode | null = null;
+    if (profile.pulseDepth > 0 && profile.pulseHz > 0) {
+      pulseLfo = ctx.createOscillator();
+      pulseLfo.type = 'sine';
+      pulseLfo.frequency.setValueAtTime(profile.pulseHz, t);
+      pulseGain = ctx.createGain();
+      pulseGain.gain.setValueAtTime(profile.pulseDepth, t);
+      pulseLfo.connect(pulseGain);
+      pulseGain.connect(subMix.gain);
+    }
+
+    const noiseSrc = ctx.createBufferSource();
+    noiseSrc.buffer = noiseBuf;
+    const intakeFilter = ctx.createBiquadFilter();
+    intakeFilter.type = 'bandpass';
+    intakeFilter.Q.setValueAtTime(profile.intakeQ, t);
+    intakeFilter.frequency.setValueAtTime(profile.intakeStartHz, t);
+    intakeFilter.frequency.exponentialRampToValueAtTime(
+      profile.intakePeakHz,
+      t + profile.riseTime,
+    );
+    intakeFilter.frequency.exponentialRampToValueAtTime(
+      profile.intakeSettleHz,
+      t + profile.noiseDur,
+    );
+    const intakeGain = ctx.createGain();
+    intakeGain.gain.setValueAtTime(0.0001, t);
+    intakeGain.gain.linearRampToValueAtTime(profile.intakeGain, t + 0.03);
+    intakeGain.gain.exponentialRampToValueAtTime(0.0001, t + profile.noiseDur);
+
+    noiseSrc.connect(intakeFilter);
+    intakeFilter.connect(intakeGain);
+    intakeGain.connect(master);
+
+    const nodes: AudioNode[] = [
+      bodyOsc,
+      subOsc,
+      harmOsc,
+      subMix,
+      harmMix,
+      launchFilter,
+      launchGain,
+      noiseSrc,
+      intakeFilter,
+      intakeGain,
+    ];
+    if (pulseLfo && pulseGain) nodes.push(pulseLfo, pulseGain);
+
+    harmOsc.onended = () => {
+      for (const node of nodes) {
+        try {
+          node.disconnect();
+        } catch {
+          // Ignore teardown race
+        }
+      }
+    };
+
+    bodyOsc.start(t);
+    subOsc.start(t);
+    harmOsc.start(t);
+    bodyOsc.stop(stopTime);
+    subOsc.stop(stopTime);
+    harmOsc.stop(stopTime);
+
+    if (pulseLfo) {
+      pulseLfo.start(t);
+      pulseLfo.stop(stopTime);
+    }
+
+    const startOffset = Math.random() * Math.max(0.1, noiseBuf.duration - 0.5);
+    noiseSrc.start(t, startOffset, profile.noiseDur + 0.02);
   }
 
   public triggerTransferSweep(toForestOrTarget: boolean | BiomeTarget): void {
