@@ -125,6 +125,71 @@ export interface I18nDict {
     drive: string;
     vehicle: string;
     time: string;
+    configurator: string;
+    vehicleCompact: string;
+    timeCompact: string;
+  };
+  configurator: {
+    panelAria: string;
+    openInConfigurator: string;
+    categories: {
+      paint: string;
+      powertrain: string;
+      chassis: string;
+      bodyKit: string;
+      offroadHardware: string;
+    };
+    options: {
+      broncoHardtop: string;
+      broncoOpenTop: string;
+      broncoDoorsOn: string;
+      broncoDoorsOff: string;
+      broncoWinchOn: string;
+      broncoWinchOff: string;
+      broncoRoofGearOn: string;
+      broncoRoofGearOff: string;
+      dadaoDiesel25t: string;
+      dadaoGas23t: string;
+      dadaoDamperComfort: string;
+      dadaoDamperOverland: string;
+      dadaoDamperExtreme: string;
+      dadaoSportRack: string;
+      dadaoMobox: string;
+      dadaoTailgateClosed: string;
+      dadaoTailgateOpen: string;
+      dadaoSnorkelOn: string;
+      dadaoSnorkelOff: string;
+    };
+    lockReasons: {
+      incompatibleVehicle: string;
+      requiresHardtop: string;
+      willStowCamp: string;
+      lockedByDadaoCamp: string;
+    };
+    actions: {
+      shareConfig: string;
+      shareCopied: string;
+      shareFailed: string;
+      shareTitle: string;
+      exportCard: string;
+      exportSaved: string;
+      exportTitle: string;
+      resetDefault: string;
+      resetTitle: string;
+    };
+    card: {
+      shareHint: string;
+      paintTag: string;
+      roofTag: string;
+      doorsTag: string;
+      winchTag: string;
+      rackTag: string;
+      powertrainTag: string;
+      damperTag: string;
+      bedTag: string;
+      tailgateTag: string;
+      snorkelTag: string;
+    };
   };
   drive: {
     modeAria: string;
@@ -375,6 +440,71 @@ export const I18N: Record<Locale, I18nDict> = {
       drive: '驾驶',
       vehicle: '车辆配置',
       time: '昼夜时间',
+      configurator: '选配',
+      vehicleCompact: '车辆',
+      timeCompact: '昼夜',
+    },
+    configurator: {
+      panelAria: '车辆官方选配器',
+      openInConfigurator: '选配与分享',
+      categories: {
+        paint: '外观漆面',
+        powertrain: '动力总成',
+        chassis: '氮气减振',
+        bodyKit: '车身与货箱',
+        offroadHardware: '越野套件',
+      },
+      options: {
+        broncoHardtop: '模块化硬顶',
+        broncoOpenTop: '拆硬顶敞篷',
+        broncoDoorsOn: '原厂前车门',
+        broncoDoorsOff: '拆前车门',
+        broncoWinchOn: '原厂前绞盘',
+        broncoWinchOff: '无绞盘',
+        broncoRoofGearOn: '车顶架+射灯',
+        broncoRoofGearOff: '素顶外观',
+        dadaoDiesel25t: '2.5T柴油 510N·m',
+        dadaoGas23t: '2.3T汽油 450N·m',
+        dadaoDamperComfort: '城市舒适',
+        dadaoDamperOverland: '全地形穿越',
+        dadaoDamperExtreme: '极限越野升高',
+        dadaoSportRack: '原厂龙门架',
+        dadaoMobox: '大道魔盒货箱',
+        dadaoTailgateClosed: '尾门闭合',
+        dadaoTailgateOpen: '尾门抽屉+220V',
+        dadaoSnorkelOn: '高位涉水喉',
+        dadaoSnorkelOff: '拆除涉水喉',
+      },
+      lockReasons: {
+        incompatibleVehicle: '当前车型不支持此选配',
+        requiresHardtop: '需先装回模块化硬顶',
+        willStowCamp: '切换将自动收起车顶露营',
+        lockedByDadaoCamp: '露营模式已锁定，请先收起露营',
+      },
+      actions: {
+        shareConfig: '分享配置',
+        shareCopied: '已复制链接',
+        shareFailed: '请手动复制',
+        shareTitle: '复制当前配置分享链接',
+        exportCard: '配置卡片',
+        exportSaved: '已导出卡片',
+        exportTitle: '导出 16:9 车辆配置卡片 PNG',
+        resetDefault: '恢复默认',
+        resetTitle: '恢复当前车型出厂默认选配',
+      },
+      card: {
+        shareHint: '打开分享链接即可 3D 还原同款配置',
+        paintTag: '漆面',
+        roofTag: '车顶',
+        doorsTag: '车门',
+        winchTag: '绞盘',
+        rackTag: '车顶架',
+        powertrainTag: '动力',
+        damperTag: '减振',
+        bedTag: '货箱',
+        tailgateTag: '尾门',
+        snorkelTag: '涉水喉',
+      },
     },
     drive: {
       modeAria: '驾驶模式',
@@ -896,6 +1026,71 @@ export const I18N: Record<Locale, I18nDict> = {
       drive: 'Drive',
       vehicle: 'Vehicle',
       time: 'Time',
+      configurator: 'Build',
+      vehicleCompact: 'Truck',
+      timeCompact: 'Time',
+    },
+    configurator: {
+      panelAria: 'Vehicle configurator',
+      openInConfigurator: 'Build & Share',
+      categories: {
+        paint: 'Exterior Paint',
+        powertrain: 'Powertrain',
+        chassis: 'Dampers',
+        bodyKit: 'Body & Bed',
+        offroadHardware: 'Off-Road Gear',
+      },
+      options: {
+        broncoHardtop: 'Modular Hardtop',
+        broncoOpenTop: 'Open-Air Top',
+        broncoDoorsOn: 'Doors Mounted',
+        broncoDoorsOff: 'Doors Removed',
+        broncoWinchOn: 'Front Winch',
+        broncoWinchOff: 'No Winch',
+        broncoRoofGearOn: 'Roof Rack & Bar',
+        broncoRoofGearOff: 'Clean Roof',
+        dadaoDiesel25t: '2.5T Diesel 510N·m',
+        dadaoGas23t: '2.3T Gas 450N·m',
+        dadaoDamperComfort: 'Comfort',
+        dadaoDamperOverland: 'Overland',
+        dadaoDamperExtreme: 'Extreme Lift',
+        dadaoSportRack: 'Factory Roll Bar',
+        dadaoMobox: 'Dadao Mobox',
+        dadaoTailgateClosed: 'Tailgate Closed',
+        dadaoTailgateOpen: 'Drawers + 220V',
+        dadaoSnorkelOn: 'Raised Snorkel',
+        dadaoSnorkelOff: 'Snorkel Removed',
+      },
+      lockReasons: {
+        incompatibleVehicle: 'Unavailable for this vehicle',
+        requiresHardtop: 'Requires modular hardtop',
+        willStowCamp: 'Will automatically stow rooftop camp',
+        lockedByDadaoCamp: 'Locked while Camp Mode is active',
+      },
+      actions: {
+        shareConfig: 'Share Build',
+        shareCopied: 'Link Copied',
+        shareFailed: 'Copy Manually',
+        shareTitle: 'Copy shareable build link',
+        exportCard: 'Spec Card',
+        exportSaved: 'Card Saved',
+        exportTitle: 'Export 16:9 vehicle spec card PNG',
+        resetDefault: 'Reset',
+        resetTitle: 'Reset active vehicle to factory defaults',
+      },
+      card: {
+        shareHint: 'Open shared link to restore this 3D build',
+        paintTag: 'Paint',
+        roofTag: 'Roof',
+        doorsTag: 'Doors',
+        winchTag: 'Winch',
+        rackTag: 'Rack',
+        powertrainTag: 'Powertrain',
+        damperTag: 'Dampers',
+        bedTag: 'Cargo Bed',
+        tailgateTag: 'Tailgate',
+        snorkelTag: 'Snorkel',
+      },
     },
     drive: {
       modeAria: 'Drive mode',
