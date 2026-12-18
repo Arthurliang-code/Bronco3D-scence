@@ -1,5 +1,5 @@
 import { startTransition, useCallback, useEffect, useRef, useState } from 'react';
-import { ControlDock } from './components/ControlDock';
+import { ControlDock, type DockTabId } from './components/ControlDock';
 import {
   type CardActionState,
   type ShareActionState,
@@ -117,6 +117,7 @@ export default function App() {
   const cardTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
   const [collapsed, setCollapsed] = useState(false);
+  const [dockTab, setDockTab] = useState<DockTabId>('drive');
   const [photoUiHidden, setPhotoUiHidden] = useState(false);
   // iPad / Android tablets default to the virtual stick rig; desktops default to keyboard
   const [inputControlMode, setInputControlMode] = useState<InputControlMode>(() =>
@@ -613,7 +614,12 @@ export default function App() {
         handleToggleLights();
       } else if (e.key === 'e' || e.key === 'E') {
         handleToggleWeather();
-      } else if ((e.key === 'w' || e.key === 'W') && snapshotRef.current.driveMode === 'autopilot') {
+      } else if (
+        (e.key === 'w' || e.key === 'W') &&
+        snapshotRef.current.driveMode === 'autopilot' &&
+        snapshotRef.current.viewMode !== 'test-drive' &&
+        snapshotRef.current.testDrivePhase === 'idle'
+      ) {
         handleToggleWeather();
       } else if ((e.key === 'b' || e.key === 'B') && !e.repeat) {
         handleTriggerHorn();
@@ -708,10 +714,11 @@ export default function App() {
             onExportConfigCard={handleExportConfigCard}
             onStartTestDrive={handleStartTestDrive}
             onCancelTestDrive={handleCancelTestDrive}
+            onActiveTabChange={setDockTab}
           />
 
-          {/* Unmounted outside Pad mode / Photo Mode / Guide so its unmount reset never leaves input held */}
-          {inputControlMode === 'virtual' && !snapshot.photoMode && !guideOpen && (
+          {/* Unmounted outside Pad mode / Photo Mode / Guide / non-drive tabs so its unmount reset never leaves input held */}
+          {inputControlMode === 'virtual' && !snapshot.photoMode && !guideOpen && dockTab === 'drive' && (
             <TouchDriveControls
               locale={locale}
               driveMode={snapshot.driveMode}

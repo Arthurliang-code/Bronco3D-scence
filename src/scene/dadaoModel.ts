@@ -380,15 +380,17 @@ export function createDadaoModel(
   // Shared clearcoat physical glass for the merged left/right headlight outer lens (+1 draw call)
   const headlightLensMat = trackMat(
     new THREE.MeshPhysicalMaterial({
-      color: 0xe6eff4,
+      color: 0xdfeaf2,
       transparent: true,
-      opacity: 0.24,
-      roughness: 0.04,
-      metalness: 0.05,
+      opacity: 0.30,
+      roughness: 0.03,
+      metalness: 0.06,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.03,
+      clearcoatRoughness: 0.02,
+      ior: 1.5,
+      reflectivity: 0.95,
       depthWrite: false,
-      envMapIntensity: 1.15,
+      envMapIntensity: 1.65,
     }),
   );
 
@@ -407,12 +409,13 @@ export function createDadaoModel(
 
   const tireSidewallAtMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x1c1e22,
+      color: 0xffffff,
+      map: textures.tireSidewallAtMap,
       metalness: 0.02,
       roughness: 0.90,
       envMapIntensity: 0.11,
       bumpMap: textures.tireSidewallAtBump,
-      bumpScale: 0.022,
+      bumpScale: 0.055,
     }),
   );
 
@@ -429,12 +432,13 @@ export function createDadaoModel(
 
   const tireSidewallMtMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x181a1e,
+      color: 0xffffff,
+      map: textures.tireSidewallMtMap,
       metalness: 0.02,
       roughness: 0.92,
       envMapIntensity: 0.10,
       bumpMap: textures.tireSidewallBump,
-      bumpScale: 0.034,
+      bumpScale: 0.055,
     }),
   );
 
@@ -1386,11 +1390,13 @@ export function createDadaoModel(
 
   // Sculpted C-shaped LED DRL Headlights + Stepped Smoked Bowls + Dual Projectors + Merged Lens
   const headHousingGeo = trackGeo(new THREE.BoxGeometry(0.34, 0.36, 0.11));
-  const headCavityGeo = trackGeo(new THREE.BoxGeometry(0.29, 0.31, 0.055));
-  const headCavityInnerGeo = trackGeo(new THREE.BoxGeometry(0.25, 0.27, 0.035));
-  const projBowlGeo = trackGeo(new THREE.CylinderGeometry(0.064, 0.05, 0.032, 12)).rotateX(Math.PI / 2);
-  const projBezelGeo = trackGeo(new THREE.TorusGeometry(0.058, 0.011, 6, 6));
-  const projOpticGeo = trackGeo(new THREE.SphereGeometry(0.043, 12, 10));
+  const headCavityGeo = trackGeo(new THREE.BoxGeometry(0.30, 0.32, 0.06));
+  const headCavityInnerGeo = trackGeo(new THREE.BoxGeometry(0.24, 0.27, 0.04));
+  const projBowlGeo = trackGeo(new THREE.CylinderGeometry(0.048, 0.040, 0.028, 14)).rotateX(
+    Math.PI / 2,
+  );
+  const projBezelGeo = trackGeo(new THREE.TorusGeometry(0.044, 0.008, 4, 6));
+  const projOpticGeo = trackGeo(new THREE.SphereGeometry(0.030, 14, 12));
   const turnStripGeo = trackGeo(new THREE.BoxGeometry(0.18, 0.024, 0.028));
   const headlightLensShape = makeChamferRectShape(0.185, 0.195, 0.045);
   const headlightLensParts: THREE.BufferGeometry[] = [];
@@ -1415,11 +1421,12 @@ export function createDadaoModel(
     );
 
     // Dual stacked Bi-LED projectors with smoked stepped bowls & hexagonal metal bezels
-    for (const py of [hy + 0.055, hy - 0.055]) {
-      addBodyPart(projBowlGeo, darkArmorMat, hx - side * 0.018, py, hz - 0.05, true);
-      addBodyPart(projBezelGeo, aluMat, hx - side * 0.018, py, hz - 0.066, true);
-      const optic = addBodyPart(projOpticGeo, drlWhiteMat, hx - side * 0.018, py, hz - 0.068, false);
-      optic.scale.set(1, 1, 0.5);
+    for (const py of [hy + 0.052, hy - 0.052]) {
+      const px = hx - side * 0.018;
+      addBodyPart(projBowlGeo, steelMat, px, py, hz - 0.070, true);
+      addBodyPart(projBezelGeo, aluMat, px, py, hz - 0.086, true);
+      const optic = addBodyPart(projOpticGeo, drlWhiteMat, px, py, hz - 0.080, false);
+      optic.scale.set(1, 1, 0.6);
     }
 
     // Amber corner turn indicator
@@ -1639,15 +1646,18 @@ export function createDadaoModel(
     false,
   );
 
-  // Low-profile tubular steel off-road protection guard bar
+  // Low-profile competition bull bar hugging the winch bumper top (arc top stays well
+  // below the DADAO lettering so the central JMC / DADAO badge remains 100% unobstructed)
   const bullCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-0.56, 0.82, -2.42),
-    new THREE.Vector3(-0.48, 1.15, -2.49),
-    new THREE.Vector3(0, 1.18, -2.52),
-    new THREE.Vector3(0.48, 1.15, -2.49),
-    new THREE.Vector3(0.56, 0.82, -2.42),
+    new THREE.Vector3(-0.58, 0.78, -2.43),
+    new THREE.Vector3(-0.50, 0.86, -2.48),
+    new THREE.Vector3(-0.26, 0.878, -2.52),
+    new THREE.Vector3(0, 0.885, -2.53),
+    new THREE.Vector3(0.26, 0.878, -2.52),
+    new THREE.Vector3(0.50, 0.86, -2.48),
+    new THREE.Vector3(0.58, 0.78, -2.43),
   ]);
-  addBodyPart(trackGeo(new THREE.TubeGeometry(bullCurve, 24, 0.034, 8, false)), steelMat, 0, 0, 0, true);
+  addBodyPart(trackGeo(new THREE.TubeGeometry(bullCurve, 24, 0.032, 8, false)), steelMat, 0, 0, 0, true);
 
   // Titanium-gray brushed aluminum skid plate with 3 stamped stiffening ribs
   const skidParts: THREE.BufferGeometry[] = [prepNonIndexed(new THREE.BoxGeometry(1.26, 0.055, 0.68), true)];
@@ -2611,7 +2621,7 @@ export function createDadaoModel(
     const weatherMix = lastWeatherMix;
 
     const duskBoost = Math.max(forestFactor * 0.55, nightFactor * 1.45);
-    drlWhiteMat.emissiveIntensity = on ? 2.6 + duskBoost * 1.85 : 0.16;
+    drlWhiteMat.emissiveIntensity = on ? 1.55 + duskBoost * 1.15 : 0.14;
     amberDrlMat.emissiveIntensity = on ? 2.1 + nightFactor * 1.15 : 0.12;
     baseTailIntensity = on ? 1.8 + nightFactor * 1.35 : 0.35;
     taillightMat.emissiveIntensity = baseTailIntensity + brakeGlow * 3.4;

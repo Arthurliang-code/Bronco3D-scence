@@ -113,9 +113,10 @@ interface ControlDockProps {
   onExportConfigCard: () => void;
   onStartTestDrive: () => void;
   onCancelTestDrive: () => void;
+  onActiveTabChange?: (tab: DockTabId) => void;
 }
 
-type DockTabId = 'drive' | 'configurator' | 'vehicle' | 'time';
+export type DockTabId = 'drive' | 'configurator' | 'vehicle' | 'time';
 
 const DOCK_TAB_IDS: DockTabId[] = ['drive', 'configurator', 'vehicle', 'time'];
 
@@ -1641,8 +1642,16 @@ export const ControlDock = memo(function ControlDock({
   onExportConfigCard,
   onStartTestDrive,
   onCancelTestDrive,
+  onActiveTabChange,
 }: ControlDockProps) {
   const [activeTab, setActiveTab] = useState<DockTabId>('drive');
+  const handleSelectTab = useCallback(
+    (tab: DockTabId) => {
+      setActiveTab(tab);
+      onActiveTabChange?.(tab);
+    },
+    [onActiveTabChange],
+  );
   const [photoAspect, setPhotoAspect] = useState<PhotoAspect>('full');
   const [justCaptured, setJustCaptured] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -1763,13 +1772,13 @@ export const ControlDock = memo(function ControlDock({
   }, [onSetPhotoMode]);
 
   const handleOpenConfigurator = useCallback(() => {
-    setActiveTab('configurator');
-  }, []);
+    handleSelectTab('configurator');
+  }, [handleSelectTab]);
 
   const handleStartTestDrive = useCallback(() => {
     onStartTestDrive();
-    setActiveTab('drive');
-  }, [onStartTestDrive]);
+    handleSelectTab('drive');
+  }, [onStartTestDrive, handleSelectTab]);
 
   // Compute exact letterbox / pillarbox pixel dimensions for Photo Mode composition guides
   let letterboxBarY = 0;
@@ -1910,7 +1919,7 @@ export const ControlDock = memo(function ControlDock({
                 activeTab={activeTab}
                 compact={compact}
                 accentRing={accentRing}
-                onSelectTab={setActiveTab}
+                onSelectTab={handleSelectTab}
               />
             </div>
 

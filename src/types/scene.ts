@@ -480,7 +480,7 @@ export const DADAO_PAINTS: PaintFinish[] = [
   {
     id: 'shining-silver',
     name: '闪耀银 Shining Silver',
-    hex: '#C0C8D0',
+    hex: '#AEB9C3',
     roofHex: '#22262B',
     metalness: 0.82,
     roughness: 0.19,

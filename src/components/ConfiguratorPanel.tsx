@@ -190,7 +190,7 @@ export const ConfiguratorPanel = memo(function ConfiguratorPanel({
   const rootScrollClass = dense
     ? 'max-h-[min(42vh,210px)] overflow-y-auto overflow-x-hidden scroll-smooth overscroll-contain touch-pan-y pr-1 [scrollbar-width:thin] [scrollbar-color:rgba(247,244,238,0.22)_transparent]'
     : compact
-      ? 'max-h-[min(56vh,400px)] overflow-y-auto overflow-x-hidden scroll-smooth overscroll-contain touch-pan-y pr-1 [scrollbar-width:thin] [scrollbar-color:rgba(247,244,238,0.22)_transparent]'
+      ? 'max-h-[min(40vh,calc(74vh-350px))] overflow-y-auto overflow-x-hidden scroll-smooth overscroll-contain touch-pan-y pr-1 [scrollbar-width:thin] [scrollbar-color:rgba(247,244,238,0.22)_transparent]'
       : '';
 
   const sectionPadding = tight ? 'px-2 py-1.5' : 'px-2.5 py-2';

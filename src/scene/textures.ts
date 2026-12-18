@@ -14,6 +14,8 @@ export interface ProceduralTexturePack {
   tireTreadAtBump: THREE.CanvasTexture;
   tireSidewallBump: THREE.CanvasTexture;
   tireSidewallAtBump: THREE.CanvasTexture;
+  tireSidewallMtMap: THREE.CanvasTexture;
+  tireSidewallAtMap: THREE.CanvasTexture;
   grilleBadge: THREE.CanvasTexture;
   dashScreen: THREE.CanvasTexture;
   licensePlate: THREE.CanvasTexture;
@@ -632,9 +634,9 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       swCtx.restore();
     }
 
-    // Subtle radial tire lettering marks
+    // Subtle radial tire lettering marks (mid-sidewall band, fully visible on both RingGeometries)
     swCtx.fillStyle = '#b4b4b4';
-    swCtx.font = '700 18px "Barlow Condensed", sans-serif';
+    swCtx.font = '700 20px "Barlow Condensed", "Arial Narrow", sans-serif';
     swCtx.textAlign = 'center';
     swCtx.textBaseline = 'middle';
     const label = 'OUTLAND M/T  35X12.50R17  ';
@@ -643,7 +645,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
         const ang = rep * Math.PI + (c / label.length) * Math.PI * 0.85 - Math.PI * 0.42;
         swCtx.save();
         swCtx.rotate(ang);
-        swCtx.fillText(label[c], 0, -180);
+        swCtx.fillText(label[c], 0, -205);
         swCtx.restore();
       }
     }
@@ -687,10 +689,10 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     swaCtx.strokeStyle = '#6c6c6c';
     swaCtx.lineWidth = 2;
     swaCtx.beginPath();
-    swaCtx.arc(0, 0, 217, 0, Math.PI * 2);
+    swaCtx.arc(0, 0, 224, 0, Math.PI * 2);
     swaCtx.stroke();
 
-    // Crisp raised all-terrain sidewall lettering
+    // Crisp raised all-terrain sidewall lettering (mid-sidewall band, fully visible on both RingGeometries)
     swaCtx.fillStyle = '#d0d0d0';
     swaCtx.font = '700 22px "Barlow Condensed", "Arial Narrow", sans-serif';
     swaCtx.textAlign = 'center';
@@ -701,7 +703,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
         const ang = rep * Math.PI + (c / atLabel.length) * Math.PI * 0.85 - Math.PI * 0.42;
         swaCtx.save();
         swaCtx.rotate(ang);
-        swaCtx.fillText(atLabel[c], 0, -180);
+        swaCtx.fillText(atLabel[c], 0, -205);
         swaCtx.restore();
       }
     }
@@ -709,6 +711,70 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   }
   const tireSidewallAtBump = new THREE.CanvasTexture(swaCanvas);
   tireSidewallAtBump.anisotropy = aniso;
+
+  // 3d. Off-road tire sidewall albedo maps (512x512, OWL/RWL muted off-white lettering
+  // on deep charcoal rubber). Lettering sits at canvas radius 205px, inside the shared
+  // visible RingGeometry UV annulus of both Bronco and Dadao A/T and M/T sidewalls.
+  const buildSidewallColorCanvas = (label: string): HTMLCanvasElement => {
+    const [canvas, ctx] = makeCanvas(512, 512);
+    const baseGrad = ctx.createRadialGradient(256, 256, 150, 256, 256, 256);
+    baseGrad.addColorStop(0, '#1a1c20');
+    baseGrad.addColorStop(0.55, '#1c1e22');
+    baseGrad.addColorStop(1, '#17191d');
+    ctx.fillStyle = baseGrad;
+    ctx.fillRect(0, 0, 512, 512);
+    ctx.save();
+    ctx.translate(256, 256);
+
+    // Subtle concentric molded rubber ribs
+    for (let i = 0; i < 10; i++) {
+      ctx.strokeStyle = i % 2 === 0 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.22)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 168 + i * 9, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, 176, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(0,0,0,0.38)';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(0, 0, 236, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Restrained OWL/RWL off-white raised lettering with a thin dark outline for crispness
+    ctx.font = '700 24px "Barlow Condensed", "Arial Narrow", Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let rep = 0; rep < 2; rep++) {
+      for (let c = 0; c < label.length; c++) {
+        const ang = rep * Math.PI + (c / label.length) * Math.PI * 0.85 - Math.PI * 0.42;
+        ctx.save();
+        ctx.rotate(ang);
+        ctx.strokeStyle = 'rgba(9, 11, 14, 0.62)';
+        ctx.lineWidth = 3;
+        ctx.strokeText(label[c], 0, -205);
+        ctx.fillStyle = '#bfc5cc';
+        ctx.fillText(label[c], 0, -205);
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+    return canvas;
+  };
+  const tireSidewallMtMap = new THREE.CanvasTexture(
+    buildSidewallColorCanvas('OUTLAND M/T  35X12.50R17  '),
+  );
+  tireSidewallMtMap.colorSpace = THREE.SRGBColorSpace;
+  tireSidewallMtMap.anisotropy = aniso;
+  const tireSidewallAtMap = new THREE.CanvasTexture(
+    buildSidewallColorCanvas('ALL-TERRAIN A/T  285/70R17  '),
+  );
+  tireSidewallAtMap.colorSpace = THREE.SRGBColorSpace;
+  tireSidewallAtMap.anisotropy = aniso;
 
   // 4. Bronco Front Grille Textured Badge (512x128) with crisp honeycomb cells & raised white lettering
   const [gbCanvas, gbCtx] = makeCanvas(512, 128);
@@ -1132,6 +1198,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     tireTreadAtBump,
     tireSidewallBump,
     tireSidewallAtBump,
+    tireSidewallMtMap,
+    tireSidewallAtMap,
     grilleBadge,
     dashScreen,
     licensePlate,
@@ -1155,6 +1223,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       tireTreadAtBump.dispose();
       tireSidewallBump.dispose();
       tireSidewallAtBump.dispose();
+      tireSidewallMtMap.dispose();
+      tireSidewallAtMap.dispose();
       grilleBadge.dispose();
       dashScreen.dispose();
       licensePlate.dispose();

@@ -164,12 +164,13 @@ export function createBroncoModel(
 
   const tireSidewallMatMt = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x1b1d21,
+      color: 0xffffff,
+      map: textures.tireSidewallMtMap,
       metalness: 0.02,
       roughness: 0.91,
       envMapIntensity: 0.11,
       bumpMap: textures.tireSidewallBump,
-      bumpScale: 0.032,
+      bumpScale: 0.055,
     }),
   );
 
@@ -186,12 +187,13 @@ export function createBroncoModel(
 
   const tireSidewallMatAt = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x1d1f23,
+      color: 0xffffff,
+      map: textures.tireSidewallAtMap,
       metalness: 0.02,
       roughness: 0.90,
       envMapIntensity: 0.11,
       bumpMap: textures.tireSidewallAtBump,
-      bumpScale: 0.026,
+      bumpScale: 0.055,
     }),
   );
 

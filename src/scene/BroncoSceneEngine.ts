@@ -1103,7 +1103,7 @@ export class BroncoSceneEngine {
     this.virtualInput.steer = nextSteer;
     this.virtualInput.drift = drift;
     if (
-      this.testDrivePhase !== 'idle' &&
+      (this.testDrivePhase !== 'idle' || this.testDriveActive) &&
       (nextThrottle !== 0 || nextSteer !== 0 || drift)
     ) {
       this.interruptTestDriveToManual();
@@ -1617,9 +1617,10 @@ export class BroncoSceneEngine {
   }
 
   private interruptTestDriveToManual(): void {
-    if (this.testDrivePhase === 'idle') return;
+    if (this.testDrivePhase === 'idle' && !this.testDriveActive) return;
     this.testDrivePhase = 'idle';
     this.testDriveElapsed = 0;
+    this.testDriveActive = false;
     if (this.driveMode !== 'manual') {
       this.setDriveMode('manual');
     } else {
