@@ -601,6 +601,6 @@ export interface SceneSnapshot {
   dadaoSnorkel?: boolean;
   broncoPaintId?: string;
   dadaoPaintId?: string;
-  /** Unified per-vehicle SKU configuration (optional until Wave 3 wires engine + App) */
-  config?: VehicleConfig;
+  /** Unified per-vehicle SKU configuration */
+  config: VehicleConfig;
 }

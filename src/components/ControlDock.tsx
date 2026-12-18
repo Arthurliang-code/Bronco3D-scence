@@ -58,6 +58,12 @@ import {
 } from '../types/scene';
 import type { InputControlMode } from '../utils/deviceInput';
 import { getMessages, type I18nDict, type Locale } from '../utils/i18n';
+import {
+  ConfiguratorPanel,
+  type CardActionState,
+  type ShareActionState,
+} from './ConfiguratorPanel';
+import type { VehicleConfig } from '../types/catalog';
 
 interface ControlDockProps {
   locale: Locale;
@@ -98,11 +104,18 @@ interface ControlDockProps {
   onChangeCameraFov: (fov: number) => void;
   onCaptureScreenshot: (aspect: PhotoAspect) => void;
   onOpenGuide: () => void;
+  shareState: ShareActionState;
+  shareFallbackUrl?: string | null;
+  cardState: CardActionState;
+  onPatchConfig: (patch: Partial<VehicleConfig>) => void;
+  onResetConfig: () => void;
+  onShareConfig: () => void;
+  onExportConfigCard: () => void;
 }
 
-type DockTabId = 'drive' | 'vehicle' | 'time';
+type DockTabId = 'drive' | 'configurator' | 'vehicle' | 'time';
 
-const DOCK_TAB_IDS: DockTabId[] = ['drive', 'vehicle', 'time'];
+const DOCK_TAB_IDS: DockTabId[] = ['drive', 'configurator', 'vehicle', 'time'];
 
 const PHOTO_ASPECT_IDS: PhotoAspect[] = ['full', '16:9', '21:9'];
 
@@ -536,11 +549,13 @@ const TerrainSelector = memo(function TerrainSelector({
 const DockTabs = memo(function DockTabs({
   msg,
   activeTab,
+  compact,
   accentRing,
   onSelectTab,
 }: {
   msg: I18nDict;
   activeTab: DockTabId;
+  compact: boolean;
   accentRing: string;
   onSelectTab: (tab: DockTabId) => void;
 }) {
@@ -552,6 +567,13 @@ const DockTabs = memo(function DockTabs({
     >
       {DOCK_TAB_IDS.map((tabId) => {
         const active = activeTab === tabId;
+        const label = compact
+          ? tabId === 'vehicle'
+            ? msg.tabs.vehicleCompact
+            : tabId === 'time'
+              ? msg.tabs.timeCompact
+              : msg.tabs[tabId]
+          : msg.tabs[tabId];
         return (
           <button
             key={tabId}
@@ -559,11 +581,13 @@ const DockTabs = memo(function DockTabs({
             role="tab"
             aria-selected={active}
             onClick={() => onSelectTab(tabId)}
-            className={`px-2 sm:px-2.5 py-1 text-[11px] sm:text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 ${accentRing} ${
+            className={`${
+              compact ? 'px-1.5' : 'px-2 sm:px-2.5'
+            } py-1 text-[11px] sm:text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 ${accentRing} ${
               active ? 'bg-[#2a3036] text-[#f7f4ee]' : 'text-[#8f959d] hover:text-[#e6e2d8]'
             }`}
           >
-            {msg.tabs[tabId]}
+            {label}
           </button>
         );
       })}
@@ -840,6 +864,7 @@ const VehiclePanel = memo(function VehiclePanel({
   onToggleDadaoTailgate,
   onToggleDadaoSnorkel,
   onChangeLicensePlate,
+  onOpenConfigurator,
 }: {
   msg: I18nDict;
   vehicle: VehicleId;
@@ -864,6 +889,7 @@ const VehiclePanel = memo(function VehiclePanel({
   onToggleDadaoTailgate: () => void;
   onToggleDadaoSnorkel: () => void;
   onChangeLicensePlate: (text: string) => void;
+  onOpenConfigurator: () => void;
 }) {
   const isDadao = vehicle === 'dadao';
   const paints = isDadao ? DADAO_PAINTS : BRONCO_PAINTS;
@@ -1084,6 +1110,16 @@ const VehiclePanel = memo(function VehiclePanel({
             className="font-mono-nums w-[74px] bg-transparent text-xs font-semibold uppercase tracking-[0.06em] text-[#f3eee5] placeholder:text-[#5c6168] focus:outline-none"
           />
         </label>
+
+        <button
+          type="button"
+          data-open-configurator
+          onClick={onOpenConfigurator}
+          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border border-white/10 text-[#d6d2c8] hover:text-[#f7f4ee] hover:bg-[#1f242a] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 ${accentRing}`}
+        >
+          <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>{msg.configurator.openInConfigurator}</span>
+        </button>
       </div>
     </div>
   );
@@ -1594,6 +1630,13 @@ export const ControlDock = memo(function ControlDock({
   onChangeCameraFov,
   onCaptureScreenshot,
   onOpenGuide,
+  shareState,
+  shareFallbackUrl,
+  cardState,
+  onPatchConfig,
+  onResetConfig,
+  onShareConfig,
+  onExportConfigCard,
 }: ControlDockProps) {
   const [activeTab, setActiveTab] = useState<DockTabId>('drive');
   const [photoAspect, setPhotoAspect] = useState<PhotoAspect>('full');
@@ -1714,6 +1757,10 @@ export const ControlDock = memo(function ControlDock({
   const handleExitPhotoMode = useCallback(() => {
     onSetPhotoMode(false);
   }, [onSetPhotoMode]);
+
+  const handleOpenConfigurator = useCallback(() => {
+    setActiveTab('configurator');
+  }, []);
 
   // Compute exact letterbox / pillarbox pixel dimensions for Photo Mode composition guides
   let letterboxBarY = 0;
@@ -1852,6 +1899,7 @@ export const ControlDock = memo(function ControlDock({
               <DockTabs
                 msg={msg}
                 activeTab={activeTab}
+                compact={compact}
                 accentRing={accentRing}
                 onSelectTab={setActiveTab}
               />
@@ -1900,6 +1948,24 @@ export const ControlDock = memo(function ControlDock({
               />
             )}
 
+            {activeTab === 'configurator' && (
+              <ConfiguratorPanel
+                config={snapshot.config}
+                campMode={snapshot.campMode}
+                msg={msg}
+                accentColor={accentHex}
+                compact={compact}
+                dense={short}
+                shareState={shareState}
+                shareFallbackUrl={shareFallbackUrl}
+                cardState={cardState}
+                onPatchConfig={onPatchConfig}
+                onResetConfig={onResetConfig}
+                onShareConfig={onShareConfig}
+                onExportConfigCard={onExportConfigCard}
+              />
+            )}
+
             {activeTab === 'vehicle' && (
               <VehiclePanel
                 msg={msg}
@@ -1925,6 +1991,7 @@ export const ControlDock = memo(function ControlDock({
                 onToggleDadaoTailgate={onToggleDadaoTailgate}
                 onToggleDadaoSnorkel={onToggleDadaoSnorkel}
                 onChangeLicensePlate={onChangeLicensePlate}
+                onOpenConfigurator={handleOpenConfigurator}
               />
             )}
 
