@@ -65,6 +65,8 @@ export interface OverlandVehicleHandle {
   syncKinematicsState: (state: VehicleKinematicsState) => void;
   getRearWheelWorldPositions: (leftOut: THREE.Vector3, rightOut: THREE.Vector3) => void;
   getSprungPitchRoll: () => { pitchRad: number; rollRad: number };
+  getDriveReadyProgress?: () => number;
+  warmupAlternateGeometries?: (renderOnce: () => void) => void;
   dispose: () => void;
 }
 

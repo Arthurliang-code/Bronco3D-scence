@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { VehicleConfig } from '../types/catalog';
+import {
+  VEHICLE_WHEEL_RADIUS,
+  type RimStyleId,
+  type TireSpecId,
+  type VehicleConfig,
+} from '../types/catalog';
 import {
   DADAO_DAMPER_MAP,
   DADAO_MODE_MAP,
@@ -39,82 +44,134 @@ export interface DadaoModelHandle extends OverlandVehicleHandle {
 }
 
 /**
- * Generates a crisp procedural front grille texture for the JMC Dadao 敢探者
- * featuring a darkened hexagonal mesh, bold dual horizontal bars, and sculpted
- * "JMC / DADAO" off-road badging.
+ * Generates a crisp 1024x384 procedural front grille texture for the JMC Dadao 敢探者
+ * featuring a sharp hexagonal honeycomb mesh, brushed-metal badge housing, high-contrast
+ * sculpted "J M C / D A D A O" lettering and subtle crimson accent lines.
  */
 function createDadaoGrilleTexture(): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') return null;
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 192;
+  canvas.width = 1024;
+  canvas.height = 384;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
 
-  // Matte blackened grille recess
-  ctx.fillStyle = '#111418';
-  ctx.fillRect(0, 0, 512, 192);
-
-  // Sculpted hexagonal-feel staggered off-road grille mesh
-  ctx.fillStyle = '#22262c';
-  for (let row = 0; row < 12; row++) {
-    const gy = 10 + row * 15;
-    const ox = (row % 2) * 11;
-    for (let gx = 8; gx < 504; gx += 22) {
-      ctx.fillRect(gx + ox, gy, 15, 10);
-    }
-  }
-  ctx.fillStyle = '#090b0d';
-  for (let row = 0; row < 12; row++) {
-    const gy = 10 + row * 15;
-    const ox = (row % 2) * 11;
-    for (let gx = 8; gx < 504; gx += 22) {
-      ctx.fillRect(gx + ox + 2, gy + 2, 11, 6);
-    }
+  // Matte blackened grille recess with subtle brushed vertical grain
+  const bgGrad = ctx.createLinearGradient(0, 0, 0, 384);
+  bgGrad.addColorStop(0, '#101318');
+  bgGrad.addColorStop(0.5, '#0b0e12');
+  bgGrad.addColorStop(1, '#0e1115');
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, 1024, 384);
+  for (let i = 0; i < 160; i++) {
+    const x = (i * 73) % 1024;
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(255,255,255,0.026)' : 'rgba(0,0,0,0.17)';
+    ctx.fillRect(x, 0, 1 + (i % 2), 384);
   }
 
-  // Bold dual blackened horizontal off-road grille bars
-  const barGrad = ctx.createLinearGradient(0, 44, 0, 148);
-  barGrad.addColorStop(0, '#2c3138');
-  barGrad.addColorStop(0.5, '#191c21');
-  barGrad.addColorStop(1, '#272c33');
-  ctx.fillStyle = barGrad;
-  ctx.fillRect(16, 48, 480, 32);
-  ctx.fillRect(16, 112, 480, 32);
+  // Sharp hexagonal honeycomb grille mesh (two-tone recessed cells + bevel glints)
+  const hexR = 17;
+  const hexW = Math.sqrt(3) * hexR;
+  const rowH = hexR * 1.5;
+  for (let row = -1; row * rowH < 384 + hexR; row++) {
+    const cy = row * rowH;
+    const ox = (row & 1) ? hexW * 0.5 : 0;
+    for (let col = -1; col * hexW < 1024 + hexW; col++) {
+      const cx = col * hexW + ox;
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (Math.PI / 3) * i;
+        const px = cx + Math.cos(a) * (hexR - 1.5);
+        const py = cy + Math.sin(a) * (hexR - 1.5);
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fillStyle = '#1b2027';
+      ctx.fill();
+      ctx.strokeStyle = '#05070a';
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
 
-  // Center bridge badge housing
-  ctx.fillStyle = '#14171b';
-  ctx.fillRect(92, 34, 328, 124);
-  ctx.strokeStyle = '#3a4048';
+      ctx.beginPath();
+      ctx.moveTo(cx - hexR * 0.55, cy - hexR * 0.42);
+      ctx.lineTo(cx, cy - hexR * 0.84);
+      ctx.lineTo(cx + hexR * 0.46, cy - hexR * 0.54);
+      ctx.strokeStyle = 'rgba(126,138,152,0.34)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
+  }
+
+  // Central brushed-metal badge housing plate (matches UV crop [0.25..0.75] x [0.18..0.82])
+  const plateGrad = ctx.createLinearGradient(256, 62, 768, 322);
+  plateGrad.addColorStop(0, '#303740');
+  plateGrad.addColorStop(0.28, '#161a1f');
+  plateGrad.addColorStop(0.52, '#363e48');
+  plateGrad.addColorStop(0.78, '#13171c');
+  plateGrad.addColorStop(1, '#2a3139');
+  ctx.fillStyle = plateGrad;
+  ctx.fillRect(256, 62, 512, 260);
+  for (let i = 0; i < 96; i++) {
+    const y = 66 + ((i * 37) % 252);
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.055)' : 'rgba(0,0,0,0.16)';
+    ctx.fillRect(262, y, 500, 1);
+  }
+  ctx.strokeStyle = '#5b6672';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(260, 66, 504, 252);
+  ctx.strokeStyle = '#05070a';
   ctx.lineWidth = 3;
-  ctx.strokeRect(94, 36, 324, 120);
+  ctx.strokeRect(268, 74, 488, 236);
+  ctx.fillStyle = 'rgba(190,204,218,0.18)';
+  ctx.fillRect(272, 78, 480, 5);
 
-  // Subtle crimson off-road accent underline
-  ctx.fillStyle = '#c8261e';
-  ctx.fillRect(138, 134, 236, 5);
-
-  // Upper "JMC" sub-brand mark
-  ctx.font = '700 22px "Barlow Condensed", "Arial Narrow", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#a8b2bc';
-  ctx.fillText('J M C', 256, 58);
 
-  // Bold sculpted "DADAO" centerpiece lettering
-  ctx.font = '800 58px "Barlow Condensed", "Arial Narrow", sans-serif';
+  // Upper "J M C" sub-brand mark with embossed shadow
+  ctx.font = '700 46px "Barlow Condensed", "Arial Narrow", sans-serif';
+  ctx.fillStyle = '#040608';
+  ctx.fillText('J M C', 515, 126);
+  ctx.fillStyle = '#c3ccd6';
+  ctx.fillText('J M C', 512, 121);
+
+  // High-contrast sculpted "D A D A O" centerpiece lettering with 3D bevel/extrude
+  ctx.font = '800 132px "Barlow Condensed", "Arial Narrow", sans-serif';
   const word = 'DADAO';
-  const startX = 148;
-  const stepX = 54;
+  const startX = 296;
+  const stepX = 108;
+  const letterGrad = ctx.createLinearGradient(0, 162, 0, 278);
+  letterGrad.addColorStop(0, '#ffffff');
+  letterGrad.addColorStop(0.42, '#dbe2ea');
+  letterGrad.addColorStop(0.52, '#8b96a2');
+  letterGrad.addColorStop(0.74, '#eef2f6');
+  letterGrad.addColorStop(1, '#9aa5b1');
   for (let i = 0; i < word.length; i++) {
-    ctx.fillStyle = '#050607';
-    ctx.fillText(word[i], startX + i * stepX + 3, 106);
-    ctx.fillStyle = '#eceef0';
-    ctx.fillText(word[i], startX + i * stepX, 102);
+    const cx = startX + i * stepX;
+    ctx.fillStyle = '#020304';
+    ctx.fillText(word[i], cx + 5, 226);
+    ctx.strokeStyle = '#040608';
+    ctx.lineWidth = 10;
+    ctx.strokeText(word[i], cx, 220);
+    ctx.fillStyle = letterGrad;
+    ctx.fillText(word[i], cx, 216);
   }
+
+  // Subtle crimson off-road accent lines
+  ctx.fillStyle = '#c8261e';
+  ctx.fillRect(336, 290, 352, 6);
+  ctx.fillStyle = '#e0453a';
+  ctx.fillRect(336, 290, 352, 2);
+  ctx.fillStyle = '#b8221b';
+  ctx.fillRect(362, 303, 300, 2);
+  ctx.fillStyle = '#c8261e';
+  ctx.fillRect(276, 190, 4, 42);
+  ctx.fillRect(744, 190, 4, 42);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   return tex;
 }
 
@@ -134,6 +191,21 @@ const _shockMat4 = new THREE.Matrix4();
 const _identityQuat = new THREE.Quaternion();
 const _xAxis = new THREE.Vector3(1, 0, 0);
 const _yAxis = new THREE.Vector3(0, 1, 0);
+
+/** Builds a 2D chamfered (octagonal) rectangle Shape centered on the origin. */
+function makeChamferRectShape(halfW: number, halfH: number, chamfer: number): THREE.Shape {
+  const s = new THREE.Shape();
+  s.moveTo(-halfW + chamfer, -halfH);
+  s.lineTo(halfW - chamfer, -halfH);
+  s.lineTo(halfW, -halfH + chamfer);
+  s.lineTo(halfW, halfH - chamfer);
+  s.lineTo(halfW - chamfer, halfH);
+  s.lineTo(-halfW + chamfer, halfH);
+  s.lineTo(-halfW, halfH - chamfer);
+  s.lineTo(-halfW, -halfH + chamfer);
+  s.closePath();
+  return s;
+}
 
 /**
  * Builds an authentic procedural JMC Dadao 敢探者 (Off-Road Edition) 4x4 Pickup.
@@ -191,11 +263,18 @@ export function createDadaoModel(
       metalness: initialPaint.metalness,
       roughness: initialPaint.roughness,
       roughnessMap: textures.paintFlakeBump,
-      clearcoat: 0.88,
-      clearcoatRoughness: 0.14,
+      normalMap: textures.paintFlakeNormal,
+      normalScale: new THREE.Vector2(0.045, 0.045),
+      clearcoat: 0.98,
+      clearcoatRoughness: 0.06,
       ior: 1.5,
-      specularIntensity: 0.76,
-      envMapIntensity: 0.88,
+      iridescence: 0.10,
+      iridescenceIOR: 1.32,
+      iridescenceThicknessMinimum: 200,
+      iridescenceThicknessMaximum: 360,
+      specularIntensity: 1.0,
+      specularColor: new THREE.Color('#ffffff'),
+      envMapIntensity: 1.10,
     }),
   );
 
@@ -298,26 +377,68 @@ export function createDadaoModel(
     }),
   );
 
-  // Matte vulcanized all-terrain rubber tire tread & sidewall materials (realistic low IBL reflectance)
-  const tireTreadMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x17191c,
-      metalness: 0.01,
-      roughness: 0.94,
-      envMapIntensity: 0.09,
-      bumpMap: textures.tireTreadBump,
-      bumpScale: 0.058,
+  // Shared clearcoat physical glass for the merged left/right headlight outer lens (+1 draw call)
+  const headlightLensMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: 0xdfeaf2,
+      transparent: true,
+      opacity: 0.30,
+      roughness: 0.03,
+      metalness: 0.06,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.02,
+      ior: 1.5,
+      reflectivity: 0.95,
+      depthWrite: false,
+      envMapIntensity: 1.65,
     }),
   );
 
-  const tireSidewallMat = trackMat(
+  // Matte vulcanized rubber tire materials — A/T (32") and M/T (35") share the same
+  // MeshStandardMaterial bump-map shader channel so swapping never triggers recompilation.
+  const tireTreadAtMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x1b1d21,
+      color: 0x181a1e,
+      metalness: 0.01,
+      roughness: 0.93,
+      envMapIntensity: 0.09,
+      bumpMap: textures.tireTreadAtBump,
+      bumpScale: 0.036,
+    }),
+  );
+
+  const tireSidewallAtMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: textures.tireSidewallAtMap,
       metalness: 0.02,
-      roughness: 0.91,
+      roughness: 0.90,
       envMapIntensity: 0.11,
+      bumpMap: textures.tireSidewallAtBump,
+      bumpScale: 0.055,
+    }),
+  );
+
+  const tireTreadMtMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x141619,
+      metalness: 0.01,
+      roughness: 0.95,
+      envMapIntensity: 0.08,
+      bumpMap: textures.tireTreadBump,
+      bumpScale: 0.064,
+    }),
+  );
+
+  const tireSidewallMtMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: textures.tireSidewallMtMap,
+      metalness: 0.02,
+      roughness: 0.92,
+      envMapIntensity: 0.10,
       bumpMap: textures.tireSidewallBump,
-      bumpScale: 0.03,
+      bumpScale: 0.055,
     }),
   );
 
@@ -444,7 +565,11 @@ export function createDadaoModel(
   bodyGroup.rotation.order = 'YXZ';
   root.add(bodyGroup);
 
-  const wheelRadius = 0.475;
+  const baseWheelRadius = VEHICLE_WHEEL_RADIUS.dadao['32-at']; // 0.465m (285/70 R17 A/T)
+  let wheelRadiusCurrent = baseWheelRadius;
+  let wheelRadiusTarget = baseWheelRadius;
+  let currentTireSpec: TireSpecId = '32-at';
+  let currentRimStyle: RimStyleId = 'factory-alloy';
   const wheelTrackHalf = DADAO_VEHICLE_META.halfTrack; // 1.02
   const frontAxleZ = -1.50;
   const rearAxleZ = 1.42; // wheelbase = 2.92 (scaled from 3270 mm)
@@ -453,11 +578,17 @@ export function createDadaoModel(
 
   // Lightweight rear wheel markers for tire dust/mud particle emitters (0 draw calls)
   const rearLeftMarker = new THREE.Object3D();
-  rearLeftMarker.position.set(-wheelTrackHalf, wheelRadius, rearAxleZ);
+  rearLeftMarker.position.set(-wheelTrackHalf, baseWheelRadius * 0.15, rearAxleZ);
   root.add(rearLeftMarker);
   const rearRightMarker = new THREE.Object3D();
-  rearRightMarker.position.set(wheelTrackHalf, wheelRadius, rearAxleZ);
+  rearRightMarker.position.set(wheelTrackHalf, baseWheelRadius * 0.15, rearAxleZ);
   root.add(rearRightMarker);
+
+  // Unsprung axle/chassis assembly: lifts dynamically with wheelRadiusCurrent - baseWheelRadius
+  // and merges all steel parts into 1 draw call (same budget as before).
+  const unsprungAxleGroup = new THREE.Group();
+  unsprungAxleGroup.name = 'DadaoUnsprungAxle';
+  root.add(unsprungAxleGroup);
 
   // Helper to keep castShadow consistent per material so static merging produces 1 mesh/material
   const addBodyPart = (
@@ -497,28 +628,28 @@ export function createDadaoModel(
     true,
   );
 
-  // Unsprung rear solid axle + differential + driveshaft + Watt's-linkage (瓦特连杆) on root
+  // Unsprung rear solid axle + differential + driveshaft + Watt's linkage (瓦特连杆)
   const rearAxleGeo = trackGeo(new THREE.CylinderGeometry(0.062, 0.062, 1.94, 14));
   rearAxleGeo.rotateZ(Math.PI / 2);
-  addBodyPart(rearAxleGeo, steelMat, 0, wheelRadius, rearAxleZ, true, true, root);
+  addBodyPart(rearAxleGeo, steelMat, 0, baseWheelRadius, rearAxleZ, true, true, unsprungAxleGroup);
 
   const diffGeo = trackGeo(new THREE.SphereGeometry(0.155, 16, 12));
-  addBodyPart(diffGeo, steelMat, 0.08, wheelRadius, rearAxleZ, true, true, root);
+  addBodyPart(diffGeo, steelMat, 0.08, baseWheelRadius, rearAxleZ, true, true, unsprungAxleGroup);
 
   const driveShaftGeo = trackGeo(new THREE.CylinderGeometry(0.036, 0.036, 1.68, 10));
   driveShaftGeo.rotateX(Math.PI / 2 - 0.1);
-  addBodyPart(driveShaftGeo, steelMat, 0.04, 0.55, 0.62, true, true, root);
+  addBodyPart(driveShaftGeo, steelMat, 0.04, 0.55, 0.62, true, true, unsprungAxleGroup);
 
   // Authentic JMC Dadao Watt's Linkage behind rear differential (center bellcrank + dual lateral arms)
   const wattsPivotBracket = addBodyPart(
     trackGeo(new THREE.BoxGeometry(0.08, 0.24, 0.08)),
     steelMat,
     0.08,
-    wheelRadius + 0.01,
+    baseWheelRadius + 0.01,
     rearAxleZ + 0.17,
     true,
     true,
-    root,
+    unsprungAxleGroup,
   );
   wattsPivotBracket.rotation.z = 0.12;
 
@@ -528,11 +659,11 @@ export function createDadaoModel(
     wattsArmGeo,
     steelMat,
     -0.25,
-    wheelRadius - 0.05,
+    baseWheelRadius - 0.05,
     rearAxleZ + 0.18,
     true,
     true,
-    root,
+    unsprungAxleGroup,
   );
   wattsArmL.rotation.z = 0.12;
 
@@ -540,11 +671,11 @@ export function createDadaoModel(
     wattsArmGeo,
     steelMat,
     0.40,
-    wheelRadius + 0.07,
+    baseWheelRadius + 0.07,
     rearAxleZ + 0.18,
     true,
     true,
-    root,
+    unsprungAxleGroup,
   );
   wattsArmR.rotation.z = 0.09;
 
@@ -555,15 +686,15 @@ export function createDadaoModel(
       wattsDropGeo,
       steelMat,
       side * 0.62,
-      wheelRadius + 0.06,
+      baseWheelRadius + 0.06,
       rearAxleZ + 0.18,
       true,
       true,
-      root,
+      unsprungAxleGroup,
     );
   }
 
-  // Front IFS double-wishbone control arms + CV shafts + front diff (on root)
+  // Front IFS double-wishbone control arms + CV shafts + front diff
   const armGeo = trackGeo(new THREE.BoxGeometry(0.58, 0.055, 0.18));
   const cvGeo = trackGeo(new THREE.CylinderGeometry(0.032, 0.032, 0.64, 10));
   cvGeo.rotateZ(Math.PI / 2);
@@ -572,25 +703,25 @@ export function createDadaoModel(
       armGeo,
       steelMat,
       side * 0.66,
-      wheelRadius - 0.05,
+      baseWheelRadius - 0.05,
       frontAxleZ,
       true,
       true,
-      root,
+      unsprungAxleGroup,
     );
     lca.rotation.z = side * -0.1;
 
-    addBodyPart(cvGeo, steelMat, side * 0.66, wheelRadius + 0.02, frontAxleZ, true, true, root);
+    addBodyPart(cvGeo, steelMat, side * 0.66, baseWheelRadius + 0.02, frontAxleZ, true, true, unsprungAxleGroup);
   }
   const frontDiff = addBodyPart(
     diffGeo,
     steelMat,
     -0.12,
-    wheelRadius + 0.02,
+    baseWheelRadius + 0.02,
     frontAxleZ,
     true,
     true,
-    root,
+    unsprungAxleGroup,
   );
   frontDiff.scale.setScalar(0.84);
 
@@ -753,7 +884,7 @@ export function createDadaoModel(
   // Dark inner wheel-well liners (covers inner arch bevel cleanly without body paint bleed-through)
   const linerBandShape = new THREE.Shape();
   linerBandShape.absarc(0, 0, 0.562, 0.08, Math.PI - 0.08, false);
-  linerBandShape.absarc(0, 0, 0.508, Math.PI - 0.08, 0.08, true);
+  linerBandShape.absarc(0, 0, 0.532, Math.PI - 0.08, 0.08, true);
   linerBandShape.closePath();
   const linerArchGeo = trackGeo(
     new THREE.ExtrudeGeometry(linerBandShape, { depth: 0.46, bevelEnabled: false }),
@@ -789,9 +920,41 @@ export function createDadaoModel(
   hoodDomeGeo.translate(0, 1.36, -2.14);
   addBodyPart(hoodDomeGeo, paintMat, 0, 0, 0, true);
 
-  const hoodVentGeo = trackGeo(new THREE.BoxGeometry(0.18, 0.028, 0.34));
+  // Sculpted dual hood power ribs in the paint bucket for liquid clearcoat reflection flow
+  const hoodRibShape = new THREE.Shape();
+  hoodRibShape.moveTo(-0.07, 0);
+  hoodRibShape.lineTo(0.07, 0);
+  hoodRibShape.lineTo(0.046, 0.028);
+  hoodRibShape.quadraticCurveTo(0, 0.04, -0.046, 0.028);
+  hoodRibShape.closePath();
+  const hoodRibGeo = trackGeo(
+    new THREE.ExtrudeGeometry(hoodRibShape, {
+      depth: 1.08,
+      bevelEnabled: true,
+      bevelThickness: 0.012,
+      bevelSize: 0.01,
+      bevelSegments: 2,
+      steps: 1,
+    }),
+  );
+  hoodRibGeo.translate(0, 0, -0.54);
   for (const side of [-1, 1]) {
-    addBodyPart(hoodVentGeo, darkArmorMat, side * 0.40, 1.435, -1.48, true);
+    addBodyPart(hoodRibGeo, paintMat, side * 0.21, 1.425, -1.54, true);
+  }
+
+  // Refined 3D louvered hood vents (recessed frame, side rails & slanted louver slats)
+  const hoodVentFrameGeo = trackGeo(new THREE.BoxGeometry(0.17, 0.026, 0.38));
+  const hoodVentRailGeo = trackGeo(new THREE.BoxGeometry(0.018, 0.034, 0.38));
+  const hoodVentSlatGeo = trackGeo(new THREE.BoxGeometry(0.14, 0.011, 0.044));
+  for (const side of [-1, 1]) {
+    const vx = side * 0.40;
+    addBodyPart(hoodVentFrameGeo, darkArmorMat, vx, 1.436, -1.48, true);
+    addBodyPart(hoodVentRailGeo, darkArmorMat, vx - 0.078, 1.446, -1.48, true);
+    addBodyPart(hoodVentRailGeo, darkArmorMat, vx + 0.078, 1.446, -1.48, true);
+    for (let k = -2; k <= 2; k++) {
+      const slat = addBodyPart(hoodVentSlatGeo, darkArmorMat, vx, 1.457, -1.48 + k * 0.066, true);
+      slat.rotation.x = 0.42;
+    }
   }
 
   addBodyPart(trackGeo(new THREE.BoxGeometry(1.58, 0.055, 0.18)), darkArmorMat, 0, 1.37, -0.82, true);
@@ -1085,65 +1248,205 @@ export function createDadaoModel(
     true,
     snorkelContent,
   );
-  // Forward-facing ram-air snorkel head + stainless mounting clamp
+  // Forward-facing ram-air snorkel head + blackened mounting clamp (all darkArmorMat → 1 draw call)
   addBodyPart(trackGeo(new THREE.BoxGeometry(0.13, 0.135, 0.21)), darkArmorMat, 0.86, 2.02, -0.57, true, true, snorkelContent);
-  addBodyPart(trackGeo(new THREE.BoxGeometry(0.11, 0.095, 0.02)), steelMat, 0.86, 2.02, -0.68, true, true, snorkelContent);
-  addBodyPart(trackGeo(new THREE.BoxGeometry(0.06, 0.032, 0.09)), aluMat, 0.87, 1.73, -0.64, true, true, snorkelContent);
+  addBodyPart(trackGeo(new THREE.BoxGeometry(0.11, 0.095, 0.02)), darkArmorMat, 0.86, 2.02, -0.68, true, true, snorkelContent);
+  addBodyPart(trackGeo(new THREE.BoxGeometry(0.06, 0.032, 0.09)), darkArmorMat, 0.87, 1.73, -0.64, true, true, snorkelContent);
+
+  /** Integrated chamfered C-shaped light-guide extrusion (outer spine on +X, opening toward center). */
+  const buildCGuideGeo = (
+    side: number,
+    outerHalfW: number,
+    halfH: number,
+    barT: number,
+    chamfer: number,
+    depth: number,
+    bevel: number,
+  ): THREE.BufferGeometry => {
+    const pts: [number, number][] = [
+      [outerHalfW - chamfer, halfH],
+      [-outerHalfW + chamfer, halfH],
+      [-outerHalfW, halfH - chamfer],
+      [-outerHalfW, halfH - barT],
+      [outerHalfW - barT, halfH - barT],
+      [outerHalfW - barT, -halfH + barT],
+      [-outerHalfW, -halfH + barT],
+      [-outerHalfW, -halfH + chamfer],
+      [-outerHalfW + chamfer, -halfH],
+      [outerHalfW - chamfer, -halfH],
+      [outerHalfW, -halfH + chamfer],
+      [outerHalfW, halfH - chamfer],
+    ];
+    const mapped = pts.map(([x, y]) => [x * side, y] as [number, number]);
+    if (side < 0) mapped.reverse();
+    const shape = new THREE.Shape();
+    shape.moveTo(mapped[0][0], mapped[0][1]);
+    for (let i = 1; i < mapped.length; i++) {
+      shape.lineTo(mapped[i][0], mapped[i][1]);
+    }
+    shape.closePath();
+    const g = new THREE.ExtrudeGeometry(shape, {
+      depth,
+      bevelEnabled: true,
+      bevelThickness: bevel,
+      bevelSize: bevel * 0.85,
+      bevelSegments: 2,
+      steps: 1,
+    });
+    g.translate(0, 0, -depth * 0.5);
+    return trackGeo(g);
+  };
 
   // =========================================================================
-  // 7. BOLD BLACKENED JMC/DADAO GRILLE, C-SHAPED LED DRLs & OFF-ROAD WINCH BUMPER
+  // 7. OCTAGONAL BLACKENED GRILLE, SCULPTED C-LED HEADLIGHTS & COMPETITION BUMPER
   // =========================================================================
-  // Darkened hexagonal grille outer surround & sculpted twin horizontal bars
-  addBodyPart(trackGeo(new THREE.BoxGeometry(1.38, 0.48, 0.12)), darkArmorMat, 0, 1.07, -2.28, true);
-  for (const by of [1.15, 0.99]) {
-    addBodyPart(trackGeo(new THREE.BoxGeometry(1.26, 0.055, 0.05)), darkArmorMat, 0, by, -2.34, true);
-  }
-  // Textured JMC / DADAO front grille centerpiece
-  const grilleFace = addBodyPart(
-    trackGeo(new THREE.PlaneGeometry(1.24, 0.42)),
-    grilleBadgeMat,
-    0,
-    1.07,
-    -2.345,
-    false,
+  // Extruded octagonal chamfered grille outer frame (steelMat) with open center
+  const grilleFrameShape = new THREE.Shape();
+  const frameOuterW = 0.70;
+  const frameOuterH = 0.285;
+  const frameOuterC = 0.10;
+  const frameInnerW = 0.625;
+  const frameInnerH = 0.205;
+  const frameInnerC = 0.065;
+  grilleFrameShape.moveTo(-frameOuterW + frameOuterC, -frameOuterH);
+  grilleFrameShape.lineTo(frameOuterW - frameOuterC, -frameOuterH);
+  grilleFrameShape.lineTo(frameOuterW, -frameOuterH + frameOuterC);
+  grilleFrameShape.lineTo(frameOuterW, frameOuterH - frameOuterC);
+  grilleFrameShape.lineTo(frameOuterW - frameOuterC, frameOuterH);
+  grilleFrameShape.lineTo(-frameOuterW + frameOuterC, frameOuterH);
+  grilleFrameShape.lineTo(-frameOuterW, frameOuterH - frameOuterC);
+  grilleFrameShape.lineTo(-frameOuterW, -frameOuterH + frameOuterC);
+  grilleFrameShape.closePath();
+  const grilleFrameHole = new THREE.Path();
+  grilleFrameHole.moveTo(-frameInnerW + frameInnerC, -frameInnerH);
+  grilleFrameHole.lineTo(frameInnerW - frameInnerC, -frameInnerH);
+  grilleFrameHole.lineTo(frameInnerW, -frameInnerH + frameInnerC);
+  grilleFrameHole.lineTo(frameInnerW, frameInnerH - frameInnerC);
+  grilleFrameHole.lineTo(frameInnerW - frameInnerC, frameInnerH);
+  grilleFrameHole.lineTo(-frameInnerW + frameInnerC, frameInnerH);
+  grilleFrameHole.lineTo(-frameInnerW, frameInnerH - frameInnerC);
+  grilleFrameHole.lineTo(-frameInnerW, -frameInnerH + frameInnerC);
+  grilleFrameHole.closePath();
+  grilleFrameShape.holes.push(grilleFrameHole);
+  const grilleFrameGeo = trackGeo(
+    new THREE.ExtrudeGeometry(grilleFrameShape, {
+      depth: 0.12,
+      bevelEnabled: true,
+      bevelThickness: 0.018,
+      bevelSize: 0.014,
+      bevelSegments: 2,
+      steps: 1,
+    }),
   );
-  grilleFace.rotation.y = Math.PI;
+  grilleFrameGeo.translate(0, 0, -0.06);
+  addBodyPart(grilleFrameGeo, steelMat, 0, 1.07, -2.30, true);
+
+  // Dark recessed grille backing behind the 1024x384 textured mesh
+  addBodyPart(trackGeo(new THREE.BoxGeometry(1.27, 0.43, 0.06)), darkArmorMat, 0, 1.07, -2.28, true);
+
+  // Split left/right horizontal wing bars — never cross the central JMC/DADAO badge
+  const grilleWingGeo = trackGeo(new THREE.BoxGeometry(0.21, 0.05, 0.045));
+  for (const side of [-1, 1]) {
+    for (const by of [1.15, 0.99]) {
+      addBodyPart(grilleWingGeo, darkArmorMat, side * 0.49, by, -2.355, true);
+    }
+  }
+
+  // Central 3D chamfered badge seat (front face at z = -2.356, safely behind badge plane)
+  const badgeSeatGeo = trackGeo(
+    new THREE.ExtrudeGeometry(makeChamferRectShape(0.36, 0.195, 0.045), {
+      depth: 0.036,
+      bevelEnabled: true,
+      bevelThickness: 0.012,
+      bevelSize: 0.010,
+      bevelSegments: 2,
+      steps: 1,
+    }),
+  );
+  badgeSeatGeo.translate(0, 0, -0.018);
+  addBodyPart(badgeSeatGeo, darkArmorMat, 0, 1.07, -2.326, true);
+
+  // Textured JMC / DADAO grille face (background + forward badge plate at z = -2.362)
+  const grilleFaceGeo = (() => {
+    const bg = new THREE.PlaneGeometry(1.24, 0.42);
+    bg.rotateY(Math.PI);
+    bg.translate(0, 1.07, -2.35);
+    const badge = new THREE.PlaneGeometry(0.66, 0.34);
+    const uv = badge.attributes.uv as THREE.BufferAttribute;
+    for (let i = 0; i < uv.count; i++) {
+      uv.setXY(i, 0.25 + uv.getX(i) * 0.5, 0.18 + uv.getY(i) * 0.64);
+    }
+    badge.rotateY(Math.PI);
+    badge.translate(0, 1.07, -2.362);
+    return mergePartsOrThrow([prepNonIndexed(bg, true), prepNonIndexed(badge, true)]);
+  })();
+  addBodyPart(grilleFaceGeo, grilleBadgeMat, 0, 0, 0, false, false);
 
   // 3 amber off-road upper grille clearance markers
-  const grilleMarkerGeo = trackGeo(new THREE.BoxGeometry(0.085, 0.026, 0.025));
+  const grilleMarkerGeo = trackGeo(new THREE.BoxGeometry(0.085, 0.026, 0.028));
   for (const mx of [-0.26, 0, 0.26]) {
-    addBodyPart(grilleMarkerGeo, amberDrlMat, mx, 1.28, -2.35, false);
+    addBodyPart(grilleMarkerGeo, amberDrlMat, mx, 1.255, -2.36, false);
   }
 
-  // Signature Dadao C-Shaped LED DRL Headlights + Dual Stacked Bi-LED Projectors
-  const headHousingGeo = trackGeo(new THREE.BoxGeometry(0.32, 0.34, 0.11));
-  const cTopBotGeo = trackGeo(new THREE.BoxGeometry(0.24, 0.032, 0.032));
-  const cSideGeo = trackGeo(new THREE.BoxGeometry(0.036, 0.29, 0.032));
-  const projBezelGeo = trackGeo(new THREE.CylinderGeometry(0.052, 0.056, 0.04, 14)).rotateX(Math.PI / 2);
-  const projOpticGeo = trackGeo(new THREE.SphereGeometry(0.042, 12, 10));
+  // Sculpted C-shaped LED DRL Headlights + Stepped Smoked Bowls + Dual Projectors + Merged Lens
+  const headHousingGeo = trackGeo(new THREE.BoxGeometry(0.34, 0.36, 0.11));
+  const headCavityGeo = trackGeo(new THREE.BoxGeometry(0.30, 0.32, 0.06));
+  const headCavityInnerGeo = trackGeo(new THREE.BoxGeometry(0.24, 0.27, 0.04));
+  const projBowlGeo = trackGeo(new THREE.CylinderGeometry(0.048, 0.040, 0.028, 14)).rotateX(
+    Math.PI / 2,
+  );
+  const projBezelGeo = trackGeo(new THREE.TorusGeometry(0.044, 0.008, 4, 6));
+  const projOpticGeo = trackGeo(new THREE.SphereGeometry(0.030, 14, 12));
   const turnStripGeo = trackGeo(new THREE.BoxGeometry(0.18, 0.024, 0.028));
+  const headlightLensShape = makeChamferRectShape(0.185, 0.195, 0.045);
+  const headlightLensParts: THREE.BufferGeometry[] = [];
 
   for (const side of [-1, 1]) {
     const hx = side * 0.78;
     const hy = 1.11;
-    const hz = -2.28;
+    const hz = -2.29;
 
     addBodyPart(headHousingGeo, darkArmorMat, hx, hy, hz, true);
-    // C-bracket upper bar, lower bar, and outer vertical pillar
-    addBodyPart(cTopBotGeo, drlWhiteMat, hx, hy + 0.135, hz - 0.055, false);
-    addBodyPart(cTopBotGeo, drlWhiteMat, hx, hy - 0.135, hz - 0.055, false);
-    addBodyPart(cSideGeo, drlWhiteMat, hx + side * 0.108, hy, hz - 0.055, false);
+    addBodyPart(headCavityGeo, darkArmorMat, hx, hy, hz - 0.035, true);
+    addBodyPart(headCavityInnerGeo, darkArmorMat, hx, hy, hz - 0.055, true);
 
-    // Dual stacked Bi-LED projectors nested inside the C-signature
+    // Integrated chamfered C-shaped light-guide DRL
+    addBodyPart(
+      buildCGuideGeo(side, 0.112, 0.145, 0.034, 0.022, 0.03, 0.007),
+      drlWhiteMat,
+      hx,
+      hy,
+      hz - 0.075,
+      false,
+    );
+
+    // Dual stacked Bi-LED projectors with smoked stepped bowls & hexagonal metal bezels
     for (const py of [hy + 0.052, hy - 0.052]) {
-      addBodyPart(projBezelGeo, aluMat, hx - side * 0.02, py, hz - 0.04, true);
-      const optic = addBodyPart(projOpticGeo, drlWhiteMat, hx - side * 0.02, py, hz - 0.055, false);
-      optic.scale.set(1, 1, 0.5);
+      const px = hx - side * 0.018;
+      addBodyPart(projBowlGeo, steelMat, px, py, hz - 0.070, true);
+      addBodyPart(projBezelGeo, aluMat, px, py, hz - 0.086, true);
+      const optic = addBodyPart(projOpticGeo, drlWhiteMat, px, py, hz - 0.080, false);
+      optic.scale.set(1, 1, 0.6);
     }
 
     // Amber corner turn indicator
-    addBodyPart(turnStripGeo, amberDrlMat, hx + side * 0.02, hy - 0.175, hz - 0.045, false);
+    addBodyPart(turnStripGeo, amberDrlMat, hx + side * 0.02, hy - 0.172, hz - 0.07, false);
+
+    // Shared clearcoat physical lens cover geometry (merged L+R into 1 draw call)
+    const lensGeo = new THREE.ExtrudeGeometry(headlightLensShape, {
+      depth: 0.016,
+      bevelEnabled: true,
+      bevelThickness: 0.005,
+      bevelSize: 0.004,
+      bevelSegments: 1,
+      steps: 1,
+    });
+    lensGeo.translate(hx, hy, hz - 0.112);
+    headlightLensParts.push(prepNonIndexed(lensGeo, false));
   }
+  const headlightLensMesh = new THREE.Mesh(mergePartsOrThrow(headlightLensParts), headlightLensMat);
+  headlightLensMesh.renderOrder = 2;
+  bodyGroup.add(headlightLensMesh);
 
   // Forward SpotLights & Auxiliary Off-Road Trail Light
   const headlightSpotL = new THREE.SpotLight(0xfff1cf, 0, 50, Math.PI / 4.4, 0.58, 1.15);
@@ -1226,29 +1529,92 @@ export function createDadaoModel(
   beamConesMesh.visible = false;
   bodyGroup.add(beamConesMesh);
 
-  // Heavy-Duty Blackened Steel Off-Road Front Bumper + Winch Fairlead + Red Tow Hooks + Skid Plate
-  addBodyPart(trackGeo(new THREE.BoxGeometry(1.40, 0.25, 0.30)), steelMat, 0, 0.72, -2.38, true);
+  // Competition High-Approach-Angle Steel Front Bumper (multi-segment chamfered extrusions)
+  const bumperMainShape = new THREE.Shape();
+  bumperMainShape.moveTo(-0.70, -0.105);
+  bumperMainShape.lineTo(-0.56, -0.155);
+  bumperMainShape.lineTo(0.56, -0.155);
+  bumperMainShape.lineTo(0.70, -0.105);
+  bumperMainShape.lineTo(0.73, 0.06);
+  bumperMainShape.lineTo(0.66, 0.12);
+  bumperMainShape.lineTo(-0.66, 0.12);
+  bumperMainShape.lineTo(-0.73, 0.06);
+  bumperMainShape.closePath();
+  const bumperMainGeo = trackGeo(
+    new THREE.ExtrudeGeometry(bumperMainShape, {
+      depth: 0.24,
+      bevelEnabled: true,
+      bevelThickness: 0.022,
+      bevelSize: 0.018,
+      bevelSegments: 2,
+      steps: 1,
+    }),
+  );
+  bumperMainGeo.translate(0, 0, -0.12);
+  addBodyPart(bumperMainGeo, steelMat, 0, 0.74, -2.43, true);
 
-  const wingGeo = trackGeo(new THREE.BoxGeometry(0.44, 0.22, 0.26));
-  const fogPodGeo = trackGeo(new THREE.BoxGeometry(0.12, 0.068, 0.03));
+  const bumperWingShape = new THREE.Shape();
+  bumperWingShape.moveTo(-0.23, -0.12);
+  bumperWingShape.lineTo(0.20, -0.14);
+  bumperWingShape.lineTo(0.24, -0.06);
+  bumperWingShape.lineTo(0.21, 0.11);
+  bumperWingShape.lineTo(-0.18, 0.115);
+  bumperWingShape.lineTo(-0.24, 0.04);
+  bumperWingShape.closePath();
+  const bumperWingGeo = trackGeo(
+    new THREE.ExtrudeGeometry(bumperWingShape, {
+      depth: 0.22,
+      bevelEnabled: true,
+      bevelThickness: 0.02,
+      bevelSize: 0.016,
+      bevelSegments: 2,
+      steps: 1,
+    }),
+  );
+  bumperWingGeo.translate(0, 0, -0.11);
+
+  // Faceted lower lip fold under the bumper
+  const bumperLipGeo = trackGeo(new THREE.BoxGeometry(1.36, 0.042, 0.17));
+  const bumperLip = addBodyPart(bumperLipGeo, steelMat, 0, 0.585, -2.50, true);
+  bumperLip.rotation.x = 0.62;
+
+  // Recessed fog frames + amber pods + forged square U-shaped recovery hooks + bolt seats
+  const fogFrameGeo = trackGeo(new THREE.BoxGeometry(0.16, 0.10, 0.045));
+  const fogPodGeo = trackGeo(new THREE.BoxGeometry(0.115, 0.06, 0.03));
+  const towSeatGeo = trackGeo(new THREE.BoxGeometry(0.095, 0.125, 0.12));
+  const towHookShape = new THREE.Shape();
+  towHookShape.moveTo(-0.055, 0.068);
+  towHookShape.lineTo(-0.025, 0.068);
+  towHookShape.lineTo(-0.025, -0.032);
+  towHookShape.lineTo(0.025, -0.032);
+  towHookShape.lineTo(0.025, 0.068);
+  towHookShape.lineTo(0.055, 0.068);
+  towHookShape.lineTo(0.055, -0.068);
+  towHookShape.lineTo(-0.055, -0.068);
+  towHookShape.closePath();
+  const towHookGeo = trackGeo(
+    new THREE.ExtrudeGeometry(towHookShape, {
+      depth: 0.055,
+      bevelEnabled: true,
+      bevelThickness: 0.01,
+      bevelSize: 0.008,
+      bevelSegments: 2,
+      steps: 1,
+    }),
+  );
+  towHookGeo.translate(0, 0, -0.0275);
+
   for (const side of [-1, 1]) {
-    const wing = addBodyPart(wingGeo, steelMat, side * 0.85, 0.74, -2.28, true);
+    const wing = addBodyPart(bumperWingGeo, steelMat, side * 0.87, 0.75, -2.33, true);
     wing.rotation.y = side * -0.34;
 
-    const fogPod = addBodyPart(fogPodGeo, amberDrlMat, side * 0.86, 0.74, -2.41, false);
+    const fogFrame = addBodyPart(fogFrameGeo, darkArmorMat, side * 0.87, 0.745, -2.445, true);
+    fogFrame.rotation.y = side * -0.34;
+    const fogPod = addBodyPart(fogPodGeo, amberDrlMat, side * 0.87, 0.745, -2.472, false);
     fogPod.rotation.y = side * -0.34;
 
-    // Forged red recovery tow hooks + steel clevis brackets
-    addBodyPart(trackGeo(new THREE.BoxGeometry(0.065, 0.10, 0.10)), steelMat, side * 0.50, 0.70, -2.53, true);
-    const shackle = addBodyPart(
-      trackGeo(new THREE.TorusGeometry(0.056, 0.018, 8, 16)),
-      redAccentMat,
-      side * 0.50,
-      0.66,
-      -2.57,
-      false,
-    );
-    shackle.rotation.y = Math.PI / 2;
+    addBodyPart(towSeatGeo, steelMat, side * 0.50, 0.70, -2.53, true);
+    addBodyPart(towHookGeo, redAccentMat, side * 0.50, 0.675, -2.575, false, false);
   }
 
   // Front Recovery Winch (cable drum + motor + aluminum hawse fairlead + red winch hook)
@@ -1256,7 +1622,7 @@ export function createDadaoModel(
     trackGeo(new THREE.CylinderGeometry(0.082, 0.082, 0.28, 14)),
     aluMat,
     0,
-    0.85,
+    0.89,
     -2.42,
     true,
   );
@@ -1265,40 +1631,42 @@ export function createDadaoModel(
     trackGeo(new THREE.CylinderGeometry(0.092, 0.092, 0.16, 12)),
     steelMat,
     -0.22,
-    0.85,
+    0.89,
     -2.42,
     true,
   );
   winchMotor.rotation.z = Math.PI / 2;
-  addBodyPart(trackGeo(new THREE.BoxGeometry(0.30, 0.08, 0.045)), aluMat, 0, 0.73, -2.54, true);
+  addBodyPart(trackGeo(new THREE.BoxGeometry(0.30, 0.08, 0.045)), aluMat, 0, 0.76, -2.575, true);
   addBodyPart(
     trackGeo(new THREE.TorusGeometry(0.042, 0.015, 8, 14)),
     redAccentMat,
     0,
-    0.73,
-    -2.57,
+    0.76,
+    -2.61,
     false,
   );
 
-  // Low-profile tubular steel off-road protection guard bar
+  // Low-profile competition bull bar hugging the winch bumper top (arc top stays well
+  // below the DADAO lettering so the central JMC / DADAO badge remains 100% unobstructed)
   const bullCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-0.56, 0.82, -2.42),
-    new THREE.Vector3(-0.48, 1.15, -2.49),
-    new THREE.Vector3(0, 1.18, -2.52),
-    new THREE.Vector3(0.48, 1.15, -2.49),
-    new THREE.Vector3(0.56, 0.82, -2.42),
+    new THREE.Vector3(-0.58, 0.78, -2.43),
+    new THREE.Vector3(-0.50, 0.86, -2.48),
+    new THREE.Vector3(-0.26, 0.878, -2.52),
+    new THREE.Vector3(0, 0.885, -2.53),
+    new THREE.Vector3(0.26, 0.878, -2.52),
+    new THREE.Vector3(0.50, 0.86, -2.48),
+    new THREE.Vector3(0.58, 0.78, -2.43),
   ]);
-  addBodyPart(trackGeo(new THREE.TubeGeometry(bullCurve, 24, 0.034, 8, false)), steelMat, 0, 0, 0, true);
+  addBodyPart(trackGeo(new THREE.TubeGeometry(bullCurve, 24, 0.032, 8, false)), steelMat, 0, 0, 0, true);
 
-  // Heavy Brushed-Aluminum Underbody Skid / Bash Plate
-  const skidPlate = addBodyPart(
-    trackGeo(new THREE.BoxGeometry(1.26, 0.055, 0.68)),
-    aluMat,
-    0,
-    0.53,
-    -2.16,
-    true,
-  );
+  // Titanium-gray brushed aluminum skid plate with 3 stamped stiffening ribs
+  const skidParts: THREE.BufferGeometry[] = [prepNonIndexed(new THREE.BoxGeometry(1.26, 0.055, 0.68), true)];
+  for (const rx of [-0.36, 0, 0.36]) {
+    const rib = new THREE.BoxGeometry(0.07, 0.032, 0.56);
+    rib.translate(rx, -0.043, 0.02);
+    skidParts.push(prepNonIndexed(rib, true));
+  }
+  const skidPlate = addBodyPart(mergePartsOrThrow(skidParts), aluMat, 0, 0.53, -2.16, true);
   skidPlate.rotation.x = 0.44;
 
   // =========================================================================
@@ -1340,12 +1708,62 @@ export function createDadaoModel(
     addBodyPart(flareGeo, darkArmorMat, fx, archCenterY + 0.03, fz, true);
   }
 
-  // Crew-Cab Steel Rock Sliders & Anti-Slip Step Plates
+  // Faceted outer-edge steps & recessed rivets on trapezoidal fender flares (darkArmorMat bucket)
+  const flareStepTopGeo = trackGeo(new THREE.BoxGeometry(0.05, 0.044, 0.48));
+  const flareStepSlantGeo = trackGeo(new THREE.BoxGeometry(0.05, 0.042, 0.56));
+  const flareRivetGeo = trackGeo(new THREE.CylinderGeometry(0.013, 0.013, 0.016, 8)).rotateZ(Math.PI / 2);
+  const flareRivetOffsets: readonly [number, number][] = [
+    [-0.40, 0.50],
+    [-0.22, 0.61],
+    [0, 0.61],
+    [0.22, 0.61],
+    [0.40, 0.50],
+  ];
+  for (const side of [-1, 1]) {
+    for (const fz of [frontAxleZ, rearAxleZ]) {
+      const fxOuter = side * 1.10;
+      addBodyPart(flareStepTopGeo, darkArmorMat, fxOuter, archCenterY + 0.66, fz, true);
+      const frontSlant = addBodyPart(
+        flareStepSlantGeo,
+        darkArmorMat,
+        fxOuter,
+        archCenterY + 0.375,
+        fz - 0.46,
+        true,
+      );
+      frontSlant.rotation.x = -1.01;
+      const rearSlant = addBodyPart(
+        flareStepSlantGeo,
+        darkArmorMat,
+        fxOuter,
+        archCenterY + 0.375,
+        fz + 0.46,
+        true,
+      );
+      rearSlant.rotation.x = 1.01;
+      for (const [dz, dy] of flareRivetOffsets) {
+        addBodyPart(flareRivetGeo, darkArmorMat, side * 1.114, archCenterY + dy, fz + dz, true);
+      }
+    }
+  }
+
+  // Crew-Cab Steel Rock Sliders & Anti-Slip Step Plates + teeth & frame brackets
   const sliderTubeGeo = trackGeo(new THREE.CylinderGeometry(0.04, 0.04, 1.88, 10)).rotateX(Math.PI / 2);
   const stepPlateGeo = trackGeo(new THREE.BoxGeometry(0.15, 0.024, 1.72));
+  const stepToothGeo = trackGeo(new THREE.BoxGeometry(0.125, 0.016, 0.04));
+  const stepBracketGeo = trackGeo(new THREE.BoxGeometry(0.17, 0.06, 0.075));
+  const stepGussetGeo = trackGeo(new THREE.BoxGeometry(0.05, 0.15, 0.05));
   for (const side of [-1, 1]) {
     addBodyPart(sliderTubeGeo, steelMat, side * 1.02, 0.57, -0.06, true);
     addBodyPart(stepPlateGeo, darkArmorMat, side * 0.96, 0.59, -0.06, true);
+    for (let i = 0; i < 12; i++) {
+      addBodyPart(stepToothGeo, steelMat, side * 0.96, 0.607, -0.82 + i * 0.138, true);
+    }
+    for (const bz of [-0.74, -0.06, 0.62]) {
+      addBodyPart(stepBracketGeo, steelMat, side * 0.985, 0.625, bz, true);
+      const gusset = addBodyPart(stepGussetGeo, steelMat, side * 0.90, 0.665, bz, true);
+      gusset.rotation.z = side * 0.52;
+    }
   }
 
   // Pickup Side Mirrors (housing + reflective glass + amber signal strip)
@@ -1378,10 +1796,21 @@ export function createDadaoModel(
   );
   exhaustPipe.rotation.x = Math.PI / 2;
 
-  // Sculpted Rear C-Signature Vertical LED Taillights + Reverse Lamps + Rear Red Tow Hooks
+  // Dual-Layer C-Signature Vertical LED Taillights + Smoked 3D Frames + Reverse Lamps + Rear Hooks
+  const tailFrameRailGeo = trackGeo(new THREE.BoxGeometry(0.022, 0.30, 0.045));
+  const tailFrameCapGeo = trackGeo(new THREE.BoxGeometry(0.146, 0.014, 0.045));
   for (const side of [-1, 1]) {
     addBodyPart(trackGeo(new THREE.BoxGeometry(0.15, 0.42, 0.09)), darkArmorMat, side * 0.87, 1.09, 2.36, true);
-    addBodyPart(trackGeo(new THREE.BoxGeometry(0.105, 0.26, 0.04)), taillightMat, side * 0.87, 1.13, 2.398, false);
+    addBodyPart(tailFrameRailGeo, darkArmorMat, side * 0.87 - 0.065, 1.09, 2.405, true);
+    addBodyPart(tailFrameRailGeo, darkArmorMat, side * 0.87 + 0.065, 1.09, 2.405, true);
+    addBodyPart(tailFrameCapGeo, darkArmorMat, side * 0.87, 1.267, 2.405, true);
+    addBodyPart(tailFrameCapGeo, darkArmorMat, side * 0.87, 1.128, 2.405, true);
+    addBodyPart(tailFrameCapGeo, darkArmorMat, side * 0.87, 0.991, 2.405, true);
+
+    const tailCGuideGeo = buildCGuideGeo(side, 0.052, 0.058, 0.02, 0.013, 0.024, 0.005);
+    addBodyPart(tailCGuideGeo, taillightMat, side * 0.87, 1.197, 2.405, false);
+    addBodyPart(tailCGuideGeo, taillightMat, side * 0.87, 1.058, 2.405, false);
+
     addBodyPart(trackGeo(new THREE.BoxGeometry(0.092, 0.085, 0.04)), reverseLampMat, side * 0.87, 0.94, 2.398, false);
 
     const rHook = addBodyPart(
@@ -1644,11 +2073,54 @@ export function createDadaoModel(
     true,
     tailgateGroup,
   );
+  // 3D chamfered tailgate handle base plate + brushed aluminum pull grip
+  const tailgateHandleBaseGeo = trackGeo(
+    new THREE.ExtrudeGeometry(makeChamferRectShape(0.18, 0.062, 0.022), {
+      depth: 0.03,
+      bevelEnabled: true,
+      bevelThickness: 0.008,
+      bevelSize: 0.007,
+      bevelSegments: 2,
+      steps: 1,
+    }),
+  );
+  addBodyPart(tailgateHandleBaseGeo, darkArmorMat, 0, 0.40, 0.04, true, true, tailgateGroup);
   addBodyPart(
-    trackGeo(new THREE.BoxGeometry(0.24, 0.085, 0.032)),
-    darkArmorMat,
+    trackGeo(new THREE.BoxGeometry(0.20, 0.028, 0.018)),
+    aluMat,
     0,
     0.40,
+    0.082,
+    true,
+    true,
+    tailgateGroup,
+  );
+  // Central recessed stamped character line + raised paint creases
+  addBodyPart(
+    trackGeo(new THREE.BoxGeometry(1.34, 0.024, 0.02)),
+    paintMat,
+    0,
+    0.325,
+    0.044,
+    true,
+    true,
+    tailgateGroup,
+  );
+  addBodyPart(
+    trackGeo(new THREE.BoxGeometry(1.34, 0.020, 0.016)),
+    paintMat,
+    0,
+    0.155,
+    0.043,
+    true,
+    true,
+    tailgateGroup,
+  );
+  addBodyPart(
+    trackGeo(new THREE.BoxGeometry(1.26, 0.014, 0.006)),
+    darkArmorMat,
+    0,
+    0.292,
     0.042,
     true,
     true,
@@ -1706,119 +2178,201 @@ export function createDadaoModel(
   for (const side of [-1, 1]) {
     addBodyPart(trackGeo(new THREE.BoxGeometry(0.032, 0.055, 1.18)), aluMat, side * 0.56, 0.06, 0, true, true, drawerGroup);
     addBodyPart(trackGeo(new THREE.BoxGeometry(0.24, 0.035, 0.03)), aluMat, side * 0.28, 0.14, 0.595, true, true, drawerGroup);
-    // Heavy-duty red compression latch per drawer
-    addBodyPart(trackGeo(new THREE.BoxGeometry(0.075, 0.048, 0.036)), redAccentMat, side * 0.28, 0.21, 0.595, false, false, drawerGroup);
+    // Heavy-duty machined alloy compression latch per drawer (merged into aluMat bucket)
+    addBodyPart(trackGeo(new THREE.BoxGeometry(0.075, 0.048, 0.036)), aluMat, side * 0.28, 0.21, 0.595, true, true, drawerGroup);
   }
 
   // =========================================================================
-  // 10. 33" ALL-TERRAIN TIRES & 6-SPOKE OFF-ROAD ALLOY WHEELS (INSTANCED — 5 DRAW CALLS TOTAL!)
+  // 10. PRE-BUILT 32" A/T + 35" M/T TIRES & FACTORY / BEADLOCK RIMS
+  //     (ALWAYS 5 INSTANCED MESHES → ZERO DRAW-CALL DELTA ON SWAP)
   // =========================================================================
-  const tireHalfW = 0.175;
-  const tirePoints = [
-    new THREE.Vector2(0.275, -tireHalfW * 0.86),
-    new THREE.Vector2(0.40, -tireHalfW),
-    new THREE.Vector2(0.456, -tireHalfW * 0.90),
-    new THREE.Vector2(wheelRadius - 0.01, -tireHalfW * 0.72),
-    new THREE.Vector2(wheelRadius - 0.01, tireHalfW * 0.72),
-    new THREE.Vector2(0.456, tireHalfW * 0.90),
-    new THREE.Vector2(0.40, tireHalfW),
-    new THREE.Vector2(0.275, tireHalfW * 0.86),
-  ];
-  const tireCarcassGeo = new THREE.LatheGeometry(tirePoints, 30);
-  tireCarcassGeo.rotateZ(Math.PI / 2);
+  const tireAtRadius = VEHICLE_WHEEL_RADIUS.dadao['32-at']; // 0.465m
+  const tireMtRadius = VEHICLE_WHEEL_RADIUS.dadao['35-mt']; // 0.498m
 
-  // Merge AT tire carcass + 3D molded shoulder & center tread lugs
-  const tireParts: THREE.BufferGeometry[] = [prepNonIndexed(tireCarcassGeo, true)];
-  const lugCount = 24;
-  for (let i = 0; i < lugCount; i++) {
-    const ang = (i / lugCount) * Math.PI * 2;
-    const altAng = ang + Math.PI / lugCount;
-    for (const side of [-1, 1]) {
-      const lug = new THREE.BoxGeometry(0.105, 0.028, 0.062);
-      lug.translate(side * 0.098, wheelRadius - 0.009, 0);
-      lug.rotateX(side < 0 ? ang : altAng);
-      tireParts.push(prepNonIndexed(lug, true));
+  const buildTireGeo = (
+    radius: number,
+    halfW: number,
+    lugCount: number,
+    shoulderAxial: number,
+    shoulderRadial: number,
+    shoulderTangential: number,
+    centerAxial: number,
+    centerRadial: number,
+    centerTangential: number,
+    carcassBulge: number,
+  ): THREE.BufferGeometry => {
+    const pts = [
+      new THREE.Vector2(0.272, -halfW * 0.86),
+      new THREE.Vector2(radius - carcassBulge, -halfW),
+      new THREE.Vector2(radius - 0.030, -halfW * 0.90),
+      new THREE.Vector2(radius - 0.014, -halfW * 0.70),
+      new THREE.Vector2(radius - 0.014, halfW * 0.70),
+      new THREE.Vector2(radius - 0.030, halfW * 0.90),
+      new THREE.Vector2(radius - carcassBulge, halfW),
+      new THREE.Vector2(0.272, halfW * 0.86),
+    ];
+    const carcass = new THREE.LatheGeometry(pts, 30);
+    carcass.rotateZ(Math.PI / 2);
+    const parts: THREE.BufferGeometry[] = [prepNonIndexed(carcass, true)];
+    for (let i = 0; i < lugCount; i++) {
+      const ang = (i / lugCount) * Math.PI * 2;
+      const altAng = ang + Math.PI / lugCount;
+      for (const side of [-1, 1]) {
+        const lug = new THREE.BoxGeometry(shoulderAxial, shoulderRadial, shoulderTangential);
+        lug.translate(side * (halfW - 0.072), radius - shoulderRadial * 0.5, 0);
+        lug.rotateX(side < 0 ? ang : altAng);
+        parts.push(prepNonIndexed(lug, true));
+      }
+      const cLug = new THREE.BoxGeometry(centerAxial, centerRadial, centerTangential);
+      cLug.translate((i % 2 === 0 ? 1 : -1) * 0.016, radius - centerRadial * 0.5, 0);
+      cLug.rotateX(ang + 0.05);
+      parts.push(prepNonIndexed(cLug, true));
     }
-    const cLug = new THREE.BoxGeometry(0.088, 0.024, 0.066);
-    cLug.translate((i % 2 === 0 ? 1 : -1) * 0.016, wheelRadius - 0.007, 0);
-    cLug.rotateX(ang + 0.05);
-    tireParts.push(prepNonIndexed(cLug, true));
-  }
-  const tireCompleteGeo = mergePartsOrThrow(tireParts);
+    return mergePartsOrThrow(parts);
+  };
 
-  // Outer sidewall armor disc (positioned at +tireHalfW in wheel-local right-side coordinates)
-  const sidewallRingGeo = trackGeo(new THREE.RingGeometry(0.278, 0.45, 30));
-  sidewallRingGeo.rotateY(Math.PI / 2);
-  sidewallRingGeo.translate(tireHalfW - 0.004, 0, 0);
+  const buildSidewallRingGeo = (radius: number, halfW: number): THREE.BufferGeometry => {
+    const ring = new THREE.RingGeometry(0.278, radius - 0.020, 30);
+    ring.rotateY(Math.PI / 2);
+    ring.translate(halfW - 0.004, 0, 0);
+    return trackGeo(ring);
+  };
 
-  // Watertight deep-dish hollow forged alloy rim barrel + 6 sculpted split spokes
-  // (recessed inner pocket reveals spokes, lug nuts, brake rotor & red calipers instead of flat disc!)
-  const rimParts: THREE.BufferGeometry[] = [];
-  const rimBarrelProfile = [
-    new THREE.Vector2(0.04, 0.105),
-    new THREE.Vector2(0.246, 0.105),
-    new THREE.Vector2(0.246, -0.128),
-    new THREE.Vector2(0.278, -0.128),
-    new THREE.Vector2(0.278, 0.125),
-    new THREE.Vector2(0.04, 0.125),
-  ];
-  const rimBarrel = new THREE.LatheGeometry(rimBarrelProfile, 24);
-  rimBarrel.rotateZ(Math.PI / 2);
-  rimParts.push(prepNonIndexed(rimBarrel));
+  // 32" A/T: refined compact all-terrain shoulder blocks + dense center lugs
+  const tireAtGeo = buildTireGeo(
+    tireAtRadius,
+    0.168,
+    26,
+    0.088,
+    0.022,
+    0.048,
+    0.072,
+    0.020,
+    0.046,
+    0.068,
+  );
+  const sidewallAtGeo = buildSidewallRingGeo(tireAtRadius, 0.168);
+
+  // 35" M/T: wider, taller aggressive 3D mud-terrain blocks
+  const tireMtGeo = buildTireGeo(
+    tireMtRadius,
+    0.198,
+    22,
+    0.118,
+    0.036,
+    0.086,
+    0.098,
+    0.032,
+    0.088,
+    0.078,
+  );
+  const sidewallMtGeo = buildSidewallRingGeo(tireMtRadius, 0.198);
+
+  // Shared forged alloy rim barrel
+  const buildRimBarrel = (): THREE.BufferGeometry => {
+    const rimBarrelProfile = [
+      new THREE.Vector2(0.04, 0.105),
+      new THREE.Vector2(0.246, 0.105),
+      new THREE.Vector2(0.246, -0.128),
+      new THREE.Vector2(0.278, -0.128),
+      new THREE.Vector2(0.278, 0.125),
+      new THREE.Vector2(0.04, 0.125),
+    ];
+    const rimBarrel = new THREE.LatheGeometry(rimBarrelProfile, 24);
+    rimBarrel.rotateZ(Math.PI / 2);
+    return prepNonIndexed(rimBarrel);
+  };
+
+  // Factory two-tone machined 6 split-spoke alloy rim
+  const factoryRimParts: THREE.BufferGeometry[] = [buildRimBarrel()];
   for (let i = 0; i < 6; i++) {
     const baseA = (i / 6) * Math.PI * 2;
     for (const sgn of [-1, 1]) {
       const sp = new THREE.BoxGeometry(0.04, 0.195, 0.025);
       sp.translate(0.082, 0.162, sgn * 0.026);
       sp.rotateX(baseA + sgn * 0.12);
-      rimParts.push(prepNonIndexed(sp));
+      factoryRimParts.push(prepNonIndexed(sp));
     }
   }
-  const rimCompleteGeo = mergePartsOrThrow(rimParts);
+  const rimFactoryGeo = mergePartsOrThrow(factoryRimParts);
 
-  // Satin machined alloy outer lip ring + 6 lug nuts + center hub + inner brake rotor (1 merged geo!)
-  const wheelBrightParts: THREE.BufferGeometry[] = [];
-  const lipRing = new THREE.TorusGeometry(0.268, 0.016, 8, 24);
-  lipRing.rotateY(Math.PI / 2);
-  lipRing.translate(0.130, 0, 0);
-  wheelBrightParts.push(prepNonIndexed(lipRing, true));
-
-  const hubCap = new THREE.CylinderGeometry(0.05, 0.056, 0.085, 14);
-  hubCap.rotateZ(Math.PI / 2);
-  hubCap.translate(0.088, 0, 0);
-  wheelBrightParts.push(prepNonIndexed(hubCap, true));
-
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2;
-    const nut = new THREE.CylinderGeometry(0.012, 0.012, 0.026, 6);
-    nut.rotateZ(Math.PI / 2);
-    nut.translate(0.082, Math.cos(a) * 0.07, Math.sin(a) * 0.07);
-    wheelBrightParts.push(prepNonIndexed(nut, true));
+  // Competition 8-spoke heavy-duty rim with reinforced gusset webs
+  const beadlockRimParts: THREE.BufferGeometry[] = [buildRimBarrel()];
+  for (let i = 0; i < 8; i++) {
+    const baseA = (i / 8) * Math.PI * 2;
+    const sp = new THREE.BoxGeometry(0.046, 0.192, 0.058);
+    sp.translate(0.078, 0.156, 0);
+    sp.rotateX(baseA);
+    beadlockRimParts.push(prepNonIndexed(sp));
+    const web = new THREE.BoxGeometry(0.028, 0.10, 0.032);
+    web.translate(0.048, 0.20, 0);
+    web.rotateX(baseA + Math.PI / 8);
+    beadlockRimParts.push(prepNonIndexed(web));
   }
+  const rimBeadlockGeo = mergePartsOrThrow(beadlockRimParts);
 
-  const rotor = new THREE.CylinderGeometry(0.205, 0.205, 0.024, 22);
-  rotor.rotateZ(Math.PI / 2);
-  rotor.translate(-0.07, 0, 0);
-  wheelBrightParts.push(prepNonIndexed(rotor, true));
+  // Satin machined bright hardware: factory lip vs competition beadlock ring + 16 3D bolts
+  const buildWheelBrightGeo = (beadlock: boolean): THREE.BufferGeometry => {
+    const parts: THREE.BufferGeometry[] = [];
+    if (!beadlock) {
+      const lipRing = new THREE.TorusGeometry(0.268, 0.016, 8, 24);
+      lipRing.rotateY(Math.PI / 2);
+      lipRing.translate(0.130, 0, 0);
+      parts.push(prepNonIndexed(lipRing, true));
+    } else {
+      const lockRing = new THREE.TorusGeometry(0.262, 0.022, 8, 28);
+      lockRing.rotateY(Math.PI / 2);
+      lockRing.translate(0.134, 0, 0);
+      parts.push(prepNonIndexed(lockRing, true));
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2;
+        const bolt = new THREE.CylinderGeometry(0.011, 0.011, 0.026, 6);
+        bolt.rotateZ(Math.PI / 2);
+        bolt.translate(0.154, Math.cos(a) * 0.262, Math.sin(a) * 0.262);
+        parts.push(prepNonIndexed(bolt, true));
+      }
+    }
 
-  const wheelBrightGeo = mergePartsOrThrow(wheelBrightParts);
+    const hubCap = new THREE.CylinderGeometry(0.05, 0.056, 0.085, 14);
+    hubCap.rotateZ(Math.PI / 2);
+    hubCap.translate(0.088, 0, 0);
+    parts.push(prepNonIndexed(hubCap, true));
+
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const nut = new THREE.CylinderGeometry(0.012, 0.012, 0.026, 6);
+      nut.rotateZ(Math.PI / 2);
+      nut.translate(0.082, Math.cos(a) * 0.07, Math.sin(a) * 0.07);
+      parts.push(prepNonIndexed(nut, true));
+    }
+
+    const rotor = new THREE.CylinderGeometry(0.205, 0.205, 0.024, 22);
+    rotor.rotateZ(Math.PI / 2);
+    rotor.translate(-0.07, 0, 0);
+    parts.push(prepNonIndexed(rotor, true));
+
+    return mergePartsOrThrow(parts);
+  };
+  const wheelBrightFactoryGeo = buildWheelBrightGeo(false);
+  const wheelBrightBeadlockGeo = buildWheelBrightGeo(true);
+
   const caliperGeo = trackGeo(new THREE.BoxGeometry(0.075, 0.15, 0.095));
 
-  const tiresInstanced = new THREE.InstancedMesh(tireCompleteGeo, tireTreadMat, 4);
+  const tiresInstanced = new THREE.InstancedMesh(tireAtGeo, tireTreadAtMat, 4);
   tiresInstanced.castShadow = true;
   tiresInstanced.receiveShadow = true;
   tiresInstanced.frustumCulled = false;
   root.add(tiresInstanced);
 
-  const sidewallsInstanced = new THREE.InstancedMesh(sidewallRingGeo, tireSidewallMat, 4);
+  const sidewallsInstanced = new THREE.InstancedMesh(sidewallAtGeo, tireSidewallAtMat, 4);
   sidewallsInstanced.frustumCulled = false;
   root.add(sidewallsInstanced);
 
-  const rimsInstanced = new THREE.InstancedMesh(rimCompleteGeo, rimMat, 4);
+  const rimsInstanced = new THREE.InstancedMesh(rimFactoryGeo, rimMat, 4);
   rimsInstanced.frustumCulled = false;
   root.add(rimsInstanced);
 
-  const wheelBrightInstanced = new THREE.InstancedMesh(wheelBrightGeo, wheelAlloyMat, 4);
+  const wheelBrightInstanced = new THREE.InstancedMesh(wheelBrightFactoryGeo, wheelAlloyMat, 4);
   wheelBrightInstanced.frustumCulled = false;
   root.add(wheelBrightInstanced);
 
@@ -1852,7 +2406,7 @@ export function createDadaoModel(
       }
       _wheelQuat.multiply(_spinQuat);
 
-      _wheelPos.set(wd.x, wheelRadius, wd.z);
+      _wheelPos.set(wd.x, wheelRadiusCurrent, wd.z);
       _wheelMat4.compose(_wheelPos, _wheelQuat, _wheelScale);
 
       tiresInstanced.setMatrixAt(i, _wheelMat4);
@@ -1864,7 +2418,7 @@ export function createDadaoModel(
       _calOffset.set(wd.isLeft ? 0.07 : -0.07, 0.04, wd.isFront ? 0.155 : -0.155);
       _calOffset.applyQuaternion(_steerQuat);
       _calOffset.x += wd.x;
-      _calOffset.y += wheelRadius;
+      _calOffset.y += wheelRadiusCurrent;
       _calOffset.z += wd.z;
       _calMat4.compose(_calOffset, _steerQuat, _wheelScale);
       calipersInstanced.setMatrixAt(i, _calMat4);
@@ -1885,6 +2439,7 @@ export function createDadaoModel(
   const excludeObjects = new Set<THREE.Object3D>([
     contactShadowMesh,
     bodyGroup,
+    unsprungAxleGroup,
     steeringWheelMount,
     snorkelGroup,
     sportRackGroup,
@@ -1893,6 +2448,7 @@ export function createDadaoModel(
     drawerGroup,
     cabGlassMesh,
     moboxRearGlass,
+    headlightLensMesh,
     beamConesMesh,
     headlightSpotL,
     headlightSpotR,
@@ -1907,6 +2463,7 @@ export function createDadaoModel(
   ]);
 
   mergeStaticMeshesInContainer(root, excludeObjects, excludeMaterials, trackGeo);
+  mergeStaticMeshesInContainer(unsprungAxleGroup, excludeObjects, excludeMaterials, trackGeo);
   mergeStaticMeshesInContainer(bodyGroup, excludeObjects, excludeMaterials, trackGeo);
   mergeStaticMeshesInContainer(snorkelGroup, excludeObjects, excludeMaterials, trackGeo);
   mergeStaticMeshesInContainer(sportRackContent, excludeObjects, excludeMaterials, trackGeo);
@@ -1954,6 +2511,18 @@ export function createDadaoModel(
     paintMat.color.set(paint.hex);
     paintMat.metalness = paint.metalness;
     paintMat.roughness = paint.roughness;
+    paintMat.clearcoat = paint.clearcoat ?? 0.98;
+    paintMat.clearcoatRoughness = paint.clearcoatRoughness ?? 0.06;
+    paintMat.iridescence = paint.iridescence ?? 0.10;
+    paintMat.iridescenceIOR = paint.iridescenceIOR ?? 1.32;
+    const thickness = paint.iridescenceThicknessRange ?? [200, 360];
+    paintMat.iridescenceThicknessMinimum = thickness[0];
+    paintMat.iridescenceThicknessMaximum = thickness[1];
+    paintMat.specularIntensity = paint.specularIntensity ?? 1.0;
+    paintMat.specularColor.set(paint.specularColor ?? '#ffffff');
+    paintMat.envMapIntensity = paint.envMapIntensity ?? 1.10;
+    const flakeScale = paint.flakeNormalScale ?? 0.045;
+    paintMat.normalScale.set(flakeScale, flakeScale);
     moboxShellMat.color.set(paint.roofHex);
   };
 
@@ -1967,18 +2536,22 @@ export function createDadaoModel(
     return DADAO_PAINTS[0];
   };
 
+  // Ensure the default 宇境灰 four-layer paint is fully applied on the very first frame
+  applyPaint(resolveDadaoPaint(DEFAULT_DADAO_PAINT_ID));
+
   const syncMoboxTailgatePose = () => {
-    // Smooth cross-transition between factory sport rack (0) and Mobox hard-shell enclosure (1)
-    const rackOut = THREE.MathUtils.smoothstep(moboxAnim, 0.0, 0.52);
+    // Strictly exclusive transition: sport rack retracts fully (0..0.48) before Mobox descends (0.50..1.0)
+    // so both groups are never visible in the same frame (saves 2 peak draw calls).
+    const rackOut = THREE.MathUtils.smoothstep(moboxAnim, 0.0, 0.48);
     sportRackGroup.position.set(0, sportRackPivotY + rackOut * 1.45, sportRackPivotZ - rackOut * 0.12);
     sportRackGroup.scale.setScalar(Math.max(0.01, 1 - rackOut * 0.98));
-    sportRackGroup.visible = rackOut < 0.985;
+    sportRackGroup.visible = moboxAnim < 0.48;
 
-    const moboxIn = THREE.MathUtils.smoothstep(moboxAnim, 0.22, 1.0);
+    const moboxIn = THREE.MathUtils.smoothstep(moboxAnim, 0.50, 1.0);
     const moboxDrop = 1 - moboxIn;
     moboxGroup.position.set(0, moboxPivotY + moboxDrop * 1.85, moboxPivotZ + moboxDrop * 0.14);
     moboxGroup.scale.setScalar(Math.max(0.01, 0.04 + moboxIn * 0.96));
-    moboxGroup.visible = moboxIn > 0.015;
+    moboxGroup.visible = moboxAnim >= 0.50;
 
     // Smooth fold-down tailgate camp balcony (0 -> +90° around bottom hinge)
     const tailSmooth = tailgateAnim * tailgateAnim * (3 - 2 * tailgateAnim);
@@ -1988,7 +2561,7 @@ export function createDadaoModel(
     const drawerSlide = THREE.MathUtils.smoothstep(tailgateAnim, 0.28, 1.0);
     const drawerEase = drawerSlide * drawerSlide * (3 - 2 * drawerSlide);
     drawerGroup.position.set(0, 0.86, drawerBaseZ + drawerEase * 0.58);
-    // Hide drawers when completely enclosed inside closed Mobox to save 3 draw calls
+    // Hide drawers when completely enclosed inside closed Mobox to save 2 draw calls
     drawerGroup.visible = !(moboxIn > 0.95 && tailgateAnim < 0.04);
   };
 
@@ -2000,8 +2573,45 @@ export function createDadaoModel(
   };
 
   const syncRidePose = () => {
-    bodyGroup.position.y = currentHeave + rideLiftCurrent;
-    updateSuspensionInstances(currentHeave + rideLiftCurrent, currentRoll, currentPitch);
+    const wheelLiftOffset = wheelRadiusCurrent - baseWheelRadius;
+    bodyGroup.position.y = currentHeave + rideLiftCurrent + wheelLiftOffset;
+    updateSuspensionInstances(
+      currentHeave + rideLiftCurrent + wheelLiftOffset,
+      currentRoll,
+      currentPitch,
+    );
+  };
+
+  const syncWheelRadiusPose = () => {
+    const wheelLiftOffset = wheelRadiusCurrent - baseWheelRadius;
+    unsprungAxleGroup.position.y = wheelLiftOffset;
+    rearLeftMarker.position.y = wheelRadiusCurrent * 0.15;
+    rearRightMarker.position.y = wheelRadiusCurrent * 0.15;
+    updateWheelInstances(currentSteer);
+    bodyGroup.position.y = currentHeave + rideLiftCurrent + wheelLiftOffset;
+    updateSuspensionInstances(
+      currentHeave + rideLiftCurrent + wheelLiftOffset,
+      currentRoll,
+      currentPitch,
+    );
+  };
+
+  const applyWheelStyle = (tireSpec: TireSpecId, rimStyle: RimStyleId, immediate: boolean) => {
+    currentTireSpec = tireSpec;
+    currentRimStyle = rimStyle;
+    const isMt = tireSpec === '35-mt';
+    const isBeadlock = rimStyle === 'beadlock';
+    tiresInstanced.geometry = isMt ? tireMtGeo : tireAtGeo;
+    tiresInstanced.material = isMt ? tireTreadMtMat : tireTreadAtMat;
+    sidewallsInstanced.geometry = isMt ? sidewallMtGeo : sidewallAtGeo;
+    sidewallsInstanced.material = isMt ? tireSidewallMtMat : tireSidewallAtMat;
+    rimsInstanced.geometry = isBeadlock ? rimBeadlockGeo : rimFactoryGeo;
+    wheelBrightInstanced.geometry = isBeadlock ? wheelBrightBeadlockGeo : wheelBrightFactoryGeo;
+    wheelRadiusTarget = VEHICLE_WHEEL_RADIUS.dadao[tireSpec];
+    if (immediate) {
+      wheelRadiusCurrent = wheelRadiusTarget;
+      syncWheelRadiusPose();
+    }
   };
 
   const applyLights = () => {
@@ -2011,7 +2621,7 @@ export function createDadaoModel(
     const weatherMix = lastWeatherMix;
 
     const duskBoost = Math.max(forestFactor * 0.55, nightFactor * 1.45);
-    drlWhiteMat.emissiveIntensity = on ? 2.6 + duskBoost * 1.85 : 0.16;
+    drlWhiteMat.emissiveIntensity = on ? 1.55 + duskBoost * 1.15 : 0.14;
     amberDrlMat.emissiveIntensity = on ? 2.1 + nightFactor * 1.15 : 0.12;
     baseTailIntensity = on ? 1.8 + nightFactor * 1.35 : 0.35;
     taillightMat.emissiveIntensity = baseTailIntensity + brakeGlow * 3.4;
@@ -2095,6 +2705,7 @@ export function createDadaoModel(
     applyConfig: (config: VehicleConfig, options?: VehicleApplyOptions) => {
       const immediate = options?.immediate === true;
       applyPaint(resolveDadaoPaint(config.paintId));
+      applyWheelStyle(config.tireSpec, config.rimStyle, immediate);
       setFactoryConfig(
         { damper: config.dadao.damper, snorkel: config.dadao.snorkel },
         immediate,
@@ -2115,6 +2726,18 @@ export function createDadaoModel(
 
       snorkelAnim = THREE.MathUtils.damp(snorkelAnim, targetSnorkelOn ? 1 : 0, 7.5, dt);
       syncSnorkelPose();
+
+      // Smooth tire radius transition (rate 9.0) across wheels, calipers, axles & sprung body
+      const prevRadius = wheelRadiusCurrent;
+      if (Math.abs(wheelRadiusCurrent - wheelRadiusTarget) > 0.00002) {
+        wheelRadiusCurrent = THREE.MathUtils.damp(wheelRadiusCurrent, wheelRadiusTarget, 9.0, dt);
+        if (Math.abs(wheelRadiusCurrent - wheelRadiusTarget) < 0.00004) {
+          wheelRadiusCurrent = wheelRadiusTarget;
+        }
+      }
+      if (wheelRadiusCurrent !== prevRadius) {
+        syncWheelRadiusPose();
+      }
     },
     updateKinematics: (
       dt: number,
@@ -2140,8 +2763,10 @@ export function createDadaoModel(
       const effectiveArticulation = atsCrawlControl ? 1.72 : modeCfg.articulationScale;
       suspTime += dt * (1.05 + absSpeed * 0.62) * effectiveFreq;
 
-      // Spin all 4 AT wheels accurately (with ATS wheelspin scaling and Tank Turn inner-rear-wheel lock!)
-      const baseSpinDelta = (speed * dt * (absSpeed > 0.4 ? (0.85 + 0.15 * wheelspinScale) : 1.0)) / wheelRadius;
+      // Spin all 4 wheels accurately by dynamic wheel radius (with ATS wheelspin scaling and Tank Turn lock)
+      const spinRadius = Math.max(0.2, wheelRadiusCurrent);
+      const baseSpinDelta =
+        (speed * dt * (absSpeed > 0.4 ? (0.85 + 0.15 * wheelspinScale) : 1.0)) / spinRadius;
       const tankPivotActive = atsTankTurn && Math.abs(atsTankTurnSteer) > 0.08 && absSpeed < 6.8;
       for (let i = 0; i < 4; i++) {
         const wd = wheelDefs[i];
@@ -2194,12 +2819,17 @@ export function createDadaoModel(
       // K-Man nitrogen damper preset smoothly lifts/lowers the sprung body & extends the coilovers
       rideLiftCurrent = THREE.MathUtils.damp(rideLiftCurrent, damper.liftOffset, 5.5, dt);
 
-      bodyGroup.position.y = currentHeave + rideLiftCurrent;
+      const wheelLiftOffset = wheelRadiusCurrent - baseWheelRadius;
+      bodyGroup.position.y = currentHeave + rideLiftCurrent + wheelLiftOffset;
       bodyGroup.rotation.z = currentRoll;
       bodyGroup.rotation.x = currentPitch;
       bodyGroup.rotation.y = currentDriftYaw;
 
-      updateSuspensionInstances(currentHeave + rideLiftCurrent, currentRoll, currentPitch);
+      updateSuspensionInstances(
+        currentHeave + rideLiftCurrent + wheelLiftOffset,
+        currentRoll,
+        currentPitch,
+      );
 
       brakeGlow = THREE.MathUtils.damp(brakeGlow, isBraking ? 1.0 : 0.0, 14, dt);
       reverseGlow = THREE.MathUtils.damp(reverseGlow, isReversing ? 1.0 : 0.0, 12, dt);
@@ -2235,17 +2865,38 @@ export function createDadaoModel(
       }
       steeringWheelSpin.rotation.z = currentSteer * 3.8;
       updateWheelInstances(currentSteer);
-      bodyGroup.position.y = currentHeave + rideLiftCurrent;
+      const wheelLiftOffset = wheelRadiusCurrent - baseWheelRadius;
+      bodyGroup.position.y = currentHeave + rideLiftCurrent + wheelLiftOffset;
       bodyGroup.rotation.z = currentRoll;
       bodyGroup.rotation.x = currentPitch;
       bodyGroup.rotation.y = currentDriftYaw;
-      updateSuspensionInstances(currentHeave + rideLiftCurrent, currentRoll, currentPitch);
+      updateSuspensionInstances(
+        currentHeave + rideLiftCurrent + wheelLiftOffset,
+        currentRoll,
+        currentPitch,
+      );
     },
     getRearWheelWorldPositions: (leftOut: THREE.Vector3, rightOut: THREE.Vector3) => {
+      const contactY = wheelRadiusCurrent * 0.15;
+      rearLeftMarker.position.y = contactY;
+      rearRightMarker.position.y = contactY;
       rearLeftMarker.getWorldPosition(leftOut);
       rearRightMarker.getWorldPosition(rightOut);
-      leftOut.y -= wheelRadius * 0.85;
-      rightOut.y -= wheelRadius * 0.85;
+    },
+    getDriveReadyProgress: () => 1 - THREE.MathUtils.clamp(tailgateAnim, 0, 1),
+    warmupAlternateGeometries: (renderOnce: () => void) => {
+      const prevTire = currentTireSpec;
+      const prevRim = currentRimStyle;
+      const prevRadius = wheelRadiusCurrent;
+      const prevTarget = wheelRadiusTarget;
+      const altTire: TireSpecId = prevTire === '32-at' ? '35-mt' : '32-at';
+      const altRim: RimStyleId = prevRim === 'factory-alloy' ? 'beadlock' : 'factory-alloy';
+      applyWheelStyle(altTire, altRim, true);
+      renderOnce();
+      applyWheelStyle(prevTire, prevRim, false);
+      wheelRadiusTarget = prevTarget;
+      wheelRadiusCurrent = prevRadius;
+      syncWheelRadiusPose();
     },
     getSprungPitchRoll: () => telemetryOut,
     dispose: () => {

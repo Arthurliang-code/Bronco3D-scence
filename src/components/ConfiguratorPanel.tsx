@@ -1,8 +1,10 @@
 import { memo, useId, type CSSProperties } from 'react';
-import { Check, ImageDown, Link2, Lock, RotateCcw } from 'lucide-react';
+import { Check, ImageDown, Link2, Loader2, Lock, Play, RotateCcw } from 'lucide-react';
 import {
   BRONCO_PAINTS,
   DADAO_PAINTS,
+  type SceneViewMode,
+  type TestDrivePhase,
   type VehicleId,
 } from '../types/scene';
 import {
@@ -27,6 +29,8 @@ export interface ConfiguratorPanelProps {
   accentColor: string;
   compact?: boolean;
   dense?: boolean;
+  viewMode: SceneViewMode;
+  testDrivePhase: TestDrivePhase;
   shareState: ShareActionState;
   shareFallbackUrl?: string | null;
   cardState: CardActionState;
@@ -34,6 +38,8 @@ export interface ConfiguratorPanelProps {
   onResetConfig: () => void;
   onShareConfig: () => void;
   onExportConfigCard: () => void;
+  onStartTestDrive: () => void;
+  onCancelTestDrive: () => void;
 }
 
 interface EvaluatedOption {
@@ -108,6 +114,8 @@ export const ConfiguratorPanel = memo(function ConfiguratorPanel({
   accentColor,
   compact = false,
   dense = false,
+  viewMode,
+  testDrivePhase,
   shareState,
   shareFallbackUrl,
   cardState,
@@ -115,6 +123,8 @@ export const ConfiguratorPanel = memo(function ConfiguratorPanel({
   onResetConfig,
   onShareConfig,
   onExportConfigCard,
+  onStartTestDrive,
+  onCancelTestDrive,
 }: ConfiguratorPanelProps) {
   const idPrefix = useId();
   const tight = compact || dense;
@@ -154,6 +164,19 @@ export const ConfiguratorPanel = memo(function ConfiguratorPanel({
   const cardLabel = cardSaved
     ? msg.configurator.actions.exportSaved
     : msg.configurator.actions.exportCard;
+  const testDriveActive = testDrivePhase !== 'idle';
+  const testDriveLabel =
+    testDrivePhase === 'preparing'
+      ? msg.configurator.actions.testDrivePreparing
+      : testDrivePhase === 'camera-blend'
+        ? msg.configurator.actions.testDriveLaunching
+        : msg.configurator.actions.testDrive;
+  const testDriveTitle =
+    testDrivePhase === 'idle'
+      ? msg.configurator.actions.testDriveTitle
+      : msg.configurator.actions.testDriveCancel;
+  const handleTestDriveClick =
+    testDrivePhase === 'idle' ? onStartTestDrive : onCancelTestDrive;
 
   const handleSelectOption = (option: CatalogOption) => {
     const nextConfig = applyConfigPatch(config, option.field, option.value);
@@ -167,7 +190,7 @@ export const ConfiguratorPanel = memo(function ConfiguratorPanel({
   const rootScrollClass = dense
     ? 'max-h-[min(42vh,210px)] overflow-y-auto overflow-x-hidden scroll-smooth overscroll-contain touch-pan-y pr-1 [scrollbar-width:thin] [scrollbar-color:rgba(247,244,238,0.22)_transparent]'
     : compact
-      ? 'max-h-[min(56vh,400px)] overflow-y-auto overflow-x-hidden scroll-smooth overscroll-contain touch-pan-y pr-1 [scrollbar-width:thin] [scrollbar-color:rgba(247,244,238,0.22)_transparent]'
+      ? 'max-h-[min(40vh,calc(74vh-350px))] overflow-y-auto overflow-x-hidden scroll-smooth overscroll-contain touch-pan-y pr-1 [scrollbar-width:thin] [scrollbar-color:rgba(247,244,238,0.22)_transparent]'
       : '';
 
   const sectionPadding = tight ? 'px-2 py-1.5' : 'px-2.5 py-2';
@@ -197,16 +220,22 @@ export const ConfiguratorPanel = memo(function ConfiguratorPanel({
       role="region"
       aria-label={msg.configurator.panelAria}
       data-configurator-panel="true"
+      data-view-mode={viewMode}
       style={rootStyle}
       className={`flex w-full min-w-0 max-w-full flex-col text-[#f3eee5] ${
         tight ? 'gap-1.5' : 'gap-2'
-      } ${rootScrollClass}`}
+      }`}
     >
       <div
-        className={`grid min-w-0 grid-cols-1 ${
-          compact ? 'gap-1.5' : dense ? 'gap-1.5 sm:grid-cols-2' : 'gap-2 sm:grid-cols-2'
-        }`}
+        className={`flex min-w-0 flex-col ${
+          tight ? 'gap-1.5' : 'gap-2'
+        } ${rootScrollClass}`}
       >
+        <div
+          className={`grid min-w-0 grid-cols-1 ${
+            compact ? 'gap-1.5' : dense ? 'gap-1.5 sm:grid-cols-2' : 'gap-2 sm:grid-cols-2'
+          }`}
+        >
         {categorized.map(({ category, entries }) => {
           const headingId = `${idPrefix}-cat-${category.id}`;
           const categoryLabel = msg.configurator.categories[category.id];
@@ -372,6 +401,7 @@ export const ConfiguratorPanel = memo(function ConfiguratorPanel({
           <span className="min-w-0 leading-snug">{lockedReasons.join(' · ')}</span>
         </div>
       ) : null}
+      </div>
 
       <div
         className={`flex flex-col border-t border-white/8 ${
@@ -379,6 +409,31 @@ export const ConfiguratorPanel = memo(function ConfiguratorPanel({
         }`}
       >
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            data-test-drive-cta="true"
+            data-test-drive-phase={testDrivePhase}
+            onClick={handleTestDriveClick}
+            title={testDriveTitle}
+            aria-busy={testDriveActive}
+            className={`inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border font-bold transition-[filter,transform] duration-150 cursor-pointer hover:brightness-110 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f7f4ee] ${actionSize} ${
+              testDriveActive ? 'opacity-95' : ''
+            }`}
+            style={{
+              backgroundColor: accentColor,
+              borderColor: accentColor,
+              color: '#12100d',
+              boxShadow: `0 4px 14px ${hexToRgba(accentColor, 0.32)}`,
+            }}
+          >
+            {testDriveActive ? (
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
+            ) : (
+              <Play className="h-3.5 w-3.5 shrink-0 fill-current" aria-hidden="true" />
+            )}
+            <span>{testDriveLabel}</span>
+          </button>
+
           <button
             type="button"
             onClick={onShareConfig}

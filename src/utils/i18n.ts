@@ -138,6 +138,7 @@ export interface I18nDict {
       chassis: string;
       bodyKit: string;
       offroadHardware: string;
+      wheels: string;
     };
     options: {
       broncoHardtop: string;
@@ -159,6 +160,10 @@ export interface I18nDict {
       dadaoTailgateOpen: string;
       dadaoSnorkelOn: string;
       dadaoSnorkelOff: string;
+      tire32At: string;
+      tire35Mt: string;
+      rimFactoryAlloy: string;
+      rimBeadlock: string;
     };
     lockReasons: {
       incompatibleVehicle: string;
@@ -176,6 +181,11 @@ export interface I18nDict {
       exportTitle: string;
       resetDefault: string;
       resetTitle: string;
+      testDrive: string;
+      testDrivePreparing: string;
+      testDriveLaunching: string;
+      testDriveCancel: string;
+      testDriveTitle: string;
     };
     card: {
       shareHint: string;
@@ -189,6 +199,8 @@ export interface I18nDict {
       bedTag: string;
       tailgateTag: string;
       snorkelTag: string;
+      tireTag: string;
+      rimTag: string;
     };
   };
   drive: {
@@ -453,6 +465,7 @@ export const I18N: Record<Locale, I18nDict> = {
         chassis: '氮气减振',
         bodyKit: '车身与货箱',
         offroadHardware: '越野套件',
+        wheels: '轮毂轮胎',
       },
       options: {
         broncoHardtop: '模块化硬顶',
@@ -474,6 +487,10 @@ export const I18N: Record<Locale, I18nDict> = {
         dadaoTailgateOpen: '尾门抽屉+220V',
         dadaoSnorkelOn: '高位涉水喉',
         dadaoSnorkelOff: '拆除涉水喉',
+        tire32At: '32" 全地形 AT 胎',
+        tire35Mt: '35" 泥地越野 MT 胎',
+        rimFactoryAlloy: '原厂切削合金轮毂',
+        rimBeadlock: '竞技防脱 Beadlock 轮毂',
       },
       lockReasons: {
         incompatibleVehicle: '当前车型不支持此选配',
@@ -491,6 +508,11 @@ export const I18N: Record<Locale, I18nDict> = {
         exportTitle: '导出 16:9 车辆配置卡片 PNG',
         resetDefault: '恢复默认',
         resetTitle: '恢复当前车型出厂默认选配',
+        testDrive: '一键试驾',
+        testDrivePreparing: '整备合体中…',
+        testDriveLaunching: '切入追尾驾驶…',
+        testDriveCancel: '取消试驾',
+        testDriveTitle: '自动收起展开部件、切换追尾机位并启动巡航试驾',
       },
       card: {
         shareHint: '打开分享链接即可 3D 还原同款配置',
@@ -504,6 +526,8 @@ export const I18N: Record<Locale, I18nDict> = {
         bedTag: '货箱',
         tailgateTag: '尾门',
         snorkelTag: '涉水喉',
+        tireTag: '轮胎',
+        rimTag: '轮毂',
       },
     },
     drive: {
@@ -1039,6 +1063,7 @@ export const I18N: Record<Locale, I18nDict> = {
         chassis: 'Dampers',
         bodyKit: 'Body & Bed',
         offroadHardware: 'Off-Road Gear',
+        wheels: 'Wheels & Tires',
       },
       options: {
         broncoHardtop: 'Modular Hardtop',
@@ -1060,6 +1085,10 @@ export const I18N: Record<Locale, I18nDict> = {
         dadaoTailgateOpen: 'Drawers + 220V',
         dadaoSnorkelOn: 'Raised Snorkel',
         dadaoSnorkelOff: 'Snorkel Removed',
+        tire32At: '32" All-Terrain A/T',
+        tire35Mt: '35" Mud-Terrain M/T',
+        rimFactoryAlloy: 'Factory Alloy Rim',
+        rimBeadlock: 'Beadlock Off-Road Rim',
       },
       lockReasons: {
         incompatibleVehicle: 'Unavailable for this vehicle',
@@ -1077,6 +1106,11 @@ export const I18N: Record<Locale, I18nDict> = {
         exportTitle: 'Export 16:9 vehicle spec card PNG',
         resetDefault: 'Reset',
         resetTitle: 'Reset active vehicle to factory defaults',
+        testDrive: 'Test Drive',
+        testDrivePreparing: 'Preparing…',
+        testDriveLaunching: 'Launching…',
+        testDriveCancel: 'Cancel',
+        testDriveTitle: 'Stow deployables, switch to chase view, and launch cruise',
       },
       card: {
         shareHint: 'Open shared link to restore this 3D build',
@@ -1090,6 +1124,8 @@ export const I18N: Record<Locale, I18nDict> = {
         bedTag: 'Cargo Bed',
         tailgateTag: 'Tailgate',
         snorkelTag: 'Snorkel',
+        tireTag: 'Tires',
+        rimTag: 'Rims',
       },
     },
     drive: {

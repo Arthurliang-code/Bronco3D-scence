@@ -9,8 +9,13 @@ export interface ProceduralTexturePack {
   snowAlbedo: THREE.CanvasTexture;
   snowBump: THREE.CanvasTexture;
   paintFlakeBump: THREE.CanvasTexture;
+  paintFlakeNormal: THREE.CanvasTexture;
   tireTreadBump: THREE.CanvasTexture;
+  tireTreadAtBump: THREE.CanvasTexture;
   tireSidewallBump: THREE.CanvasTexture;
+  tireSidewallAtBump: THREE.CanvasTexture;
+  tireSidewallMtMap: THREE.CanvasTexture;
+  tireSidewallAtMap: THREE.CanvasTexture;
   grilleBadge: THREE.CanvasTexture;
   dashScreen: THREE.CanvasTexture;
   licensePlate: THREE.CanvasTexture;
@@ -388,6 +393,63 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   paintFlakeBump.repeat.set(22, 22);
   paintFlakeBump.anisotropy = Math.min(aniso, 4);
 
+  // 2c. Seamless Tileable Metallic Micro-Flake Tangent-Space Normal Map (256x256)
+  // Deterministic 1x1 + 2x2 crystal facets wrapped modulo the tile edges; R/G offset <= ±18
+  const [pfnCanvas, pfnCtx] = makeCanvas(256, 256);
+  {
+    const rand = seededRand(9157);
+    const size = 256;
+    const img = pfnCtx.createImageData(size, size);
+    const data = img.data;
+    const wrap = (v: number) => ((v % size) + size) % size;
+
+    const writeFacet = (x: number, y: number, dx: number, dy: number) => {
+      const cx = Math.max(-18, Math.min(18, Math.round(dx)));
+      const cy = Math.max(-18, Math.min(18, Math.round(dy)));
+      const nx = cx / 127.5;
+      const ny = cy / 127.5;
+      const nz = Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny));
+      const idx = (wrap(y) * size + wrap(x)) * 4;
+      data[idx] = 128 + cx;
+      data[idx + 1] = 128 + cy;
+      data[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      data[idx + 3] = 255;
+    };
+
+    // Fine 1x1 base micro-grain with sparse stronger metallic glints
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const isGlint = rand() > 0.93;
+        const mag = isGlint ? 8 + rand() * 8 : 1 + rand() * 3.5;
+        const ang = rand() * Math.PI * 2;
+        writeFacet(x, y, Math.cos(ang) * mag, Math.sin(ang) * mag);
+      }
+    }
+
+    // Coherent 2x2 micro-crystal facets placed with periodic wrap-around
+    const facet2x2Count = 2600;
+    for (let i = 0; i < facet2x2Count; i++) {
+      const x = Math.floor(rand() * size);
+      const y = Math.floor(rand() * size);
+      const strong = rand() > 0.78;
+      const mag = strong ? 10 + rand() * 6 : 3.5 + rand() * 5;
+      const ang = rand() * Math.PI * 2;
+      const dx = Math.cos(ang) * mag;
+      const dy = Math.sin(ang) * mag;
+      writeFacet(x, y, dx, dy);
+      writeFacet(x + 1, y, dx, dy);
+      writeFacet(x, y + 1, dx, dy);
+      writeFacet(x + 1, y + 1, dx, dy);
+    }
+
+    pfnCtx.putImageData(img, 0, 0);
+  }
+  const paintFlakeNormal = new THREE.CanvasTexture(pfnCanvas);
+  paintFlakeNormal.colorSpace = THREE.NoColorSpace;
+  paintFlakeNormal.wrapS = paintFlakeNormal.wrapT = THREE.RepeatWrapping;
+  paintFlakeNormal.repeat.set(18, 18);
+  paintFlakeNormal.anisotropy = Math.min(aniso, 4);
+
   // 3. Aggressive Mud-Terrain Tire Tread Bump Map (256x512)
   const [ttCanvas, ttCtx] = makeCanvas(256, 512);
   {
@@ -434,6 +496,112 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   tireTreadBump.repeat.set(1, 2);
   tireTreadBump.anisotropy = aniso;
 
+  // 3a. All-Terrain A/T Tire Tread Bump Map (256x512, seamless in Y)
+  // 5 staggered ribs: dense zigzag intermediate blocks, chevron-cut center rib, half-step shoulders
+  const [ttaCanvas, ttaCtx] = makeCanvas(256, 512);
+  {
+    const blockColor = '#dcdcdc';
+    const sipeColor = '#565656';
+    ttaCtx.fillStyle = '#222222';
+    ttaCtx.fillRect(0, 0, 256, 512);
+
+    const forWrappedY = (y: number, span: number, fn: (yy: number) => void) => {
+      fn(y);
+      if (y + span > 512) fn(y - 512);
+      if (y < 0) fn(y + 512);
+    };
+
+    // Outer shoulder ribs: staggered blocks with fine angled drainage sipes
+    const shoulderRibs = [
+      { x: 8, phase: 4 },
+      { x: 206, phase: 20 },
+    ];
+    for (const rib of shoulderRibs) {
+      for (let i = 0; i < 16; i++) {
+        const y = i * 32 + rib.phase;
+        forWrappedY(y, 24, (yy) => {
+          ttaCtx.fillStyle = blockColor;
+          ttaCtx.beginPath();
+          ttaCtx.roundRect(rib.x, yy, 42, 24, 3);
+          ttaCtx.fill();
+
+          ttaCtx.strokeStyle = sipeColor;
+          ttaCtx.lineWidth = 2;
+          ttaCtx.beginPath();
+          for (const sx of [11, 21, 31]) {
+            ttaCtx.moveTo(rib.x + sx + 2, yy + 4);
+            ttaCtx.lineTo(rib.x + sx - 2, yy + 20);
+          }
+          ttaCtx.stroke();
+        });
+      }
+    }
+
+    // Intermediate ribs: dense zigzag parallelogram blocks, staggered half-step left/right
+    const midRibs = [
+      { x: 55, phase: 2 },
+      { x: 157, phase: 10 },
+    ];
+    for (const rib of midRibs) {
+      for (let i = 0; i < 32; i++) {
+        const y = i * 16 + rib.phase;
+        const slant = i % 2 === 0 ? 2 : -2;
+        forWrappedY(y, 12, (yy) => {
+          ttaCtx.fillStyle = blockColor;
+          ttaCtx.beginPath();
+          ttaCtx.moveTo(rib.x + slant + 4, yy);
+          ttaCtx.lineTo(rib.x + 44 + slant - 4, yy);
+          ttaCtx.lineTo(rib.x + 44 - slant - 4, yy + 12);
+          ttaCtx.lineTo(rib.x - slant + 4, yy + 12);
+          ttaCtx.closePath();
+          ttaCtx.fill();
+
+          ttaCtx.strokeStyle = sipeColor;
+          ttaCtx.lineWidth = 1.5;
+          ttaCtx.beginPath();
+          ttaCtx.moveTo(rib.x + 15, yy + 1.5);
+          ttaCtx.lineTo(rib.x + 15, yy + 10.5);
+          ttaCtx.moveTo(rib.x + 29, yy + 1.5);
+          ttaCtx.lineTo(rib.x + 29, yy + 10.5);
+          ttaCtx.stroke();
+        });
+      }
+    }
+
+    // Center rib: continuous chevron-cut blocks with dense circumferential sipes
+    ttaCtx.fillStyle = '#e0e0e0';
+    ttaCtx.fillRect(104, 0, 48, 512);
+    ttaCtx.strokeStyle = '#484848';
+    ttaCtx.lineWidth = 2.5;
+    for (let i = 0; i < 32; i++) {
+      const y = 8 + i * 16;
+      ttaCtx.beginPath();
+      ttaCtx.moveTo(105, y);
+      ttaCtx.lineTo(128, y + 5);
+      ttaCtx.lineTo(151, y);
+      ttaCtx.stroke();
+    }
+    ttaCtx.strokeStyle = '#646464';
+    ttaCtx.lineWidth = 1.5;
+    for (let i = 0; i < 32; i++) {
+      const y = i * 16 + 15;
+      forWrappedY(y, 8, (yy) => {
+        ttaCtx.beginPath();
+        ttaCtx.moveTo(116, yy);
+        ttaCtx.lineTo(116, yy + 8);
+        ttaCtx.moveTo(128, yy);
+        ttaCtx.lineTo(128, yy + 8);
+        ttaCtx.moveTo(140, yy);
+        ttaCtx.lineTo(140, yy + 8);
+        ttaCtx.stroke();
+      });
+    }
+  }
+  const tireTreadAtBump = new THREE.CanvasTexture(ttaCanvas);
+  tireTreadAtBump.wrapS = tireTreadAtBump.wrapT = THREE.RepeatWrapping;
+  tireTreadAtBump.repeat.set(1, 2);
+  tireTreadAtBump.anisotropy = aniso;
+
   // 3b. Off-Road Tire Sidewall Armor & Lettering Bump Map (512x512)
   const [swCanvas, swCtx] = makeCanvas(512, 512);
   {
@@ -466,9 +634,9 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       swCtx.restore();
     }
 
-    // Subtle radial tire lettering marks
+    // Subtle radial tire lettering marks (mid-sidewall band, fully visible on both RingGeometries)
     swCtx.fillStyle = '#b4b4b4';
-    swCtx.font = '700 18px "Barlow Condensed", sans-serif';
+    swCtx.font = '700 20px "Barlow Condensed", "Arial Narrow", sans-serif';
     swCtx.textAlign = 'center';
     swCtx.textBaseline = 'middle';
     const label = 'OUTLAND M/T  35X12.50R17  ';
@@ -477,7 +645,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
         const ang = rep * Math.PI + (c / label.length) * Math.PI * 0.85 - Math.PI * 0.42;
         swCtx.save();
         swCtx.rotate(ang);
-        swCtx.fillText(label[c], 0, -180);
+        swCtx.fillText(label[c], 0, -205);
         swCtx.restore();
       }
     }
@@ -485,6 +653,128 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   }
   const tireSidewallBump = new THREE.CanvasTexture(swCanvas);
   tireSidewallBump.anisotropy = aniso;
+
+  // 3c. All-Terrain A/T Tire Sidewall Lettering & Refined Shoulder Scuff Ribs Bump Map (512x512)
+  const [swaCanvas, swaCtx] = makeCanvas(512, 512);
+  {
+    swaCtx.fillStyle = '#404040';
+    swaCtx.fillRect(0, 0, 512, 512);
+    swaCtx.save();
+    swaCtx.translate(256, 256);
+
+    // Concentric molded sidewall bead ribs (same radial UV layout as the M/T sidewall)
+    swaCtx.strokeStyle = '#787878';
+    swaCtx.lineWidth = 4;
+    swaCtx.beginPath();
+    swaCtx.arc(0, 0, 162, 0, Math.PI * 2);
+    swaCtx.stroke();
+    swaCtx.beginPath();
+    swaCtx.arc(0, 0, 198, 0, Math.PI * 2);
+    swaCtx.stroke();
+
+    // Refined outer shoulder scuff ribs: 48 fine ribs with alternating lengths
+    const scuffCount = 48;
+    for (let i = 0; i < scuffCount; i++) {
+      swaCtx.save();
+      swaCtx.rotate((i / scuffCount) * Math.PI * 2);
+      const isLong = i % 2 === 0;
+      swaCtx.fillStyle = isLong ? '#bcbcbc' : '#9e9e9e';
+      swaCtx.beginPath();
+      swaCtx.roundRect(-4, -246, 8, isLong ? 24 : 17, 2.5);
+      swaCtx.fill();
+      swaCtx.restore();
+    }
+
+    // Subtle shoulder guard ring separating lettering from outer scuff ribs
+    swaCtx.strokeStyle = '#6c6c6c';
+    swaCtx.lineWidth = 2;
+    swaCtx.beginPath();
+    swaCtx.arc(0, 0, 224, 0, Math.PI * 2);
+    swaCtx.stroke();
+
+    // Crisp raised all-terrain sidewall lettering (mid-sidewall band, fully visible on both RingGeometries)
+    swaCtx.fillStyle = '#d0d0d0';
+    swaCtx.font = '700 22px "Barlow Condensed", "Arial Narrow", sans-serif';
+    swaCtx.textAlign = 'center';
+    swaCtx.textBaseline = 'middle';
+    const atLabel = 'ALL-TERRAIN A/T  285/70R17  ';
+    for (let rep = 0; rep < 2; rep++) {
+      for (let c = 0; c < atLabel.length; c++) {
+        const ang = rep * Math.PI + (c / atLabel.length) * Math.PI * 0.85 - Math.PI * 0.42;
+        swaCtx.save();
+        swaCtx.rotate(ang);
+        swaCtx.fillText(atLabel[c], 0, -205);
+        swaCtx.restore();
+      }
+    }
+    swaCtx.restore();
+  }
+  const tireSidewallAtBump = new THREE.CanvasTexture(swaCanvas);
+  tireSidewallAtBump.anisotropy = aniso;
+
+  // 3d. Off-road tire sidewall albedo maps (512x512, OWL/RWL muted off-white lettering
+  // on deep charcoal rubber). Lettering sits at canvas radius 205px, inside the shared
+  // visible RingGeometry UV annulus of both Bronco and Dadao A/T and M/T sidewalls.
+  const buildSidewallColorCanvas = (label: string): HTMLCanvasElement => {
+    const [canvas, ctx] = makeCanvas(512, 512);
+    const baseGrad = ctx.createRadialGradient(256, 256, 150, 256, 256, 256);
+    baseGrad.addColorStop(0, '#1a1c20');
+    baseGrad.addColorStop(0.55, '#1c1e22');
+    baseGrad.addColorStop(1, '#17191d');
+    ctx.fillStyle = baseGrad;
+    ctx.fillRect(0, 0, 512, 512);
+    ctx.save();
+    ctx.translate(256, 256);
+
+    // Subtle concentric molded rubber ribs
+    for (let i = 0; i < 10; i++) {
+      ctx.strokeStyle = i % 2 === 0 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.22)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 168 + i * 9, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, 176, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(0,0,0,0.38)';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(0, 0, 236, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Restrained OWL/RWL off-white raised lettering with a thin dark outline for crispness
+    ctx.font = '700 24px "Barlow Condensed", "Arial Narrow", Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let rep = 0; rep < 2; rep++) {
+      for (let c = 0; c < label.length; c++) {
+        const ang = rep * Math.PI + (c / label.length) * Math.PI * 0.85 - Math.PI * 0.42;
+        ctx.save();
+        ctx.rotate(ang);
+        ctx.strokeStyle = 'rgba(9, 11, 14, 0.62)';
+        ctx.lineWidth = 3;
+        ctx.strokeText(label[c], 0, -205);
+        ctx.fillStyle = '#bfc5cc';
+        ctx.fillText(label[c], 0, -205);
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+    return canvas;
+  };
+  const tireSidewallMtMap = new THREE.CanvasTexture(
+    buildSidewallColorCanvas('OUTLAND M/T  35X12.50R17  '),
+  );
+  tireSidewallMtMap.colorSpace = THREE.SRGBColorSpace;
+  tireSidewallMtMap.anisotropy = aniso;
+  const tireSidewallAtMap = new THREE.CanvasTexture(
+    buildSidewallColorCanvas('ALL-TERRAIN A/T  285/70R17  '),
+  );
+  tireSidewallAtMap.colorSpace = THREE.SRGBColorSpace;
+  tireSidewallAtMap.anisotropy = aniso;
 
   // 4. Bronco Front Grille Textured Badge (512x128) with crisp honeycomb cells & raised white lettering
   const [gbCanvas, gbCtx] = makeCanvas(512, 128);
@@ -903,8 +1193,13 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     snowAlbedo,
     snowBump,
     paintFlakeBump,
+    paintFlakeNormal,
     tireTreadBump,
+    tireTreadAtBump,
     tireSidewallBump,
+    tireSidewallAtBump,
+    tireSidewallMtMap,
+    tireSidewallAtMap,
     grilleBadge,
     dashScreen,
     licensePlate,
@@ -923,8 +1218,13 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       snowAlbedo.dispose();
       snowBump.dispose();
       paintFlakeBump.dispose();
+      paintFlakeNormal.dispose();
       tireTreadBump.dispose();
+      tireTreadAtBump.dispose();
       tireSidewallBump.dispose();
+      tireSidewallAtBump.dispose();
+      tireSidewallMtMap.dispose();
+      tireSidewallAtMap.dispose();
       grilleBadge.dispose();
       dashScreen.dispose();
       licensePlate.dispose();
