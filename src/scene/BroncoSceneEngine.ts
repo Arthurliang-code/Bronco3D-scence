@@ -22,6 +22,20 @@ import {
   type PaintFinish,
   type SceneSnapshot,
 } from '../types/scene';
+import {
+  DEFAULT_BRONCO_PLATE,
+  DEFAULT_DADAO_PLATE,
+  VEHICLE_CONFIG_VERSION,
+  normalizeVehicleConfig,
+  sanitizeLicensePlate,
+  type VehicleConfig,
+} from '../types/catalog';
+import {
+  CONFIG_CARD_HEIGHT,
+  CONFIG_CARD_WIDTH,
+  renderConfigCardOnCanvas,
+  type ConfigCardPayload,
+} from '../utils/configCardRenderer';
 import { detectPadOrTouchDevice } from '../utils/deviceInput';
 import { createAtmosphericEffects, type AtmosphericEffectsSystem } from './atmosphere';
 import { OverlandAudioEngine } from './audio';
@@ -30,7 +44,7 @@ import {
   type BiomePropsSystem,
   type PropCollider,
 } from './biomeProps';
-import { createBroncoModel } from './broncoModel';
+import { createBroncoModel, type BroncoModelHandle } from './broncoModel';
 import { createCampModeSystem, type CampModeSystem } from './campMode';
 import { createDadaoModel, type DadaoModelHandle } from './dadaoModel';
 import { createSceneParticles, type SceneParticlesSystem } from './particles';
@@ -136,8 +150,6 @@ const _timeFactors = {
   nightFactor: 0,
   sunsetFactor: 0,
 };
-
-const ALL_PAINTS: PaintFinish[] = [...BRONCO_PAINTS, ...DADAO_PAINTS];
 
 // Pre-allocated scratch objects for zero-GC vehicle swaps
 const _swapKinematics: VehicleKinematicsState = {
@@ -271,7 +283,7 @@ export class BroncoSceneEngine {
   private textures: ProceduralTexturePack;
   private terrain: MorphTerrainSystem;
   private skyDome: SkyDomeSystem;
-  private broncoRig: OverlandVehicleHandle;
+  private broncoRig: BroncoModelHandle;
   private dadaoRig: DadaoModelHandle;
   private activeRig: OverlandVehicleHandle;
   private activeVehicle: VehicleRigId = 'bronco';
@@ -294,6 +306,8 @@ export class BroncoSceneEngine {
 
   private onSnapshot: (snap: SceneSnapshot) => void;
   private snapshotThrottleTimer = 0;
+  private snapshotBatchDepth = 0;
+  private snapshotDirty = false;
   private dashUpdateTimer = 0;
   private dashDirty = false;
   private lastDashTravelZ = 0;
@@ -391,8 +405,10 @@ export class BroncoSceneEngine {
   private timeOfDay = 14.5;
   private roofOff = false;
   private doorsOff = false;
-  private broncoLicensePlate = 'BRN 066';
-  private dadaoLicensePlate = 'JMC DAO';
+  private broncoLicensePlate = DEFAULT_BRONCO_PLATE;
+  private dadaoLicensePlate = DEFAULT_DADAO_PLATE;
+  private broncoWinch = true;
+  private broncoRoofGear = true;
   private photoMode = false;
   private photoFrozen = false;
   private cameraFov = 44;
@@ -422,7 +438,11 @@ export class BroncoSceneEngine {
   private handleKeyUpBound: (e: KeyboardEvent) => void;
   private handleWindowBlurBound: () => void;
 
-  constructor(container: HTMLElement, onSnapshot: (snap: SceneSnapshot) => void) {
+  constructor(
+    container: HTMLElement,
+    onSnapshot: (snap: SceneSnapshot) => void,
+    initialConfig?: Partial<VehicleConfig>,
+  ) {
     this.container = container;
     this.onSnapshot = onSnapshot;
     this.isSoftwareGl = detectSoftwareGl();
@@ -506,6 +526,27 @@ export class BroncoSceneEngine {
     this.scene.add(this.rimLight);
 
     // 5. Procedural Textures & Scene Subsystems
+    const bootCfg = normalizeVehicleConfig(initialConfig).config;
+    this.activeVehicle = bootCfg.vehicle;
+    if (bootCfg.vehicle === 'dadao') {
+      this.dadaoPaint =
+        DADAO_PAINTS.find((p) => p.id === bootCfg.paintId) ?? this.dadaoPaint;
+      this.dadaoLicensePlate = bootCfg.licensePlate;
+    } else {
+      this.broncoPaint =
+        BRONCO_PAINTS.find((p) => p.id === bootCfg.paintId) ?? this.broncoPaint;
+      this.broncoLicensePlate = bootCfg.licensePlate;
+    }
+    this.roofOff = bootCfg.bronco.roofOff;
+    this.doorsOff = bootCfg.bronco.doorsOff;
+    this.broncoWinch = bootCfg.bronco.winch;
+    this.broncoRoofGear = bootCfg.bronco.roofGear;
+    this.dadaoPowertrain = bootCfg.dadao.powertrain;
+    this.dadaoDamper = bootCfg.dadao.damper;
+    this.dadaoMobox = bootCfg.dadao.mobox;
+    this.dadaoTailgateOpen = bootCfg.dadao.tailgateOpen;
+    this.dadaoSnorkel = bootCfg.dadao.snorkel;
+
     this.textures = createProceduralTextures(this.renderer.capabilities.getMaxAnisotropy());
     this.skyDome = createSkyDome();
     this.scene.add(this.skyDome.mesh);
@@ -525,11 +566,34 @@ export class BroncoSceneEngine {
       damper: this.dadaoDamper,
       snorkel: this.dadaoSnorkel,
     });
-    this.dadaoRig.root.visible = false;
     this.scene.add(this.dadaoRig.root);
 
-    this.activeRig = this.broncoRig;
-    this.activeVehicle = 'bronco';
+    this.activeRig = this.activeVehicle === 'dadao' ? this.dadaoRig : this.broncoRig;
+    this.broncoRig.root.visible = this.activeVehicle === 'bronco';
+    this.dadaoRig.root.visible = this.activeVehicle === 'dadao';
+
+    if (this.broncoLicensePlate !== DEFAULT_BRONCO_PLATE) {
+      this.textures.updateVehicleLicensePlate('bronco', this.broncoLicensePlate);
+    }
+    if (this.dadaoLicensePlate !== DEFAULT_DADAO_PLATE) {
+      this.textures.updateVehicleLicensePlate('dadao', this.dadaoLicensePlate);
+    }
+
+    // Snap both rigs to the cold-start config so frame 1 never flashes defaults or animations.
+    const broncoBootConfig: VehicleConfig = {
+      ...bootCfg,
+      vehicle: 'bronco',
+      paintId: this.broncoPaint.id,
+      licensePlate: this.broncoLicensePlate,
+    };
+    this.broncoRig.applyConfig(broncoBootConfig, { immediate: true });
+    const dadaoBootConfig: VehicleConfig = {
+      ...bootCfg,
+      vehicle: 'dadao',
+      paintId: this.dadaoPaint.id,
+      licensePlate: this.dadaoLicensePlate,
+    };
+    this.dadaoRig.applyConfig(dadaoBootConfig, { immediate: true });
 
     this.camp = createCampModeSystem(this.textures);
     this.camp.setVehicleMeta(this.activeRig.meta);
@@ -549,6 +613,7 @@ export class BroncoSceneEngine {
 
     this.audio = new OverlandAudioEngine();
     this.audio.setVehicleProfile(this.activeVehicle);
+    this.audio.setDadaoPowertrain(this.dadaoPowertrain);
 
     // Initialize vehicle position on trail & hero camera framing
     this.broncoYaw = Math.atan2(getTrailSlopeX(0), 1);
@@ -962,7 +1027,7 @@ export class BroncoSceneEngine {
   public setPaint(paintId: string): void {
     const isDadao = this.activeVehicle === 'dadao';
     const palette = isDadao ? DADAO_PAINTS : BRONCO_PAINTS;
-    const found = palette.find((p) => p.id === paintId) ?? ALL_PAINTS.find((p) => p.id === paintId);
+    const found = palette.find((p) => p.id === paintId);
     if (!found) return;
     if (isDadao) {
       this.dadaoPaint = found;
@@ -1127,6 +1192,14 @@ export class BroncoSceneEngine {
       return;
     }
     this.roofOff = off;
+    if (off) {
+      // Open hardtop forces expedition roof gear off (matches normalizeVehicleConfig invariant)
+      this.broncoRoofGear = false;
+      this.broncoRig.setFactoryConfig({
+        winch: this.broncoWinch,
+        roofGear: this.broncoRoofGear,
+      });
+    }
     if (off && this.campMode) {
       // Pack up Bronco rooftop camp rig cleanly before removing hardtop
       this.campMode = false;
@@ -1231,14 +1304,156 @@ export class BroncoSceneEngine {
 
   /** Sets the ACTIVE vehicle's license plate (Bronco & Dadao keep separate pre-baked plates) */
   public setLicensePlate(text: string): void {
-    const sanitized = text.toUpperCase().slice(0, 8);
-    if (this.activeVehicle === 'dadao') {
+    const isDadao = this.activeVehicle === 'dadao';
+    const fallback = isDadao ? DEFAULT_DADAO_PLATE : DEFAULT_BRONCO_PLATE;
+    const sanitized = sanitizeLicensePlate(text, fallback);
+    if (isDadao) {
       this.dadaoLicensePlate = sanitized;
     } else {
       this.broncoLicensePlate = sanitized;
     }
     this.textures.updateVehicleLicensePlate(this.activeVehicle, sanitized);
     this.emitSnapshot();
+  }
+
+  /** Returns a normalized snapshot of the active vehicle's full SKU configuration. */
+  public getVehicleConfig(): VehicleConfig {
+    const isDadao = this.activeVehicle === 'dadao';
+    return normalizeVehicleConfig(
+      {
+        version: VEHICLE_CONFIG_VERSION,
+        vehicle: this.activeVehicle,
+        paintId: isDadao ? this.dadaoPaint.id : this.broncoPaint.id,
+        licensePlate: isDadao ? this.dadaoLicensePlate : this.broncoLicensePlate,
+        bronco: {
+          roofOff: this.roofOff,
+          doorsOff: this.doorsOff,
+          winch: this.broncoWinch,
+          roofGear: this.broncoRoofGear,
+        },
+        dadao: {
+          powertrain: this.dadaoPowertrain,
+          damper: this.dadaoDamper,
+          mobox: this.dadaoMobox,
+          tailgateOpen: this.dadaoTailgateOpen,
+          snorkel: this.dadaoSnorkel,
+        },
+      },
+      this.activeVehicle,
+    ).config;
+  }
+
+  /**
+   * Applies a partial or full SKU configuration in a single batched snapshot convergence.
+   * Preserves per-vehicle paint/plate memory, shallow-merges vehicle option sections,
+   * resolves Camp Mode conflicts, swaps rigs when needed, and snaps the rig immediately
+   * when `options.immediate` is set.
+   */
+  public applyConfig(
+    partialOrFull: Partial<VehicleConfig>,
+    options?: { immediate?: boolean; biome?: BiomeTarget; timeOfDay?: number },
+  ): VehicleConfig {
+    let next = this.getVehicleConfig();
+
+    this.runBatched(() => {
+      const targetVehicle: VehicleRigId = partialOrFull.vehicle ?? this.activeVehicle;
+      const targetPaintId =
+        targetVehicle === 'dadao' ? this.dadaoPaint.id : this.broncoPaint.id;
+      const targetPlate =
+        targetVehicle === 'dadao' ? this.dadaoLicensePlate : this.broncoLicensePlate;
+
+      const merged: Partial<VehicleConfig> = {
+        version: VEHICLE_CONFIG_VERSION,
+        vehicle: targetVehicle,
+        paintId: partialOrFull.paintId ?? targetPaintId,
+        licensePlate: partialOrFull.licensePlate ?? targetPlate,
+        bronco: {
+          roofOff: this.roofOff,
+          doorsOff: this.doorsOff,
+          winch: this.broncoWinch,
+          roofGear: this.broncoRoofGear,
+          ...(partialOrFull.bronco ?? {}),
+        },
+        dadao: {
+          powertrain: this.dadaoPowertrain,
+          damper: this.dadaoDamper,
+          mobox: this.dadaoMobox,
+          tailgateOpen: this.dadaoTailgateOpen,
+          snorkel: this.dadaoSnorkel,
+          ...(partialOrFull.dadao ?? {}),
+        },
+      };
+      next = normalizeVehicleConfig(merged, targetVehicle).config;
+
+      // 1. Update per-vehicle paint memory and shared option state
+      if (next.vehicle === 'dadao') {
+        this.dadaoPaint = DADAO_PAINTS.find((p) => p.id === next.paintId) ?? this.dadaoPaint;
+      } else {
+        this.broncoPaint = BRONCO_PAINTS.find((p) => p.id === next.paintId) ?? this.broncoPaint;
+      }
+      this.roofOff = next.bronco.roofOff;
+      this.doorsOff = next.bronco.doorsOff;
+      this.broncoWinch = next.bronco.winch;
+      this.broncoRoofGear = next.bronco.roofGear;
+      this.dadaoPowertrain = next.dadao.powertrain;
+      this.dadaoDamper = next.dadao.damper;
+      this.dadaoMobox = next.dadao.mobox;
+      this.dadaoTailgateOpen = next.dadao.tailgateOpen;
+      this.dadaoSnorkel = next.dadao.snorkel;
+
+      // 2. Resolve Camp Mode conflicts (Bronco needs hardtop; Dadao camp needs Mobox + tailgate)
+      if (next.vehicle === 'bronco' && next.bronco.roofOff && this.campMode) {
+        this.campMode = false;
+      }
+      if (
+        next.vehicle === 'dadao' &&
+        (!next.dadao.mobox || !next.dadao.tailgateOpen) &&
+        this.campMode
+      ) {
+        this.campMode = false;
+      }
+
+      // 3. Update pre-baked plate texture only when the target vehicle's plate changed
+      const prevPlate = next.vehicle === 'dadao' ? this.dadaoLicensePlate : this.broncoLicensePlate;
+      if (next.vehicle === 'dadao') {
+        this.dadaoLicensePlate = next.licensePlate;
+      } else {
+        this.broncoLicensePlate = next.licensePlate;
+      }
+      if (next.licensePlate !== prevPlate) {
+        this.textures.updateVehicleLicensePlate(next.vehicle, next.licensePlate);
+      }
+
+      // 4. Seamless vehicle swap reuses setVehicle kinematics/camera/camp handoff
+      if (next.vehicle !== this.activeVehicle) {
+        this.setVehicle(next.vehicle);
+      }
+
+      // 5. Dispatch native rig config, camp overrides, and audio profile
+      this.activeRig.applyConfig(next, { immediate: options?.immediate });
+      if (this.campMode) {
+        this.applyActiveOpenAir();
+      }
+      this.audio.setDadaoPowertrain(this.dadaoPowertrain);
+
+      // 6. Optional biome / time-of-day scene parameters
+      if (options?.biome !== undefined) {
+        this.setBiome(options.biome, Boolean(options.immediate));
+      }
+      if (options?.timeOfDay !== undefined) {
+        this.setTimeOfDay(options.timeOfDay);
+      }
+
+      // Refresh vehicle lighting through the standard path so Bronco roofLightbarSpot
+      // tracks roofGear / hardtop changes immediately after config application.
+      this.setLights(this.lightsOn);
+
+      // 7. Mark dash & snapshot dirty; runBatched flushes exactly one emitSnapshot on exit
+      this.dashDirty = true;
+      this.snapshotDirty = true;
+    });
+
+    return next;
   }
 
   public setPhotoMode(active: boolean): void {
@@ -1306,13 +1521,49 @@ export class BroncoSceneEngine {
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     const aspectSlug = aspect === 'full' ? 'full' : aspect.replace(':', 'x');
     const filename = `${this.activeVehicle}-overland-${aspectSlug}-${stamp}.png`;
+    this.triggerSyncPngDownload(outCanvas, filename);
+  }
 
+  /**
+   * Renders a synchronous 1600x900 share config card and downloads it as PNG.
+   * Kept fully synchronous with captureScreenshot: renderFrame -> drawImage ->
+   * card draw -> toDataURL -> Blob URL -> programmatic click inside the same task.
+   */
+  public captureConfigCard(payload: ConfigCardPayload): boolean {
+    if (this.disposed) return false;
+    this.renderFrame();
+
+    const src = this.renderer.domElement;
+    if (src.width <= 0 || src.height <= 0) return false;
+
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = CONFIG_CARD_WIDTH;
+    outCanvas.height = CONFIG_CARD_HEIGHT;
+    const ctx = outCanvas.getContext('2d');
+    if (!ctx) return false;
+
+    renderConfigCardOnCanvas(ctx, src, CONFIG_CARD_WIDTH, CONFIG_CARD_HEIGHT, payload);
+
+    const activePaintId =
+      this.activeVehicle === 'dadao' ? this.dadaoPaint.id : this.broncoPaint.id;
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const filename = `${this.activeVehicle}-config-card-${activePaintId}-${stamp}.png`;
+    return this.triggerSyncPngDownload(outCanvas, filename);
+  }
+
+  private triggerSyncPngDownload(canvas: HTMLCanvasElement, filename: string): boolean {
     // Encode and click synchronously so the whole chain stays inside the capture click's user
-    // activation: an async toBlob callback can outlive the gesture and Safari then drops the download.
-    let href = outCanvas.toDataURL('image/png');
+    // activation: deferred encoding callbacks can outlive the gesture and Safari then drops the download.
+    let dataUrl: string;
+    try {
+      dataUrl = canvas.toDataURL('image/png');
+    } catch {
+      return false;
+    }
+    let href = dataUrl;
     let revoke = false;
     try {
-      href = URL.createObjectURL(pngBlobFromDataUrl(href));
+      href = URL.createObjectURL(pngBlobFromDataUrl(dataUrl));
       revoke = true;
     } catch {
       // Blob URL unavailable — download the data URL directly
@@ -1328,15 +1579,34 @@ export class BroncoSceneEngine {
     if (revoke) {
       window.setTimeout(() => URL.revokeObjectURL(href), 10000);
     }
+    return true;
+  }
+
+  private runBatched(fn: () => void): void {
+    this.snapshotBatchDepth += 1;
+    try {
+      fn();
+    } finally {
+      this.snapshotBatchDepth -= 1;
+      if (this.snapshotBatchDepth === 0 && this.snapshotDirty) {
+        this.snapshotDirty = false;
+        this.emitSnapshot();
+      }
+    }
   }
 
   private emitSnapshot(): void {
+    if (this.snapshotBatchDepth > 0) {
+      this.snapshotDirty = true;
+      return;
+    }
     this.snapshotThrottleTimer = 0;
     this.telemetryTimer = 0;
     this.lastEmittedSpeed = this.speedKmh;
     this.lastEmittedPitch = this.pitchDeg;
     this.lastEmittedRoll = this.rollDeg;
-    const isDadao = this.activeVehicle === 'dadao';
+    const config = this.getVehicleConfig();
+    const isDadao = config.vehicle === 'dadao';
     this.onSnapshot({
       biomeProgress: this.biomeProgress,
       isTransferring: this.isTransferring,
@@ -1347,21 +1617,21 @@ export class BroncoSceneEngine {
       campMode: this.campMode,
       lightsOn: this.lightsOn,
       weatherEnabled: this.weatherEnabled,
-      paintId: isDadao ? this.dadaoPaint.id : this.broncoPaint.id,
+      paintId: config.paintId,
       cameraPreset: this.cameraPreset,
       audioEnabled: this.audioEnabled,
       timeOfDay: this.timeOfDay,
       // Legacy open-air mirror so pre-Stage-2 UI keeps showing the active vehicle's state
-      roofOff: isDadao ? this.dadaoMobox : this.roofOff,
-      doorsOff: isDadao ? this.dadaoTailgateOpen : this.doorsOff,
-      licensePlate: isDadao ? this.dadaoLicensePlate : this.broncoLicensePlate,
+      roofOff: isDadao ? config.dadao.mobox : config.bronco.roofOff,
+      doorsOff: isDadao ? config.dadao.tailgateOpen : config.bronco.doorsOff,
+      licensePlate: config.licensePlate,
       photoMode: this.photoMode,
       photoFrozen: this.photoFrozen,
       cameraFov: this.cameraFov,
       speedKmh: this.speedKmh,
       pitchDeg: this.pitchDeg,
       rollDeg: this.rollDeg,
-      activeVehicle: this.activeVehicle,
+      activeVehicle: config.vehicle,
       dadaoMode: this.dadaoMode,
       crawlControl: this.crawlControl,
       tankTurn: this.tankTurn,
@@ -1371,13 +1641,14 @@ export class BroncoSceneEngine {
         snow: this.currentBiomeVec.z,
       },
       lastImpact: this.lastImpact,
-      dadaoPowertrain: this.dadaoPowertrain,
-      dadaoDamper: this.dadaoDamper,
-      dadaoMobox: this.dadaoMobox,
-      dadaoTailgateOpen: this.dadaoTailgateOpen,
-      dadaoSnorkel: this.dadaoSnorkel,
+      dadaoPowertrain: config.dadao.powertrain,
+      dadaoDamper: config.dadao.damper,
+      dadaoMobox: config.dadao.mobox,
+      dadaoTailgateOpen: config.dadao.tailgateOpen,
+      dadaoSnorkel: config.dadao.snorkel,
       broncoPaintId: this.broncoPaint.id,
       dadaoPaintId: this.dadaoPaint.id,
+      config,
     });
   }
 

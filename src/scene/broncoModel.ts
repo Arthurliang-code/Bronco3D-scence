@@ -1,16 +1,23 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { GOAT_MODE_MAP, type GoatModeId, type PaintFinish } from '../types/scene';
+import type { VehicleConfig } from '../types/catalog';
+import { BRONCO_PAINTS, GOAT_MODE_MAP, type GoatModeId, type PaintFinish } from '../types/scene';
 import type { ProceduralTexturePack } from './textures';
 import {
   BRONCO_VEHICLE_META,
   mergeStaticMeshesInContainer,
   prepNonIndexed,
   type OverlandVehicleHandle,
+  type VehicleApplyOptions,
   type VehicleKinematicsState,
 } from './vehicleRig';
 
-export type BroncoModelHandle = OverlandVehicleHandle;
+export interface BroncoModelHandle extends OverlandVehicleHandle {
+  setFactoryConfig: (
+    cfg: { winch: boolean; roofGear: boolean },
+    immediate?: boolean,
+  ) => void;
+}
 
 // Zero-allocation scratch math for per-frame InstancedMesh matrix composition
 const _wheelPos = new THREE.Vector3();
@@ -1284,35 +1291,44 @@ export function createBroncoModel(
   }
 
   // Front Recovery Winch Assembly (spooled steel cable drum + aluminum fairlead + red hook)
+  // Grouped into an existing-mesh container so Tier-B winch toggling adds no geometry/materials
+  // and collapses to ≤ 3 draw calls (0 when hidden).
+  const winchPivotY = 0.8;
+  const winchPivotZ = -2.3;
+  const winchGroup = new THREE.Group();
+  winchGroup.name = 'BroncoFrontWinch';
+  winchGroup.position.set(0, winchPivotY, winchPivotZ);
+  bodyGroup.add(winchGroup);
+
   const winchDrum = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.085, 0.085, 0.28, 16)),
     brushedAluMat,
   );
   winchDrum.rotation.z = Math.PI / 2;
-  winchDrum.position.set(0, 0.86, -2.28);
-  bodyGroup.add(winchDrum);
+  winchDrum.position.set(0, 0.86 - winchPivotY, -2.28 - winchPivotZ);
+  winchGroup.add(winchDrum);
 
   const winchMotor = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.095, 0.095, 0.16, 14)),
     powdercoatSteelMat,
   );
   winchMotor.rotation.z = Math.PI / 2;
-  winchMotor.position.set(-0.22, 0.86, -2.28);
-  bodyGroup.add(winchMotor);
+  winchMotor.position.set(-0.22, 0.86 - winchPivotY, -2.28 - winchPivotZ);
+  winchGroup.add(winchMotor);
 
   const fairlead = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(0.28, 0.075, 0.04)),
     brushedAluMat,
   );
-  fairlead.position.set(0, 0.73, -2.38);
-  bodyGroup.add(fairlead);
+  fairlead.position.set(0, 0.73 - winchPivotY, -2.38 - winchPivotZ);
+  winchGroup.add(fairlead);
 
   const winchHook = new THREE.Mesh(
     trackGeo(new THREE.TorusGeometry(0.042, 0.015, 8, 14)),
     caliperRedMat,
   );
-  winchHook.position.set(0, 0.73, -2.41);
-  bodyGroup.add(winchHook);
+  winchHook.position.set(0, 0.73 - winchPivotY, -2.41 - winchPivotZ);
+  winchGroup.add(winchHook);
 
   // Curved TubeGeometry Safari Bull Bar with reinforcement crossbar
   const bullCurve = new THREE.CatmullRomCurve3([
@@ -1507,7 +1523,15 @@ export function createBroncoModel(
   }
 
   // Expedition Roof Rack + Recovery Traction Boards + Hard-Shell Overland Cargo Case + Multi-Optic LED Bar
-  // (Grouped into removableRoofContent so everything lifts off cleanly with the hardtop!)
+  // Nested inside removableRoofContent so everything lifts off with the hardtop, and grouped into
+  // roofGearGroup for Tier-B toggling with zero new geometry/materials or shader recompiles.
+  const roofGearPivotY = 2.18;
+  const roofGearPivotZ = 0.7;
+  const roofGearGroup = new THREE.Group();
+  roofGearGroup.name = 'BroncoRoofExpeditionGear';
+  roofGearGroup.position.set(0, roofGearPivotY, roofGearPivotZ);
+  removableRoofContent.add(roofGearGroup);
+
   const rackRailGeo = trackGeo(new THREE.CylinderGeometry(0.022, 0.022, 2.26, 10));
   rackRailGeo.rotateX(Math.PI / 2);
   const rackCrossGeo = trackGeo(new THREE.BoxGeometry(1.40, 0.032, 0.058));
@@ -1515,20 +1539,20 @@ export function createBroncoModel(
 
   for (const side of [-1, 1]) {
     const rail = new THREE.Mesh(rackRailGeo, powdercoatSteelMat);
-    rail.position.set(side * 0.69, 2.16, 0.64);
+    rail.position.set(side * 0.69, 2.16 - roofGearPivotY, 0.64 - roofGearPivotZ);
     rail.castShadow = true;
-    removableRoofContent.add(rail);
+    roofGearGroup.add(rail);
 
     for (const fz of [-0.30, 0.62, 1.56]) {
       const foot = new THREE.Mesh(rackFootGeo, powdercoatSteelMat);
-      foot.position.set(side * 0.69, 2.10, fz);
-      removableRoofContent.add(foot);
+      foot.position.set(side * 0.69, 2.10 - roofGearPivotY, fz - roofGearPivotZ);
+      roofGearGroup.add(foot);
     }
   }
   for (const cz of [-0.26, 0.24, 0.74, 1.24, 1.62]) {
     const bar = new THREE.Mesh(rackCrossGeo, powdercoatSteelMat);
-    bar.position.set(0, 2.16, cz);
-    removableRoofContent.add(bar);
+    bar.position.set(0, 2.16 - roofGearPivotY, cz - roofGearPivotZ);
+    roofGearGroup.add(bar);
   }
 
   // Right side: stacked recovery traction boards with tread teeth ridges
@@ -1536,26 +1560,26 @@ export function createBroncoModel(
     trackGeo(new THREE.BoxGeometry(0.36, 0.065, 1.12)),
     tractionBoardMat,
   );
-  boardMesh.position.set(0.38, 2.205, 0.88);
+  boardMesh.position.set(0.38, 2.205 - roofGearPivotY, 0.88 - roofGearPivotZ);
   boardMesh.castShadow = true;
-  removableRoofContent.add(boardMesh);
+  roofGearGroup.add(boardMesh);
 
   // Left side: low-profile hard-shell overland Pelican-style gear case with latches
   const gearCase = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(0.54, 0.16, 1.24)),
     cargoCaseMat,
   );
-  gearCase.position.set(-0.26, 2.25, 0.86);
+  gearCase.position.set(-0.26, 2.25 - roofGearPivotY, 0.86 - roofGearPivotZ);
   gearCase.castShadow = true;
-  removableRoofContent.add(gearCase);
+  roofGearGroup.add(gearCase);
 
   for (const lz of [0.46, 1.26]) {
     const latch = new THREE.Mesh(
       trackGeo(new THREE.BoxGeometry(0.035, 0.075, 0.06)),
       brushedAluMat,
     );
-    latch.position.set(-0.54, 2.25, lz);
-    removableRoofContent.add(latch);
+    latch.position.set(-0.54, 2.25 - roofGearPivotY, lz - roofGearPivotZ);
+    roofGearGroup.add(latch);
   }
 
   // Multi-Optic Roof-Mounted LED Light Bar with side mounting brackets
@@ -1563,16 +1587,16 @@ export function createBroncoModel(
     trackGeo(new THREE.BoxGeometry(1.30, 0.088, 0.10)),
     powdercoatSteelMat,
   );
-  lbHousing.position.set(0, 2.12, -0.52);
+  lbHousing.position.set(0, 2.12 - roofGearPivotY, -0.52 - roofGearPivotZ);
   lbHousing.castShadow = true;
-  removableRoofContent.add(lbHousing);
+  roofGearGroup.add(lbHousing);
 
   const lbLens = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(1.22, 0.052, 0.025)),
     lightbarEmissiveMat,
   );
-  lbLens.position.set(0, 2.12, -0.575);
-  removableRoofContent.add(lbLens);
+  lbLens.position.set(0, 2.12 - roofGearPivotY, -0.575 - roofGearPivotZ);
+  roofGearGroup.add(lbLens);
 
   // =========================================================================
   // 10. AUTOMOTIVE 35" SASQUATCH WHEELS (3D KNOBBY LUGS + FORGED BEADLOCK + BRAKES)
@@ -1822,6 +1846,8 @@ export function createBroncoModel(
     removableRoofGroup,
     doorLeftGroup,
     doorRightGroup,
+    winchGroup,
+    roofGearGroup,
     steeringWheelMount,
     beamConeL,
     beamConeR,
@@ -1846,6 +1872,8 @@ export function createBroncoModel(
   mergeStaticMeshesInContainer(doorLeftGroup.children[0], excludeObjects, excludeMaterials, trackGeo);
   mergeStaticMeshesInContainer(doorRightGroup.children[0], excludeObjects, excludeMaterials, trackGeo);
   mergeStaticMeshesInContainer(steeringWheelSpin, excludeObjects, excludeMaterials, trackGeo);
+  mergeStaticMeshesInContainer(winchGroup, excludeObjects, excludeMaterials, trackGeo);
+  mergeStaticMeshesInContainer(roofGearGroup, excludeObjects, excludeMaterials, trackGeo);
 
   // Dynamic suspension, lighting & open-air animation state
   let suspTime = 0;
@@ -1863,11 +1891,59 @@ export function createBroncoModel(
   let targetDoorsOff = false;
   let roofAnim = 0; // 0 = mounted, 1 = removed
   let doorsAnim = 0; // 0 = mounted, 1 = removed
+  let winchEnabled = true;
+  let roofGearEnabled = true;
+  let winchAnim = 1; // 1 = mounted, 0 = removed
+  let roofGearAnim = 1; // 1 = mounted, 0 = removed
 
   let lastLightsOn = true;
   let lastForestFactor = 0;
   let lastNightFactor = 0;
   let lastWeatherMix = 1;
+
+  const applyPaint = (paint: PaintFinish) => {
+    paintMat.color.set(paint.hex);
+    paintMat.metalness = paint.metalness;
+    paintMat.roughness = paint.roughness;
+    roofMat.color.set(paint.roofHex);
+  };
+
+  const syncOpenAirPose = () => {
+    // Animate hardtop roof lifting upward and scaling away cleanly
+    const rSmooth = roofAnim * roofAnim * (3 - 2 * roofAnim);
+    removableRoofGroup.position.set(0, roofPivotY + rSmooth * 2.4, roofPivotZ + rSmooth * 0.25);
+    removableRoofGroup.rotation.x = rSmooth * 0.06;
+    const rScale = 1 - THREE.MathUtils.smoothstep(roofAnim, 0.28, 0.98) * 0.98;
+    removableRoofGroup.scale.setScalar(Math.max(0.01, rScale));
+    removableRoofGroup.visible = roofAnim < 0.985;
+
+    // Animate left & right doors sliding outward, lifting slightly, and scaling away
+    const dSmooth = doorsAnim * doorsAnim * (3 - 2 * doorsAnim);
+    const dScale = Math.max(0.01, 1 - THREE.MathUtils.smoothstep(doorsAnim, 0.30, 0.98) * 0.98);
+    const doorsVis = doorsAnim < 0.985;
+
+    doorLeftGroup.position.set(-0.855 - dSmooth * 1.35, 1.06 + dSmooth * 0.68, -0.09);
+    doorLeftGroup.rotation.y = dSmooth * 0.24;
+    doorLeftGroup.scale.setScalar(dScale);
+    doorLeftGroup.visible = doorsVis;
+
+    doorRightGroup.position.set(0.855 + dSmooth * 1.35, 1.06 + dSmooth * 0.68, -0.09);
+    doorRightGroup.rotation.y = -dSmooth * 0.24;
+    doorRightGroup.scale.setScalar(dScale);
+    doorRightGroup.visible = doorsVis;
+  };
+
+  const syncWinchPose = () => {
+    const wSmooth = winchAnim * winchAnim * (3 - 2 * winchAnim);
+    winchGroup.scale.setScalar(Math.max(0.01, wSmooth));
+    winchGroup.visible = winchAnim > 0.015;
+  };
+
+  const syncRoofGearPose = () => {
+    const gSmooth = roofGearAnim * roofGearAnim * (3 - 2 * roofGearAnim);
+    roofGearGroup.scale.setScalar(Math.max(0.01, gSmooth));
+    roofGearGroup.visible = roofGearAnim > 0.015;
+  };
 
   const applyLights = () => {
     const on = lastLightsOn;
@@ -1875,6 +1951,7 @@ export function createBroncoModel(
     const nightFactor = lastNightFactor;
     const weatherMix = lastWeatherMix;
     const roofPresence = THREE.MathUtils.clamp(1 - roofAnim * 1.6, 0, 1);
+    const roofGearPresence = THREE.MathUtils.clamp(roofGearAnim, 0, 1);
 
     const duskBoost = Math.max(forestFactor * 0.55, nightFactor * 1.45);
     headlightHaloMat.emissiveIntensity = on ? 2.6 + duskBoost * 1.85 : 0.15;
@@ -1890,9 +1967,9 @@ export function createBroncoModel(
     headlightSpotL.intensity = headSpotVal;
     headlightSpotR.intensity = headSpotVal;
 
-    // Wide roof LED lightbar beam (only active when roof is mounted and lights are on)
+    // Wide roof LED lightbar beam (only active when hardtop + roof gear are mounted and lights are on)
     const barSpotVal = on
-      ? (1.5 + forestFactor * 6.0 + nightFactor * 52.0) * roofPresence
+      ? (1.5 + forestFactor * 6.0 + nightFactor * 52.0) * roofPresence * roofGearPresence
       : 0;
     roofLightbarSpot.intensity = barSpotVal;
 
@@ -1906,16 +1983,42 @@ export function createBroncoModel(
     beamConeR.visible = showCones;
   };
 
+  const snapPosesToTargets = () => {
+    roofAnim = targetRoofOff ? 1 : 0;
+    doorsAnim = targetDoorsOff ? 1 : 0;
+    winchAnim = winchEnabled ? 1 : 0;
+    roofGearAnim = roofGearEnabled ? 1 : 0;
+    syncOpenAirPose();
+    syncWinchPose();
+    syncRoofGearPose();
+    applyLights();
+  };
+
+  const setFactoryConfig = (
+    cfg: { winch: boolean; roofGear: boolean },
+    immediate = false,
+  ) => {
+    winchEnabled = cfg.winch;
+    roofGearEnabled = cfg.roofGear;
+    if (immediate) {
+      snapPosesToTargets();
+    }
+  };
+
+  const setOpenAir = (roofOff: boolean, doorsOff: boolean, immediate = false) => {
+    targetRoofOff = roofOff;
+    targetDoorsOff = doorsOff;
+    if (immediate) {
+      snapPosesToTargets();
+    }
+  };
+
   return {
     meta: BRONCO_VEHICLE_META,
     root,
     bodyGroup,
-    setPaint: (paint: PaintFinish) => {
-      paintMat.color.set(paint.hex);
-      paintMat.metalness = paint.metalness;
-      paintMat.roughness = paint.roughness;
-      roofMat.color.set(paint.roofHex);
-    },
+    setPaint: applyPaint,
+    setFactoryConfig,
     setLights: (on: boolean, forestFactor: number, nightFactor = 0, weatherMix = 1) => {
       lastLightsOn = on;
       lastForestFactor = forestFactor;
@@ -1923,39 +2026,39 @@ export function createBroncoModel(
       lastWeatherMix = weatherMix;
       applyLights();
     },
-    setOpenAir: (roofOff: boolean, doorsOff: boolean) => {
-      targetRoofOff = roofOff;
-      targetDoorsOff = doorsOff;
+    setOpenAir,
+    applyConfig: (config: VehicleConfig, options?: VehicleApplyOptions) => {
+      let paint = BRONCO_PAINTS[0];
+      for (let i = 0; i < BRONCO_PAINTS.length; i++) {
+        if (BRONCO_PAINTS[i].id === config.paintId) {
+          paint = BRONCO_PAINTS[i];
+          break;
+        }
+      }
+      const immediate = options?.immediate === true;
+      applyPaint(paint);
+      setFactoryConfig(
+        { winch: config.bronco.winch, roofGear: config.bronco.roofGear },
+        immediate,
+      );
+      setOpenAir(config.bronco.roofOff, config.bronco.doorsOff, immediate);
     },
     updateOpenAir: (dt: number) => {
       const prevRoof = roofAnim;
+      const prevRoofGear = roofGearAnim;
       roofAnim = THREE.MathUtils.damp(roofAnim, targetRoofOff ? 1 : 0, 6.2, dt);
       doorsAnim = THREE.MathUtils.damp(doorsAnim, targetDoorsOff ? 1 : 0, 6.8, dt);
+      winchAnim = THREE.MathUtils.damp(winchAnim, winchEnabled ? 1 : 0, 8.5, dt);
+      roofGearAnim = THREE.MathUtils.damp(roofGearAnim, roofGearEnabled ? 1 : 0, 7.5, dt);
 
-      // Animate hardtop roof lifting upward and scaling away cleanly
-      const rSmooth = roofAnim * roofAnim * (3 - 2 * roofAnim);
-      removableRoofGroup.position.set(0, roofPivotY + rSmooth * 2.4, roofPivotZ + rSmooth * 0.25);
-      removableRoofGroup.rotation.x = rSmooth * 0.06;
-      const rScale = 1 - THREE.MathUtils.smoothstep(roofAnim, 0.28, 0.98) * 0.98;
-      removableRoofGroup.scale.setScalar(Math.max(0.01, rScale));
-      removableRoofGroup.visible = roofAnim < 0.985;
+      syncOpenAirPose();
+      syncWinchPose();
+      syncRoofGearPose();
 
-      // Animate left & right doors sliding outward, lifting slightly, and scaling away
-      const dSmooth = doorsAnim * doorsAnim * (3 - 2 * doorsAnim);
-      const dScale = Math.max(0.01, 1 - THREE.MathUtils.smoothstep(doorsAnim, 0.30, 0.98) * 0.98);
-      const doorsVis = doorsAnim < 0.985;
-
-      doorLeftGroup.position.set(-0.855 - dSmooth * 1.35, 1.06 + dSmooth * 0.68, -0.09);
-      doorLeftGroup.rotation.y = dSmooth * 0.24;
-      doorLeftGroup.scale.setScalar(dScale);
-      doorLeftGroup.visible = doorsVis;
-
-      doorRightGroup.position.set(0.855 + dSmooth * 1.35, 1.06 + dSmooth * 0.68, -0.09);
-      doorRightGroup.rotation.y = -dSmooth * 0.24;
-      doorRightGroup.scale.setScalar(dScale);
-      doorRightGroup.visible = doorsVis;
-
-      if (Math.abs(roofAnim - prevRoof) > 0.0005) {
+      if (
+        Math.abs(roofAnim - prevRoof) > 0.0005 ||
+        Math.abs(roofGearAnim - prevRoofGear) > 0.0005
+      ) {
         applyLights();
       }
     },

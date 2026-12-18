@@ -1,5 +1,9 @@
 import { startTransition, useCallback, useEffect, useRef, useState } from 'react';
 import { ControlDock } from './components/ControlDock';
+import {
+  type CardActionState,
+  type ShareActionState,
+} from './components/ConfiguratorPanel';
 import { GuideModal } from './components/GuideModal';
 import { TouchDriveControls } from './components/TouchDriveControls';
 import { BroncoSceneEngine } from './scene/BroncoSceneEngine';
@@ -11,7 +15,17 @@ import {
   type Locale,
 } from './utils/i18n';
 import {
+  buildShareConfigUrl,
+  createDebouncedUrlSync,
+  decodeConfigFromSearchParams,
+  replaceUrlWithConfig,
+  type DecodedConfigUrl,
+} from './utils/configUrl';
+import type { ConfigCardPayload } from './utils/configCardRenderer';
+import { getDefaultVehicleConfig, type VehicleConfig } from './types/catalog';
+import {
   BRONCO_PAINTS,
+  DADAO_PAINTS,
   DEFAULT_DADAO_PAINT_ID,
   TIME_PRESETS,
   type BiomeTarget,
@@ -26,49 +40,80 @@ import {
   type VehicleId,
 } from './types/scene';
 
-const INITIAL_SNAPSHOT: SceneSnapshot = {
-  biomeProgress: 0,
-  isTransferring: false,
-  targetBiome: 'desert',
-  isCruising: true,
-  driveMode: 'autopilot',
-  goatMode: 'normal',
-  campMode: false,
-  lightsOn: true,
-  weatherEnabled: true,
-  paintId: BRONCO_PAINTS[0].id,
-  cameraPreset: 'hero',
-  audioEnabled: false,
-  timeOfDay: 14.5,
-  roofOff: false,
-  doorsOff: false,
-  licensePlate: 'BRN 066',
-  photoMode: false,
-  photoFrozen: false,
-  cameraFov: 44,
-  speedKmh: 23,
-  pitchDeg: 0,
-  rollDeg: 0,
-  activeVehicle: 'bronco',
-  dadaoMode: 'eco',
-  crawlControl: false,
-  tankTurn: false,
-  biomeWeights: { desert: 1, forest: 0, snow: 0 },
-  lastImpact: null,
-  dadaoPowertrain: 'diesel-25t',
-  dadaoDamper: 'overland',
-  dadaoMobox: false,
-  dadaoTailgateOpen: false,
-  dadaoSnorkel: true,
-  broncoPaintId: BRONCO_PAINTS[0].id,
-  dadaoPaintId: DEFAULT_DADAO_PAINT_ID,
-};
+function createInitialSnapshot(cfg: VehicleConfig): SceneSnapshot {
+  const isDadao = cfg.vehicle === 'dadao';
+  return {
+    biomeProgress: 0,
+    isTransferring: false,
+    targetBiome: 'desert',
+    isCruising: true,
+    driveMode: 'autopilot',
+    goatMode: 'normal',
+    campMode: false,
+    lightsOn: true,
+    weatherEnabled: true,
+    paintId: cfg.paintId,
+    cameraPreset: 'hero',
+    audioEnabled: false,
+    timeOfDay: 14.5,
+    roofOff: isDadao ? cfg.dadao.mobox : cfg.bronco.roofOff,
+    doorsOff: isDadao ? cfg.dadao.tailgateOpen : cfg.bronco.doorsOff,
+    licensePlate: cfg.licensePlate,
+    photoMode: false,
+    photoFrozen: false,
+    cameraFov: 44,
+    speedKmh: 23,
+    pitchDeg: 0,
+    rollDeg: 0,
+    activeVehicle: cfg.vehicle,
+    dadaoMode: 'eco',
+    crawlControl: false,
+    tankTurn: false,
+    biomeWeights: { desert: 1, forest: 0, snow: 0 },
+    lastImpact: null,
+    dadaoPowertrain: cfg.dadao.powertrain,
+    dadaoDamper: cfg.dadao.damper,
+    dadaoMobox: cfg.dadao.mobox,
+    dadaoTailgateOpen: cfg.dadao.tailgateOpen,
+    dadaoSnorkel: cfg.dadao.snorkel,
+    broncoPaintId: isDadao ? BRONCO_PAINTS[0].id : cfg.paintId,
+    dadaoPaintId: isDadao ? cfg.paintId : DEFAULT_DADAO_PAINT_ID,
+    config: cfg,
+  };
+}
+
+function formatLocalTimestamp(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
 
 export default function App() {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<BroncoSceneEngine | null>(null);
-  const snapshotRef = useRef<SceneSnapshot>(INITIAL_SNAPSHOT);
-  const [snapshot, setSnapshot] = useState<SceneSnapshot>(INITIAL_SNAPSHOT);
+  const bootUrlRef = useRef<DecodedConfigUrl | null>(null);
+  if (bootUrlRef.current === null) {
+    bootUrlRef.current =
+      typeof window !== 'undefined' && typeof window.location?.search === 'string'
+        ? decodeConfigFromSearchParams(window.location.search)
+        : decodeConfigFromSearchParams('');
+  }
+  const [snapshot, setSnapshot] = useState<SceneSnapshot>(() =>
+    createInitialSnapshot(bootUrlRef.current!.config),
+  );
+  const snapshotRef = useRef<SceneSnapshot>(snapshot);
+  const debouncedUrlSyncRef = useRef<ReturnType<typeof createDebouncedUrlSync> | null>(null);
+  if (debouncedUrlSyncRef.current === null) {
+    debouncedUrlSyncRef.current = createDebouncedUrlSync(180);
+  }
+  const configJson = JSON.stringify(snapshot.config);
+  const hasMountedConfigRef = useRef(false);
+  const lastConfigJsonRef = useRef(configJson);
+  const [shareState, setShareState] = useState<ShareActionState>('idle');
+  const [shareFallbackUrl, setShareFallbackUrl] = useState<string | null>(null);
+  const [cardState, setCardState] = useState<CardActionState>('idle');
+  const shareTimerRef = useRef<number | null>(null);
+  const cardTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
   const [collapsed, setCollapsed] = useState(false);
   const [photoUiHidden, setPhotoUiHidden] = useState(false);
   // iPad / Android tablets default to the virtual stick rig; desktops default to keyboard
@@ -92,17 +137,52 @@ export default function App() {
   }, [snapshot]);
 
   useEffect(() => {
+    if (!hasMountedConfigRef.current) {
+      hasMountedConfigRef.current = true;
+      lastConfigJsonRef.current = configJson;
+      const boot = bootUrlRef.current;
+      if (boot && boot.hasConfigParams && boot.warnings.length > 0) {
+        replaceUrlWithConfig(snapshot.config);
+      }
+      return;
+    }
+    if (configJson === lastConfigJsonRef.current) return;
+    lastConfigJsonRef.current = configJson;
+    debouncedUrlSyncRef.current?.schedule(snapshot.config);
+  }, [configJson]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (shareTimerRef.current !== null) {
+        window.clearTimeout(shareTimerRef.current);
+        shareTimerRef.current = null;
+      }
+      if (cardTimerRef.current !== null) {
+        window.clearTimeout(cardTimerRef.current);
+        cardTimerRef.current = null;
+      }
+      debouncedUrlSyncRef.current?.cancel();
+    };
+  }, []);
+
+  useEffect(() => {
     const mount = canvasMountRef.current;
     if (!mount) return;
 
     try {
-      const engine = new BroncoSceneEngine(mount, (nextSnap) => {
-        snapshotRef.current = nextSnap;
-        // Yield to the WebGL requestAnimationFrame instead of blocking it on telemetry ticks
-        startTransition(() => {
-          setSnapshot(nextSnap);
-        });
-      });
+      const engine = new BroncoSceneEngine(
+        mount,
+        (nextSnap) => {
+          snapshotRef.current = nextSnap;
+          // Yield to the WebGL requestAnimationFrame instead of blocking it on telemetry ticks
+          startTransition(() => {
+            setSnapshot(nextSnap);
+          });
+        },
+        bootUrlRef.current!.config,
+      );
       engineRef.current = engine;
       return () => {
         engine.dispose();
@@ -274,6 +354,187 @@ export default function App() {
     engineRef.current?.captureScreenshot(aspect);
   }, []);
 
+  const handlePatchConfig = useCallback((patch: Partial<VehicleConfig>) => {
+    engineRef.current?.applyConfig(patch);
+  }, []);
+
+  const handleResetConfig = useCallback(() => {
+    engineRef.current?.applyConfig(getDefaultVehicleConfig(snapshotRef.current.activeVehicle));
+  }, []);
+
+  const handleShareConfig = useCallback(() => {
+    const url = buildShareConfigUrl(snapshotRef.current.config);
+
+    const clearShareTimer = () => {
+      if (shareTimerRef.current !== null) {
+        window.clearTimeout(shareTimerRef.current);
+        shareTimerRef.current = null;
+      }
+    };
+
+    const markCopied = () => {
+      if (!mountedRef.current) return;
+      clearShareTimer();
+      setShareState('copied');
+      setShareFallbackUrl(null);
+      shareTimerRef.current = window.setTimeout(() => {
+        shareTimerRef.current = null;
+        setShareState('idle');
+        setShareFallbackUrl(null);
+      }, 1600);
+    };
+
+    const markFailed = () => {
+      if (!mountedRef.current) return;
+      clearShareTimer();
+      setShareState('failed');
+      setShareFallbackUrl(url);
+    };
+
+    const legacyCopy = (): boolean => {
+      if (typeof document === 'undefined' || !document.body) return false;
+      const textarea = document.createElement('textarea');
+      textarea.value = url;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.top = '0';
+      textarea.style.left = '0';
+      textarea.style.opacity = '0';
+      textarea.style.fontSize = '16px';
+      textarea.style.pointerEvents = 'none';
+      document.body.appendChild(textarea);
+      let copied = false;
+      try {
+        textarea.select();
+        textarea.setSelectionRange(0, textarea.value.length);
+        copied = document.execCommand('copy');
+      } catch {
+        copied = false;
+      }
+      textarea.remove();
+      return copied;
+    };
+
+    const clipboard = typeof navigator !== 'undefined' ? navigator.clipboard : undefined;
+    if (clipboard && typeof clipboard.writeText === 'function') {
+      let pending: Promise<void>;
+      try {
+        pending = clipboard.writeText(url);
+      } catch {
+        if (legacyCopy()) markCopied();
+        else markFailed();
+        return;
+      }
+      pending.then(
+        () => markCopied(),
+        () => {
+          if (legacyCopy()) markCopied();
+          else markFailed();
+        },
+      );
+      return;
+    }
+
+    if (legacyCopy()) markCopied();
+    else markFailed();
+  }, []);
+
+  const handleExportConfigCard = useCallback(() => {
+    const snap = snapshotRef.current;
+    const config = snap.config;
+    const isDadao = config.vehicle === 'dadao';
+    const paints = isDadao ? DADAO_PAINTS : BRONCO_PAINTS;
+    const paint = paints.find((item) => item.id === config.paintId) ?? paints[0];
+    const paintName = msg.garage.paintNames[paint.id] ?? paint.name;
+
+    const weights = snap.biomeWeights ?? {
+      desert: 1 - snap.biomeProgress,
+      forest: snap.biomeProgress,
+      snow: 0,
+    };
+    const snowDominant =
+      weights.snow >= 0.4 || (weights.snow >= weights.desert && weights.snow >= weights.forest);
+    const accentHex = snowDominant ? '#7ec8f2' : '#e88a3a';
+
+    const card = msg.configurator.card;
+    const options = msg.configurator.options;
+    const skuTags = isDadao
+      ? [
+          {
+            label: card.powertrainTag,
+            value:
+              config.dadao.powertrain === 'gas-23t'
+                ? options.dadaoGas23t
+                : options.dadaoDiesel25t,
+          },
+          {
+            label: card.damperTag,
+            value:
+              config.dadao.damper === 'comfort'
+                ? options.dadaoDamperComfort
+                : config.dadao.damper === 'extreme'
+                  ? options.dadaoDamperExtreme
+                  : options.dadaoDamperOverland,
+          },
+          {
+            label: card.bedTag,
+            value: config.dadao.mobox ? options.dadaoMobox : options.dadaoSportRack,
+          },
+          {
+            label: card.tailgateTag,
+            value: config.dadao.tailgateOpen
+              ? options.dadaoTailgateOpen
+              : options.dadaoTailgateClosed,
+          },
+          {
+            label: card.snorkelTag,
+            value: config.dadao.snorkel ? options.dadaoSnorkelOn : options.dadaoSnorkelOff,
+          },
+        ]
+      : [
+          {
+            label: card.roofTag,
+            value: config.bronco.roofOff ? options.broncoOpenTop : options.broncoHardtop,
+          },
+          {
+            label: card.doorsTag,
+            value: config.bronco.doorsOff ? options.broncoDoorsOff : options.broncoDoorsOn,
+          },
+          {
+            label: card.winchTag,
+            value: config.bronco.winch ? options.broncoWinchOn : options.broncoWinchOff,
+          },
+          {
+            label: card.rackTag,
+            value: config.bronco.roofGear ? options.broncoRoofGearOn : options.broncoRoofGearOff,
+          },
+        ];
+
+    const payload: ConfigCardPayload = {
+      brandTitle: msg.brand.title,
+      vehicleTitle: msg.brand.vehicleSubtitle[config.vehicle],
+      paintName,
+      paintHex: paint.hex,
+      accentHex,
+      licensePlate: config.licensePlate,
+      plateLabel: msg.garage.plateLabel,
+      skuTags,
+      shareHint: card.shareHint,
+      timestampText: formatLocalTimestamp(new Date()),
+    };
+
+    const ok = engineRef.current?.captureConfigCard(payload) ?? false;
+    if (!ok) return;
+    setCardState('saved');
+    if (cardTimerRef.current !== null) {
+      window.clearTimeout(cardTimerRef.current);
+    }
+    cardTimerRef.current = window.setTimeout(() => {
+      cardTimerRef.current = null;
+      setCardState('idle');
+    }, 1400);
+  }, [msg]);
+
   // Keyboard shortcuts:
   // Space (transfer), H (toggle HUD/Photo UI), P (cruise/park or photo freeze),
   // L (lights), E (weather), W (weather ONLY in autopilot — drives forward in manual!),
@@ -415,6 +676,13 @@ export default function App() {
             onChangeCameraFov={handleChangeCameraFov}
             onCaptureScreenshot={handleCaptureScreenshot}
             onOpenGuide={handleOpenGuide}
+            shareState={shareState}
+            shareFallbackUrl={shareFallbackUrl}
+            cardState={cardState}
+            onPatchConfig={handlePatchConfig}
+            onResetConfig={handleResetConfig}
+            onShareConfig={handleShareConfig}
+            onExportConfigCard={handleExportConfigCard}
           />
 
           {/* Unmounted outside Pad mode / Photo Mode / Guide so its unmount reset never leaves input held */}
