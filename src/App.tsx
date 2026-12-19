@@ -1,5 +1,10 @@
 import { startTransition, useCallback, useEffect, useRef, useState } from 'react';
-import { ControlDock, type DockTabId } from './components/ControlDock';
+import {
+  ControlDock,
+  getDrawerWidth,
+  isPortraitMobileViewport,
+  type DockTabId,
+} from './components/ControlDock';
 import {
   type CardActionState,
   type ShareActionState,
@@ -30,9 +35,7 @@ import {
   TIME_PRESETS,
   type BiomeTarget,
   type CameraPresetId,
-  type DadaoDamperModeId,
   type DadaoModeId,
-  type DadaoPowertrainId,
   type PhotoAspect,
   type DriveMode,
   type GoatModeId,
@@ -89,6 +92,13 @@ function formatLocalTimestamp(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+function readViewport(): { w: number; h: number } {
+  return {
+    w: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    h: typeof window !== 'undefined' ? window.innerHeight : 720,
+  };
+}
+
 export default function App() {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<BroncoSceneEngine | null>(null);
@@ -116,8 +126,11 @@ export default function App() {
   const shareTimerRef = useRef<number | null>(null);
   const cardTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
-  const [collapsed, setCollapsed] = useState(false);
-  const [dockTab, setDockTab] = useState<DockTabId>('drive');
+  const [viewport, setViewport] = useState(readViewport);
+  const [panelOpen, setPanelOpen] = useState(() => !isPortraitMobileViewport(readViewport()));
+  const [activeTab, setActiveTab] = useState<DockTabId>('configurator');
+  const [sheetHeightPx, setSheetHeightPx] = useState(0);
+  const [engineReady, setEngineReady] = useState(false);
   const [photoUiHidden, setPhotoUiHidden] = useState(false);
   // iPad / Android tablets default to the virtual stick rig; desktops default to keyboard
   const [inputControlMode, setInputControlMode] = useState<InputControlMode>(() =>
@@ -127,6 +140,34 @@ export default function App() {
   const [webglError, setWebglError] = useState<string | null>(null);
   const [locale, setLocale] = useState<Locale>(() => detectDefaultLocale());
   const msg = getMessages(locale);
+
+  const isPortraitMobile = isPortraitMobileViewport(viewport);
+  const drawerWidth = getDrawerWidth(viewport);
+  const testDriveActive =
+    snapshot.testDrivePhase !== 'idle' || snapshot.viewMode === 'test-drive';
+  const touchDriveVisible =
+    inputControlMode === 'virtual' &&
+    !snapshot.photoMode &&
+    !guideOpen &&
+    !panelOpen &&
+    (activeTab === 'drive' || snapshot.driveMode === 'manual' || testDriveActive);
+
+  useEffect(() => {
+    const onResize = () => setViewport(readViewport());
+    window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+    };
+  }, []);
+
+  const prevPortraitRef = useRef(isPortraitMobile);
+  useEffect(() => {
+    if (prevPortraitRef.current === isPortraitMobile) return;
+    prevPortraitRef.current = isPortraitMobile;
+    setPanelOpen(!isPortraitMobile);
+  }, [isPortraitMobile]);
 
   useEffect(() => {
     persistLocale(locale);
@@ -187,6 +228,7 @@ export default function App() {
         bootUrlRef.current!.config,
       );
       engineRef.current = engine;
+      setEngineReady(true);
       return () => {
         engine.dispose();
         engineRef.current = null;
@@ -201,6 +243,28 @@ export default function App() {
     }
   }, []);
 
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine || !engineReady) return;
+    if (snapshot.photoMode || touchDriveVisible || !panelOpen) {
+      engine.setViewportSafeInset(0, 0);
+      return;
+    }
+    if (isPortraitMobile) {
+      engine.setViewportSafeInset(0, sheetHeightPx);
+    } else {
+      engine.setViewportSafeInset(drawerWidth + 12, 0);
+    }
+  }, [
+    engineReady,
+    snapshot.photoMode,
+    touchDriveVisible,
+    panelOpen,
+    isPortraitMobile,
+    sheetHeightPx,
+    drawerWidth,
+  ]);
+
   const handleSelectBiome = useCallback((target: BiomeTarget) => {
     engineRef.current?.setBiome(target);
   }, []);
@@ -209,17 +273,19 @@ export default function App() {
     engineRef.current?.setVehicle(id);
   }, []);
 
-  const handleSelectPaint = useCallback((paintId: string) => {
-    engineRef.current?.setPaint(paintId);
-  }, []);
-
   const handleSelectCamera = useCallback((preset: CameraPresetId) => {
     engineRef.current?.setCameraPreset(preset);
   }, []);
 
-  const handleSelectDriveMode = useCallback((mode: DriveMode) => {
-    engineRef.current?.setDriveMode(mode);
-  }, []);
+  const handleSelectDriveMode = useCallback(
+    (mode: DriveMode) => {
+      engineRef.current?.setDriveMode(mode);
+      if (mode === 'manual' && inputControlMode === 'virtual') {
+        setPanelOpen(false);
+      }
+    },
+    [inputControlMode],
+  );
 
   // Analog channel from the Pad / Joystick virtual stick and pedals
   const handleDriveInput = useCallback((throttle: number, steer: number, drift: boolean) => {
@@ -242,32 +308,19 @@ export default function App() {
     engineRef.current?.setTankTurn(!snapshotRef.current.tankTurn);
   }, []);
 
-  const handleSelectDadaoPowertrain = useCallback((pt: DadaoPowertrainId) => {
-    engineRef.current?.setDadaoPowertrain(pt);
+  const handleSelectInputControlMode = useCallback((mode: InputControlMode) => {
+    setInputControlMode(mode);
+    if (mode === 'virtual') {
+      setPanelOpen(false);
+    }
   }, []);
 
-  const handleSelectDadaoDamper = useCallback((damper: DadaoDamperModeId) => {
-    engineRef.current?.setDadaoDamper(damper);
-  }, []);
-
-  const handleToggleDadaoMobox = useCallback(() => {
-    engineRef.current?.setDadaoMobox(!snapshotRef.current.dadaoMobox);
-  }, []);
-
-  const handleToggleDadaoTailgate = useCallback(() => {
-    engineRef.current?.setDadaoTailgateOpen(!snapshotRef.current.dadaoTailgateOpen);
-  }, []);
-
-  const handleToggleDadaoSnorkel = useCallback(() => {
-    engineRef.current?.setDadaoSnorkel(!(snapshotRef.current.dadaoSnorkel ?? true));
+  const handleSelectTab = useCallback((tab: DockTabId) => {
+    setActiveTab(tab);
   }, []);
 
   const handleToggleLocale = useCallback(() => {
     setLocale((prev) => (prev === 'zh' ? 'en' : 'zh'));
-  }, []);
-
-  const handleToggleCollapse = useCallback(() => {
-    setCollapsed((c) => !c);
   }, []);
 
   const handleTogglePhotoUiHidden = useCallback(() => {
@@ -318,20 +371,15 @@ export default function App() {
     engineRef.current?.setTimeOfDay(next.hour);
   }, []);
 
-  const handleToggleRoof = useCallback(() => {
-    engineRef.current?.setRoofOff(!snapshotRef.current.roofOff);
-  }, []);
-
-  const handleToggleDoors = useCallback(() => {
-    engineRef.current?.setDoorsOff(!snapshotRef.current.doorsOff);
-  }, []);
-
   const handleChangeLicensePlate = useCallback((text: string) => {
     engineRef.current?.setLicensePlate(text);
   }, []);
 
   const handleSetPhotoMode = useCallback((active: boolean) => {
-    if (!active) {
+    if (active) {
+      setPanelOpen(false);
+      engineRef.current?.setViewportSafeInset(0, 0);
+    } else {
       setPhotoUiHidden(false);
     }
     engineRef.current?.setPhotoMode(active);
@@ -339,7 +387,10 @@ export default function App() {
 
   const handleTogglePhotoMode = useCallback(() => {
     const next = !snapshotRef.current.photoMode;
-    if (!next) {
+    if (next) {
+      setPanelOpen(false);
+      engineRef.current?.setViewportSafeInset(0, 0);
+    } else {
       setPhotoUiHidden(false);
     }
     engineRef.current?.setPhotoMode(next);
@@ -358,6 +409,8 @@ export default function App() {
   }, []);
 
   const handleStartTestDrive = useCallback(() => {
+    setPanelOpen(false);
+    engineRef.current?.setViewportSafeInset(0, 0);
     engineRef.current?.startTestDrive();
   }, []);
 
@@ -602,7 +655,7 @@ export default function App() {
         if (snapshot.photoMode) {
           setPhotoUiHidden((hidden) => !hidden);
         } else {
-          setCollapsed((c) => !c);
+          setPanelOpen((open) => !open);
         }
       } else if (e.key === 'p' || e.key === 'P') {
         if (snapshot.photoMode) {
@@ -628,7 +681,15 @@ export default function App() {
       } else if (e.key === 't' || e.key === 'T') {
         handleCycleTimePreset();
       } else if ((e.key === 'v' || e.key === 'V') && !e.repeat) {
-        setInputControlMode((mode) => (mode === 'virtual' ? 'keyboard' : 'virtual'));
+        if (inputControlMode === 'keyboard') {
+          setInputControlMode('virtual');
+          if (!snapshotRef.current.photoMode) {
+            setActiveTab('drive');
+            setPanelOpen(false);
+          }
+        } else {
+          setInputControlMode('keyboard');
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -636,6 +697,7 @@ export default function App() {
   }, [
     guideOpen,
     snapshot.photoMode,
+    inputControlMode,
     handleToggleCruise,
     handleTogglePhotoFrozen,
     handleToggleLights,
@@ -670,26 +732,25 @@ export default function App() {
             locale={locale}
             onToggleLocale={handleToggleLocale}
             snapshot={snapshot}
-            collapsed={collapsed}
+            activeTab={activeTab}
+            onSelectTab={handleSelectTab}
+            panelOpen={panelOpen}
+            onPanelOpenChange={setPanelOpen}
+            viewport={viewport}
+            touchDriveVisible={touchDriveVisible}
+            onSheetHeightChange={setSheetHeightPx}
             photoUiHidden={photoUiHidden}
             inputControlMode={inputControlMode}
-            onToggleCollapse={handleToggleCollapse}
             onTogglePhotoUiHidden={handleTogglePhotoUiHidden}
             onSelectBiome={handleSelectBiome}
             onSelectVehicle={handleSelectVehicle}
-            onSelectPaint={handleSelectPaint}
             onSelectCamera={handleSelectCamera}
             onSelectDriveMode={handleSelectDriveMode}
-            onSelectInputControlMode={setInputControlMode}
+            onSelectInputControlMode={handleSelectInputControlMode}
             onSelectGoatMode={handleSelectGoatMode}
             onSelectDadaoMode={handleSelectDadaoMode}
             onToggleCrawlControl={handleToggleCrawlControl}
             onToggleTankTurn={handleToggleTankTurn}
-            onSelectDadaoPowertrain={handleSelectDadaoPowertrain}
-            onSelectDadaoDamper={handleSelectDadaoDamper}
-            onToggleDadaoMobox={handleToggleDadaoMobox}
-            onToggleDadaoTailgate={handleToggleDadaoTailgate}
-            onToggleDadaoSnorkel={handleToggleDadaoSnorkel}
             onToggleCruise={handleToggleCruise}
             onToggleCamp={handleToggleCamp}
             onTriggerHorn={handleTriggerHorn}
@@ -697,8 +758,6 @@ export default function App() {
             onToggleWeather={handleToggleWeather}
             onToggleAudio={handleToggleAudio}
             onSetTimeOfDay={handleSetTimeOfDay}
-            onToggleRoof={handleToggleRoof}
-            onToggleDoors={handleToggleDoors}
             onChangeLicensePlate={handleChangeLicensePlate}
             onSetPhotoMode={handleSetPhotoMode}
             onTogglePhotoFrozen={handleTogglePhotoFrozen}
@@ -714,15 +773,15 @@ export default function App() {
             onExportConfigCard={handleExportConfigCard}
             onStartTestDrive={handleStartTestDrive}
             onCancelTestDrive={handleCancelTestDrive}
-            onActiveTabChange={setDockTab}
           />
 
-          {/* Unmounted outside Pad mode / Photo Mode / Guide / non-drive tabs so its unmount reset never leaves input held */}
-          {inputControlMode === 'virtual' && !snapshot.photoMode && !guideOpen && dockTab === 'drive' && (
+          {/* Unmounted outside Pad mode / Photo Mode / Guide / open panel / non-drive tabs so its unmount reset never leaves input held */}
+          {touchDriveVisible && (
             <TouchDriveControls
               locale={locale}
               driveMode={snapshot.driveMode}
-              dockCollapsed={collapsed}
+              dockCollapsed
+              bottomOffsetPx={0}
               onDriveInput={handleDriveInput}
               onSelectDriveMode={handleSelectDriveMode}
               onTriggerHorn={handleTriggerHorn}

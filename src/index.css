@@ -29,155 +29,34 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Custom sleek biome range slider */
-input[type='range'].biome-slider {
-  -webkit-appearance: none;
-  appearance: none;
+/* Refined dark scrollbars for the workbench drawer, bottom sheet and panel bodies */
+.workbench-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(247, 244, 238, 0.2) transparent;
+}
+
+.workbench-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.workbench-scroll::-webkit-scrollbar-track {
   background: transparent;
-  cursor: pointer;
 }
 
-input[type='range'].biome-slider::-webkit-slider-runnable-track {
-  height: 6px;
+.workbench-scroll::-webkit-scrollbar-thumb {
+  background: rgba(247, 244, 238, 0.18);
   border-radius: 999px;
-  background: linear-gradient(90deg, #d97736 0%, #c89d54 45%, #3d7a5a 100%);
 }
 
-input[type='range'].biome-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: #f7f4ee;
-  border: 2px solid #14171a;
-  margin-top: -6px;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
-  transition: transform 0.15s cubic-bezier(0.16, 1, 0.3, 1);
+.workbench-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(247, 244, 238, 0.32);
 }
 
-input[type='range'].biome-slider::-webkit-slider-thumb:hover {
-  transform: scale(1.12);
+.no-scrollbar {
+  scrollbar-width: none;
 }
 
-input[type='range'].biome-slider::-moz-range-track {
-  height: 6px;
-  border-radius: 999px;
-  background: linear-gradient(90deg, #d97736 0%, #c89d54 45%, #3d7a5a 100%);
-}
-
-input[type='range'].biome-slider::-moz-range-thumb {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: #f7f4ee;
-  border: 2px solid #14171a;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
-}
-
-/* 24-hour Time of Day range slider */
-input[type='range'].time-slider {
-  -webkit-appearance: none;
-  appearance: none;
-  background: transparent;
-  cursor: pointer;
-}
-
-input[type='range'].time-slider::-webkit-slider-runnable-track {
-  height: 6px;
-  border-radius: 999px;
-  background: linear-gradient(
-    90deg,
-    #131f3a 0%,
-    #1d2d52 18%,
-    #e27e4c 26%,
-    #77b4df 42%,
-    #95cbf0 54%,
-    #ec7c3c 75%,
-    #352950 83%,
-    #131f3a 100%
-  );
-}
-
-input[type='range'].time-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: #f7f4ee;
-  border: 2px solid #14171a;
-  margin-top: -5px;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
-  transition: transform 0.15s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-input[type='range'].time-slider::-webkit-slider-thumb:hover {
-  transform: scale(1.14);
-}
-
-input[type='range'].time-slider::-moz-range-track {
-  height: 6px;
-  border-radius: 999px;
-  background: linear-gradient(
-    90deg,
-    #131f3a 0%,
-    #1d2d52 18%,
-    #e27e4c 26%,
-    #77b4df 42%,
-    #95cbf0 54%,
-    #ec7c3c 75%,
-    #352950 83%,
-    #131f3a 100%
-  );
-}
-
-input[type='range'].time-slider::-moz-range-thumb {
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: #f7f4ee;
-  border: 2px solid #14171a;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
-}
-
-/* Photo Mode FOV range slider */
-input[type='range'].fov-slider {
-  -webkit-appearance: none;
-  appearance: none;
-  background: transparent;
-  cursor: pointer;
-}
-
-input[type='range'].fov-slider::-webkit-slider-runnable-track {
-  height: 5px;
-  border-radius: 999px;
-  background: linear-gradient(90deg, #3c434c 0%, #d9823c 100%);
-}
-
-input[type='range'].fov-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 15px;
-  height: 15px;
-  border-radius: 50%;
-  background: #f7f4ee;
-  border: 2px solid #14171a;
-  margin-top: -5px;
-  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.48);
-}
-
-input[type='range'].fov-slider::-moz-range-track {
-  height: 5px;
-  border-radius: 999px;
-  background: linear-gradient(90deg, #3c434c 0%, #d9823c 100%);
-}
-
-input[type='range'].fov-slider::-moz-range-thumb {
-  width: 15px;
-  height: 15px;
-  border-radius: 50%;
-  background: #f7f4ee;
-  border: 2px solid #14171a;
-  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.48);
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }

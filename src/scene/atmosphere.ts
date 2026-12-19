@@ -671,6 +671,14 @@ export function createAtmosphericEffects(
         const halfH = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)) * flareDist;
         const halfW = halfH * camera.aspect;
 
+        // project(camera) includes the view-offset NDC shift; undo it when placing world-space
+        // flare ghosts so they stay aligned on the sun's rendered screen axis.
+        const view = camera.view;
+        const viewOffsetNdcX =
+          view !== null && view.enabled ? (view.offsetX / view.fullWidth) * 2 : 0;
+        const viewOffsetNdcY =
+          view !== null && view.enabled ? (view.offsetY / view.fullHeight) * 2 : 0;
+
         _camRight.set(1, 0, 0).applyQuaternion(camera.quaternion);
         _camUp.set(0, 1, 0).applyQuaternion(camera.quaternion);
 
@@ -680,8 +688,8 @@ export function createAtmosphericEffects(
             const fl = flareMeshes[i];
             fl.mesh.visible = true;
 
-            const fx = _sunNdc.x * fl.t * halfW;
-            const fy = _sunNdc.y * fl.t * halfH;
+            const fx = (_sunNdc.x * fl.t + viewOffsetNdcX) * halfW;
+            const fy = (_sunNdc.y * fl.t - viewOffsetNdcY) * halfH;
             _flarePos
               .copy(camera.position)
               .addScaledVector(_camForward, flareDist)

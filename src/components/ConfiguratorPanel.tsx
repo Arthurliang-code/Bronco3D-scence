@@ -27,13 +27,12 @@ export interface ConfiguratorPanelProps {
   campMode: boolean;
   msg: I18nDict;
   accentColor: string;
-  compact?: boolean;
-  dense?: boolean;
   viewMode: SceneViewMode;
   testDrivePhase: TestDrivePhase;
   shareState: ShareActionState;
   shareFallbackUrl?: string | null;
   cardState: CardActionState;
+  onChangeLicensePlate: (text: string) => void;
   onPatchConfig: (patch: Partial<VehicleConfig>) => void;
   onResetConfig: () => void;
   onShareConfig: () => void;
@@ -89,6 +88,21 @@ function groupEntriesByField(entries: EvaluatedOption[]): EvaluatedOption[][] {
   return groups;
 }
 
+function getLegacyDadaoDataAttrs(option: CatalogOption): Record<string, string> {
+  if (option.field === 'dadao.powertrain' && typeof option.value === 'string') {
+    return { 'data-dadao-powertrain': option.value };
+  }
+  if (option.field === 'dadao.damper' && typeof option.value === 'string') {
+    return { 'data-dadao-damper': option.value };
+  }
+  if (option.value === true) {
+    if (option.field === 'dadao.mobox') return { 'data-dadao-config': 'mobox' };
+    if (option.field === 'dadao.tailgateOpen') return { 'data-dadao-config': 'tailgate' };
+    if (option.field === 'dadao.snorkel') return { 'data-dadao-config': 'snorkel' };
+  }
+  return {};
+}
+
 function hexToRgba(hex: string, alpha: number): string {
   const normalized = hex.trim().replace('#', '');
   const full =
@@ -112,13 +126,12 @@ export const ConfiguratorPanel = memo(function ConfiguratorPanel({
   campMode,
   msg,
   accentColor,
-  compact = false,
-  dense = false,
   viewMode,
   testDrivePhase,
   shareState,
   shareFallbackUrl,
   cardState,
+  onChangeLicensePlate,
   onPatchConfig,
   onResetConfig,
   onShareConfig,
@@ -127,7 +140,6 @@ export const ConfiguratorPanel = memo(function ConfiguratorPanel({
   onCancelTestDrive,
 }: ConfiguratorPanelProps) {
   const idPrefix = useId();
-  const tight = compact || dense;
   const catalog = getCatalogForVehicle(config.vehicle);
 
   const categorized = catalog.categories.map((category) => ({
@@ -187,27 +199,8 @@ export const ConfiguratorPanel = memo(function ConfiguratorPanel({
     '--cfg-accent': accentColor,
   };
 
-  const rootScrollClass = dense
-    ? 'max-h-[min(42vh,210px)] overflow-y-auto overflow-x-hidden scroll-smooth overscroll-contain touch-pan-y pr-1 [scrollbar-width:thin] [scrollbar-color:rgba(247,244,238,0.22)_transparent]'
-    : compact
-      ? 'max-h-[min(40vh,calc(74vh-350px))] overflow-y-auto overflow-x-hidden scroll-smooth overscroll-contain touch-pan-y pr-1 [scrollbar-width:thin] [scrollbar-color:rgba(247,244,238,0.22)_transparent]'
-      : '';
-
-  const sectionPadding = tight ? 'px-2 py-1.5' : 'px-2.5 py-2';
-  const headingText = tight ? 'text-[10px]' : 'text-[11px]';
-  const optionSize = dense
-    ? 'px-1.5 py-0.5 text-[11px]'
-    : compact
-      ? 'px-2 py-1 text-[11px]'
-      : 'px-2.5 py-1 text-xs';
-  const actionSize = dense
-    ? 'px-2 py-0.5 text-[11px]'
-    : compact
-      ? 'px-2 py-1 text-[11px]'
-      : 'px-2.5 py-1.5 text-xs';
-
-  const actionClass = (active: boolean, disabled: boolean) =>
-    `inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--cfg-accent)] ${actionSize} ${
+  const secondaryButtonClass = (active: boolean, disabled: boolean) =>
+    `inline-flex h-8 min-w-0 items-center justify-center gap-0.5 whitespace-nowrap rounded-lg border px-1 text-[10px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--cfg-accent)] ${
       disabled
         ? 'cursor-not-allowed border-white/10 text-[#a3a7ad] opacity-45'
         : active
@@ -222,20 +215,9 @@ export const ConfiguratorPanel = memo(function ConfiguratorPanel({
       data-configurator-panel="true"
       data-view-mode={viewMode}
       style={rootStyle}
-      className={`flex w-full min-w-0 max-w-full flex-col text-[#f3eee5] ${
-        tight ? 'gap-1.5' : 'gap-2'
-      }`}
+      className="flex min-h-0 w-full min-w-0 flex-1 flex-col text-[#f3eee5]"
     >
-      <div
-        className={`flex min-w-0 flex-col ${
-          tight ? 'gap-1.5' : 'gap-2'
-        } ${rootScrollClass}`}
-      >
-        <div
-          className={`grid min-w-0 grid-cols-1 ${
-            compact ? 'gap-1.5' : dense ? 'gap-1.5 sm:grid-cols-2' : 'gap-2 sm:grid-cols-2'
-          }`}
-        >
+      <div className="workbench-scroll flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto overflow-x-hidden scroll-smooth overscroll-contain touch-pan-y px-3 py-3">
         {categorized.map(({ category, entries }) => {
           const headingId = `${idPrefix}-cat-${category.id}`;
           const categoryLabel = msg.configurator.categories[category.id];
@@ -245,27 +227,17 @@ export const ConfiguratorPanel = memo(function ConfiguratorPanel({
               key={category.id}
               aria-labelledby={headingId}
               data-configurator-category={category.id}
-              className={`min-w-0 rounded-lg border border-white/8 bg-white/[0.025] ${sectionPadding} ${
-                isPaint && !compact ? 'sm:col-span-2' : ''
-              }`}
+              className="min-w-0 rounded-xl border border-white/8 bg-white/[0.03] px-2.5 py-2"
             >
-              <div
-                className={`flex min-w-0 items-center justify-between gap-2 ${
-                  tight ? 'mb-1' : 'mb-1.5'
-                }`}
-              >
+              <div className="mb-1.5 flex min-w-0 items-center justify-between gap-2">
                 <h3
                   id={headingId}
-                  className={`shrink-0 font-semibold uppercase tracking-[0.08em] text-[#8e959c] ${headingText}`}
+                  className="shrink-0 text-[10px] font-semibold uppercase tracking-[0.1em] text-[#8e959c]"
                 >
                   {categoryLabel}
                 </h3>
                 {isPaint ? (
-                  <span
-                    className={`min-w-0 truncate font-semibold text-[#f3eee5] ${
-                      tight ? 'text-[11px]' : 'text-xs'
-                    }`}
-                  >
+                  <span className="min-w-0 truncate text-[11px] font-semibold text-[#f3eee5]">
                     {activePaintName}
                   </span>
                 ) : null}
@@ -301,7 +273,7 @@ export const ConfiguratorPanel = memo(function ConfiguratorPanel({
                         aria-disabled={isLocked ? 'true' : undefined}
                         disabled={isLocked}
                         onClick={() => handleSelectOption(option)}
-                        className={`relative h-5 w-5 shrink-0 rounded-full transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--cfg-accent)] ${
+                        className={`relative h-6 w-6 shrink-0 rounded-full transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--cfg-accent)] ${
                           isLocked
                             ? 'cursor-not-allowed opacity-45'
                             : isSelected
@@ -315,7 +287,7 @@ export const ConfiguratorPanel = memo(function ConfiguratorPanel({
                       >
                         {isLocked ? (
                           <Lock
-                            className="absolute inset-0 m-auto h-2.5 w-2.5 text-[#f7f4ee] drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]"
+                            className="absolute inset-0 m-auto h-3 w-3 text-[#f7f4ee] drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]"
                             aria-hidden="true"
                           />
                         ) : null}
@@ -325,17 +297,12 @@ export const ConfiguratorPanel = memo(function ConfiguratorPanel({
                 </div>
               ) : (
                 <div
-                  className={`flex min-w-0 flex-wrap items-center ${
-                    tight ? 'gap-1' : 'gap-1.5'
-                  }`}
+                  className="flex min-w-0 flex-col gap-1.5"
                   role="group"
                   aria-labelledby={headingId}
                 >
                   {groupEntriesByField(entries).map((group) => (
-                    <div
-                      key={group[0].option.field}
-                      className="flex min-w-0 max-w-full flex-wrap items-center gap-0.5 rounded-lg border border-white/8 bg-[#0d0f12] p-0.5"
-                    >
+                    <div key={group[0].option.field} className="flex min-w-0 flex-wrap gap-1.5">
                       {group.map(({ option, availability, isSelected }) => {
                         const isLocked = availability.status === 'locked';
                         const lockReason = isLocked
@@ -353,17 +320,18 @@ export const ConfiguratorPanel = memo(function ConfiguratorPanel({
                             key={option.skuId}
                             type="button"
                             data-sku-id={option.skuId}
+                            {...getLegacyDadaoDataAttrs(option)}
                             title={tooltip}
                             aria-pressed={isSelected}
                             aria-disabled={isLocked ? 'true' : undefined}
                             disabled={isLocked}
                             onClick={() => handleSelectOption(option)}
-                            className={`inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-md border font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--cfg-accent)] ${optionSize} ${
+                            className={`inline-flex flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-lg border px-2 py-1.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--cfg-accent)] ${
                               isLocked
-                                ? 'cursor-not-allowed border-white/8 text-[#a3a7ad] opacity-45'
+                                ? 'cursor-not-allowed border-white/8 bg-[#0d0f12] text-[#a3a7ad] opacity-45'
                                 : isSelected
                                   ? 'cursor-pointer text-[#f7f4ee]'
-                                  : 'cursor-pointer border-transparent text-[#a3a7ad] hover:bg-white/[0.04] hover:text-[#f0ede6]'
+                                  : 'cursor-pointer border-white/10 bg-[#0d0f12] text-[#b0b4ba] hover:border-white/18 hover:bg-[#1a1f24] hover:text-[#f0ede6]'
                             }`}
                             style={
                               isSelected && !isLocked
@@ -388,57 +356,74 @@ export const ConfiguratorPanel = memo(function ConfiguratorPanel({
             </section>
           );
         })}
-      </div>
 
-      {lockedReasons.length > 0 ? (
-        <div
-          role="note"
-          className={`flex items-start gap-1.5 rounded-lg border border-white/8 bg-[#0d0f12] text-[#a5a8ad] ${
-            tight ? 'px-2 py-1 text-[10px]' : 'px-2.5 py-1.5 text-[11px]'
-          }`}
-        >
-          <Lock className="mt-[1px] h-3 w-3 shrink-0 text-[#8e959c]" aria-hidden="true" />
-          <span className="min-w-0 leading-snug">{lockedReasons.join(' · ')}</span>
-        </div>
-      ) : null}
-      </div>
-
-      <div
-        className={`flex flex-col border-t border-white/8 ${
-          tight ? 'gap-1.5 pt-1.5' : 'gap-2 pt-2'
-        }`}
-      >
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            data-test-drive-cta="true"
-            data-test-drive-phase={testDrivePhase}
-            onClick={handleTestDriveClick}
-            title={testDriveTitle}
-            aria-busy={testDriveActive}
-            className={`inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border font-bold transition-[filter,transform] duration-150 cursor-pointer hover:brightness-110 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f7f4ee] ${actionSize} ${
-              testDriveActive ? 'opacity-95' : ''
-            }`}
-            style={{
-              backgroundColor: accentColor,
-              borderColor: accentColor,
-              color: '#12100d',
-              boxShadow: `0 4px 14px ${hexToRgba(accentColor, 0.32)}`,
-            }}
+        {lockedReasons.length > 0 ? (
+          <div
+            role="note"
+            className="flex items-start gap-1.5 rounded-xl border border-white/8 bg-[#0d0f12] px-2.5 py-2 text-[10px] text-[#a5a8ad]"
           >
-            {testDriveActive ? (
-              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
-            ) : (
-              <Play className="h-3.5 w-3.5 shrink-0 fill-current" aria-hidden="true" />
-            )}
-            <span>{testDriveLabel}</span>
-          </button>
+            <Lock className="mt-[1px] h-3 w-3 shrink-0 text-[#8e959c]" aria-hidden="true" />
+            <span className="min-w-0 leading-snug">{lockedReasons.join(' · ')}</span>
+          </div>
+        ) : null}
 
+        <section className="min-w-0 rounded-xl border border-white/8 bg-white/[0.03] px-2.5 py-2">
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <label
+              htmlFor={`${idPrefix}-plate`}
+              className="text-[10px] font-semibold uppercase tracking-[0.1em] text-[#8e959c]"
+            >
+              {msg.configurator.licensePlateLabel}
+            </label>
+            <span className="font-mono-nums text-[10px] text-[#7f858c]">
+              {config.licensePlate.length}/8
+            </span>
+          </div>
+          <input
+            id={`${idPrefix}-plate`}
+            type="text"
+            value={config.licensePlate}
+            maxLength={8}
+            placeholder={msg.configurator.licensePlatePlaceholder}
+            aria-label={msg.garage.plateAria}
+            onChange={(e) => onChangeLicensePlate(e.target.value)}
+            className="w-full min-w-0 rounded-lg border border-white/10 bg-[#0d0f12] px-2.5 py-2 font-mono-nums text-xs font-semibold uppercase tracking-[0.08em] text-[#f3eee5] placeholder:text-[#5c6168] focus:border-[#e88a3a]/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--cfg-accent)]"
+          />
+        </section>
+      </div>
+
+      <div className="shrink-0 border-t border-white/10 bg-[#111418]/[0.98] px-3 pb-3 pt-2.5 shadow-[0_-10px_26px_rgba(0,0,0,0.28)]">
+        <button
+          type="button"
+          data-test-drive-cta="true"
+          data-test-drive-phase={testDrivePhase}
+          onClick={handleTestDriveClick}
+          title={testDriveTitle}
+          aria-busy={testDriveActive}
+          className={`flex h-10 w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl border text-sm font-bold transition-[filter,transform] duration-150 cursor-pointer hover:brightness-110 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f7f4ee] ${
+            testDriveActive ? 'opacity-95' : ''
+          }`}
+          style={{
+            backgroundColor: accentColor,
+            borderColor: accentColor,
+            color: '#12100d',
+            boxShadow: `0 4px 14px ${hexToRgba(accentColor, 0.32)}`,
+          }}
+        >
+          {testDriveActive ? (
+            <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+          ) : (
+            <Play className="h-4 w-4 shrink-0 fill-current" aria-hidden="true" />
+          )}
+          <span>{testDriveLabel}</span>
+        </button>
+
+        <div className="mt-2 grid grid-cols-3 gap-1">
           <button
             type="button"
             onClick={onShareConfig}
             title={msg.configurator.actions.shareTitle}
-            className={actionClass(shareState === 'copied', false)}
+            className={secondaryButtonClass(shareState === 'copied', false)}
             style={
               shareState === 'copied'
                 ? {
@@ -449,18 +434,18 @@ export const ConfiguratorPanel = memo(function ConfiguratorPanel({
             }
           >
             {shareState === 'copied' ? (
-              <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <Check className="h-3 w-3 shrink-0" aria-hidden="true" />
             ) : (
-              <Link2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <Link2 className="h-3 w-3 shrink-0" aria-hidden="true" />
             )}
-            <span>{shareLabel}</span>
+            <span className="min-w-0 truncate">{shareLabel}</span>
           </button>
 
           <button
             type="button"
             onClick={onExportConfigCard}
             title={msg.configurator.actions.exportTitle}
-            className={actionClass(cardSaved, false)}
+            className={secondaryButtonClass(cardSaved, false)}
             style={
               cardSaved
                 ? {
@@ -471,11 +456,11 @@ export const ConfiguratorPanel = memo(function ConfiguratorPanel({
             }
           >
             {cardSaved ? (
-              <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <Check className="h-3 w-3 shrink-0" aria-hidden="true" />
             ) : (
-              <ImageDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <ImageDown className="h-3 w-3 shrink-0" aria-hidden="true" />
             )}
-            <span>{cardLabel}</span>
+            <span className="min-w-0 truncate">{cardLabel}</span>
           </button>
 
           <button
@@ -484,10 +469,10 @@ export const ConfiguratorPanel = memo(function ConfiguratorPanel({
             disabled={isDefault}
             aria-disabled={isDefault ? 'true' : undefined}
             title={msg.configurator.actions.resetTitle}
-            className={`${actionClass(false, isDefault)} ml-auto`}
+            className={secondaryButtonClass(false, isDefault)}
           >
-            <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>{msg.configurator.actions.resetDefault}</span>
+            <RotateCcw className="h-3 w-3 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 truncate">{msg.configurator.actions.resetDefault}</span>
           </button>
         </div>
 
@@ -498,7 +483,7 @@ export const ConfiguratorPanel = memo(function ConfiguratorPanel({
             value={shareFallbackUrl}
             onFocus={(e) => e.currentTarget.select()}
             aria-label={msg.configurator.actions.shareFailed}
-            className="w-full min-w-0 rounded-lg border border-white/10 bg-[#0d0f12] px-2.5 py-1.5 font-mono-nums text-[11px] text-[#d6d2c8] focus:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--cfg-accent)]"
+            className="mt-2 w-full min-w-0 rounded-lg border border-white/10 bg-[#0d0f12] px-2.5 py-1.5 font-mono-nums text-[10px] text-[#d6d2c8] focus:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--cfg-accent)]"
           />
         ) : null}
       </div>

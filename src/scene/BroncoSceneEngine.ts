@@ -342,6 +342,14 @@ export class BroncoSceneEngine {
   private userOrbitedPreset = false;
   private cockpitSnapPending = false;
 
+  // Smooth viewport safe-area view offset state (scalars, zero-GC)
+  private viewportWidth = 0;
+  private viewportHeight = 0;
+  private targetViewOffsetX = 0;
+  private targetViewOffsetY = 0;
+  private currentViewOffsetX = 0;
+  private currentViewOffsetY = 0;
+
   // Per-vehicle paint finish memory (Bronco & Dadao keep strictly separate palettes)
   private broncoPaint: PaintFinish = BRONCO_PAINTS[0];
   private dadaoPaint: PaintFinish =
@@ -408,6 +416,8 @@ export class BroncoSceneEngine {
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
+    this.viewportWidth = width;
+    this.viewportHeight = height;
     const initialDpr = this.getTargetPixelRatio(width, height);
 
     // 1. Renderer configured to Studio PBR standards
@@ -1495,6 +1505,9 @@ export class BroncoSceneEngine {
       this.photoMode = active;
       if (active) {
         this.cameraFov = Math.round(THREE.MathUtils.clamp(this.camera.fov, 24, 72));
+        this.currentViewOffsetX = 0;
+        this.currentViewOffsetY = 0;
+        this.camera.clearViewOffset();
       } else {
         this.photoFrozen = false;
       }
@@ -1644,49 +1657,80 @@ export class BroncoSceneEngine {
     this.emitSnapshot();
   }
 
+  /**
+   * Smoothly shifts the 3D view frustum so the vehicle centers in the open canvas area
+   * left of a right-side dock (rightPx) and above a bottom sheet (bottomPx).
+   */
+  public setViewportSafeInset(rightPx: number, bottomPx = 0): void {
+    const safeRight = Number.isFinite(rightPx) ? Math.max(0, rightPx) : 0;
+    const safeBottom = Number.isFinite(bottomPx) ? Math.max(0, bottomPx) : 0;
+    const w = Math.max(1, this.viewportWidth);
+    const h = Math.max(1, this.viewportHeight);
+    this.targetViewOffsetX = THREE.MathUtils.clamp(safeRight * 0.5, 0, w * 0.32);
+    this.targetViewOffsetY = THREE.MathUtils.clamp(safeBottom * 0.45, 0, h * 0.30);
+  }
+
   public captureScreenshot(aspect: PhotoAspect = 'full'): void {
     if (this.disposed) return;
 
-    // Render and copy out of the WebGL drawing buffer inside this same task: the renderer keeps
-    // preserveDrawingBuffer=false, so the buffer is cleared as soon as the browser composites and
-    // any later readback (rAF, toBlob callback) would capture a blank frame.
-    this.renderFrame();
-
-    const src = this.renderer.domElement;
-    const srcW = src.width;
-    const srcH = src.height;
-    if (srcW <= 0 || srcH <= 0) return;
-
-    let cropW = srcW;
-    let cropH = srcH;
-    let sx = 0;
-    let sy = 0;
-
-    if (aspect !== 'full') {
-      const targetRatio = aspect === '21:9' ? 21 / 9 : 16 / 9;
-      const currentRatio = srcW / srcH;
-      if (currentRatio > targetRatio) {
-        cropH = srcH;
-        cropW = Math.round(srcH * targetRatio);
-      } else {
-        cropW = srcW;
-        cropH = Math.round(srcW / targetRatio);
-      }
-      sx = Math.round((srcW - cropW) / 2);
-      sy = Math.round((srcH - cropH) / 2);
+    const hadViewOffset = this.camera.view?.enabled === true;
+    if (hadViewOffset) {
+      this.camera.clearViewOffset();
     }
+    let outCanvas: HTMLCanvasElement | null = null;
+    let filename = '';
+    try {
+      // Render and copy out of the WebGL drawing buffer inside this same task: the renderer keeps
+      // preserveDrawingBuffer=false, so the buffer is cleared as soon as the browser composites and
+      // any later readback (rAF, toBlob callback) would capture a blank frame.
+      this.renderFrame();
 
-    const outCanvas = document.createElement('canvas');
-    outCanvas.width = cropW;
-    outCanvas.height = cropH;
-    const ctx = outCanvas.getContext('2d');
-    if (!ctx) return;
-    ctx.drawImage(src, sx, sy, cropW, cropH, 0, 0, cropW, cropH);
+      const src = this.renderer.domElement;
+      const srcW = src.width;
+      const srcH = src.height;
+      if (srcW <= 0 || srcH <= 0) return;
 
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    const aspectSlug = aspect === 'full' ? 'full' : aspect.replace(':', 'x');
-    const filename = `${this.activeVehicle}-overland-${aspectSlug}-${stamp}.png`;
-    this.triggerSyncPngDownload(outCanvas, filename);
+      let cropW = srcW;
+      let cropH = srcH;
+      let sx = 0;
+      let sy = 0;
+
+      if (aspect !== 'full') {
+        const targetRatio = aspect === '21:9' ? 21 / 9 : 16 / 9;
+        const currentRatio = srcW / srcH;
+        if (currentRatio > targetRatio) {
+          cropH = srcH;
+          cropW = Math.round(srcH * targetRatio);
+        } else {
+          cropW = srcW;
+          cropH = Math.round(srcW / targetRatio);
+        }
+        sx = Math.round((srcW - cropW) / 2);
+        sy = Math.round((srcH - cropH) / 2);
+      }
+
+      const canvas = document.createElement('canvas');
+      canvas.width = cropW;
+      canvas.height = cropH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.drawImage(src, sx, sy, cropW, cropH, 0, 0, cropW, cropH);
+
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const aspectSlug = aspect === 'full' ? 'full' : aspect.replace(':', 'x');
+      filename = `${this.activeVehicle}-overland-${aspectSlug}-${stamp}.png`;
+      outCanvas = canvas;
+    } finally {
+      if (hadViewOffset) {
+        const w = Math.max(1, this.viewportWidth);
+        const h = Math.max(1, this.viewportHeight);
+        this.camera.setViewOffset(w, h, this.currentViewOffsetX, this.currentViewOffsetY, w, h);
+        this.renderFrame();
+      }
+    }
+    if (outCanvas) {
+      this.triggerSyncPngDownload(outCanvas, filename);
+    }
   }
 
   /**
@@ -1696,24 +1740,41 @@ export class BroncoSceneEngine {
    */
   public captureConfigCard(payload: ConfigCardPayload): boolean {
     if (this.disposed) return false;
-    this.renderFrame();
 
-    const src = this.renderer.domElement;
-    if (src.width <= 0 || src.height <= 0) return false;
+    const hadViewOffset = this.camera.view?.enabled === true;
+    if (hadViewOffset) {
+      this.camera.clearViewOffset();
+    }
+    let outCanvas: HTMLCanvasElement | null = null;
+    let filename = '';
+    try {
+      this.renderFrame();
 
-    const outCanvas = document.createElement('canvas');
-    outCanvas.width = CONFIG_CARD_WIDTH;
-    outCanvas.height = CONFIG_CARD_HEIGHT;
-    const ctx = outCanvas.getContext('2d');
-    if (!ctx) return false;
+      const src = this.renderer.domElement;
+      if (src.width <= 0 || src.height <= 0) return false;
 
-    renderConfigCardOnCanvas(ctx, src, CONFIG_CARD_WIDTH, CONFIG_CARD_HEIGHT, payload);
+      const canvas = document.createElement('canvas');
+      canvas.width = CONFIG_CARD_WIDTH;
+      canvas.height = CONFIG_CARD_HEIGHT;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return false;
 
-    const activePaintId =
-      this.activeVehicle === 'dadao' ? this.dadaoPaint.id : this.broncoPaint.id;
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    const filename = `${this.activeVehicle}-config-card-${activePaintId}-${stamp}.png`;
-    return this.triggerSyncPngDownload(outCanvas, filename);
+      renderConfigCardOnCanvas(ctx, src, CONFIG_CARD_WIDTH, CONFIG_CARD_HEIGHT, payload);
+
+      const activePaintId =
+        this.activeVehicle === 'dadao' ? this.dadaoPaint.id : this.broncoPaint.id;
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      filename = `${this.activeVehicle}-config-card-${activePaintId}-${stamp}.png`;
+      outCanvas = canvas;
+    } finally {
+      if (hadViewOffset) {
+        const w = Math.max(1, this.viewportWidth);
+        const h = Math.max(1, this.viewportHeight);
+        this.camera.setViewOffset(w, h, this.currentViewOffsetX, this.currentViewOffsetY, w, h);
+        this.renderFrame();
+      }
+    }
+    return outCanvas !== null && this.triggerSyncPngDownload(outCanvas, filename);
   }
 
   private triggerSyncPngDownload(canvas: HTMLCanvasElement, filename: string): boolean {
@@ -1824,8 +1885,21 @@ export class BroncoSceneEngine {
     const width = this.container.clientWidth || window.innerWidth;
     const height = this.container.clientHeight || window.innerHeight;
     const dpr = this.getTargetPixelRatio(width, height);
+    this.viewportWidth = width;
+    this.viewportHeight = height;
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
+    const w = Math.max(1, width);
+    const h = Math.max(1, height);
+    const maxViewOffsetX = w * 0.32;
+    const maxViewOffsetY = h * 0.30;
+    this.targetViewOffsetX = THREE.MathUtils.clamp(this.targetViewOffsetX, 0, maxViewOffsetX);
+    this.targetViewOffsetY = THREE.MathUtils.clamp(this.targetViewOffsetY, 0, maxViewOffsetY);
+    this.currentViewOffsetX = THREE.MathUtils.clamp(this.currentViewOffsetX, 0, maxViewOffsetX);
+    this.currentViewOffsetY = THREE.MathUtils.clamp(this.currentViewOffsetY, 0, maxViewOffsetY);
+    if (this.camera.view?.enabled === true) {
+      this.camera.setViewOffset(w, h, this.currentViewOffsetX, this.currentViewOffsetY, w, h);
+    }
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(width, height);
     if (this.composer) {
@@ -2331,6 +2405,29 @@ export class BroncoSceneEngine {
     if (Math.abs(this.camera.fov - targetFov) > 0.02) {
       this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 7, dt);
       this.camera.updateProjectionMatrix();
+    }
+
+    // Smooth viewport safe-area view offset (photo mode & cockpit stay optically centered)
+    const viewTargetX =
+      this.photoMode || this.cameraPreset === 'cockpit' ? 0 : this.targetViewOffsetX;
+    const viewTargetY =
+      this.photoMode || this.cameraPreset === 'cockpit' ? 0 : this.targetViewOffsetY;
+    this.currentViewOffsetX = THREE.MathUtils.damp(this.currentViewOffsetX, viewTargetX, 8.5, dt);
+    this.currentViewOffsetY = THREE.MathUtils.damp(this.currentViewOffsetY, viewTargetY, 8.5, dt);
+    if (Math.hypot(this.currentViewOffsetX, this.currentViewOffsetY) > 0.25) {
+      const view = this.camera.view;
+      if (
+        view === null ||
+        view.enabled !== true ||
+        Math.abs(this.currentViewOffsetX - view.offsetX) > 0.05 ||
+        Math.abs(this.currentViewOffsetY - view.offsetY) > 0.05
+      ) {
+        const w = Math.max(1, this.viewportWidth);
+        const h = Math.max(1, this.viewportHeight);
+        this.camera.setViewOffset(w, h, this.currentViewOffsetX, this.currentViewOffsetY, w, h);
+      }
+    } else if (this.camera.view?.enabled) {
+      this.camera.clearViewOffset();
     }
 
     const applyImpactShake = () => {
